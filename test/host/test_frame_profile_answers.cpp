@@ -12,7 +12,8 @@
 #include <cstring>
 
 namespace framebench {
-enum Kind : uint8_t { C1 = 0, SWEEP_OLD = 4, SWEEP_LUT = 5, OUTLINE_8COPY = 6, OUTLINE_W = 7, OUTLINE_WCHECK = 8 };
+enum Kind : uint8_t { C1 = 0, SWEEP_OLD = 4, SWEEP_LUT = 5, OUTLINE_8COPY = 6, OUTLINE_W = 7, OUTLINE_WCHECK = 8,
+                      STATIC_REPLAY = 9, STATIC_CHECK = 10 };   // list 12's (bench/m1-static, REG-M1-static)
 struct Scene {   // map-client's shape at bench/frame-bench-levels 40f02c0fa812
     Kind kind;
     uint8_t level = 40;
