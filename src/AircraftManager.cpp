@@ -4858,8 +4858,19 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         perf.labelFrames++;
     }
     DrawRadarCircles(backbuffer);
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    if (framebench::StaticReplay()) M1Replay(backbuffer, false);   // R: the circles' layer, in their place
+    frameprofile::Mark(frameprofile::B_CIRC);
+#endif
+    // THE FRAME PROFILE END
     DrawStaleIndicator(backbuffer); // escalating banner: STALE -> STALE <age> -> NO DATA <age>
     DrawWeatherNote(backbuffer);    // weather outside coverage: a note, not an empty overlay (WD3 f)
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    frameprofile::Mark(frameprofile::B_NOTES);
+#endif
+    // THE FRAME PROFILE END
 
     // Hoisted out of the per-aircraft loop below: one cheap age comparison per
     // frame instead of one per contact (up to MAX_AIRCRAFT of them), so the ladder
@@ -4870,6 +4881,12 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     // ("that blip is landing at OUR airport")
     if (displayAirports)
         DrawAirports(backbuffer);
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    if (displayAirports && framebench::StaticReplay()) M1Replay(backbuffer, true);   // R: the airports' layer
+    frameprofile::Mark(frameprofile::B_APTS);
+#endif
+    // THE FRAME PROFILE END
 
     // Follow Mode: the flight track, drawn BENEATH the traffic and above the
     // fixed geography. §4.5 -- "draw the track beneath everything else, in one
@@ -4877,6 +4894,11 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     // radar return decays for a reason the track does not share: a return is a
     // return, the track is a record.
     DrawFollowTrack(backbuffer);
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    frameprofile::Mark(frameprofile::B_FOLLOW);
+#endif
+    // THE FRAME PROFILE END
     // THE ROUTE STRIP IS NOT DRAWN HERE ANY MORE. It moved to DrawFollow.
     //
     // It was on the radar to serve 13.3 -- "Follow gets a screen, never THE
@@ -6067,8 +6089,83 @@ std::vector<String> AircraftManager::SortedAircraftByDistance()
     return out;
 }
 
+// THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+// M1's replay arm (REG-M1-static A2.3, A3.5). Two 16-bit layers in PSRAM, circles and airports, each drawn by its
+// OWN function through a BandCanvas over it, so the pixels are the live code's. Each is filled first with the key
+// 0xF81F, which neither function can draw (A3.5). Each is rebuilt only when its inputs change, and replayed with
+// that key transparent in its function's own place in the frame, so the drawing order holds. Only the push is timed.
+namespace m1replay {
+constexpr uint16_t kKey = 0xF81F;
+struct Layer {
+    LGFX_Sprite* s = nullptr;
+    bool failed = false, built = false;
+    // every input either function reads (DrawRadarCircles: the view radius, the unit, the window-up bearing;
+    // DrawAirports: the home, the view box, the filter, the airport list). cloudAirports is only ever replaced
+    // by a move (:4422) or a clear (:1531), so its buffer and size change with every replace.
+    double lat = 0, lon = 0, radLat = 0, radLon = 0, viewR = 0;
+    int upDeg = 0, minKind = 0;
+    String unit;
+    const void* apts = nullptr;
+    size_t nApts = 0;
+};
+inline Layer& Get(bool airports) { static Layer l[2]; return l[airports ? 1 : 0]; }
+inline bool& BuildingFlag() { static bool b = false; return b; }
+inline bool Building() { return BuildingFlag(); }
+}  // namespace m1replay
+void AircraftManager::M1Replay(BandCanvas& backbuffer, bool airports) const
+{
+    m1replay::Layer& L = m1replay::Get(airports);
+    if (!L.s && !L.failed) {
+        L.s = new LGFX_Sprite();
+        L.s->setColorDepth(16);
+        L.s->setPsram(true);
+        if (!L.s->createSprite(SCREEN_SIZE, SCREEN_SIZE)) {
+            L.failed = true;
+            Serial.printf("[m1] layer %s alloc FAILED\n", airports ? "airports" : "circles");
+        }
+    }
+    if (L.failed) return;
+    const void* apts = cloudAirports.data();
+    const size_t nApts = cloudAirports.size();
+    if (!L.built || L.lat != lat || L.lon != lon || L.radLat != viewRadLat || L.radLon != viewRadLon ||
+        L.viewR != viewRadiusDisplay || L.upDeg != radarUpDeg || L.minKind != (int)airportsMin ||
+        L.unit != rangeUnit || L.apts != apts || L.nApts != nApts) {
+        L.s->fillScreen(m1replay::kKey);
+        L.s->setFont(backbuffer.sprite().getFont());             // the live canvas's text state, which
+        L.s->setTextDatum(backbuffer.sprite().getTextDatum());   // neither function sets
+        BandCanvas lc(*L.s, 0);
+        m1replay::BuildingFlag() = true;
+        if (airports) DrawAirports(lc);
+        else DrawRadarCircles(lc);
+        m1replay::BuildingFlag() = false;
+        L.built = true;
+        L.lat = lat;
+        L.lon = lon;
+        L.radLat = viewRadLat;
+        L.radLon = viewRadLon;
+        L.viewR = viewRadiusDisplay;
+        L.upDeg = radarUpDeg;
+        L.minKind = (int)airportsMin;
+        L.unit = rangeUnit;
+        L.apts = apts;
+        L.nApts = nApts;
+        Serial.printf("[m1] layer %s rebuilt\n", airports ? "airports" : "circles");
+    }
+    const uint32_t c0 = frameprofile::Cyc();
+    L.s->pushSprite(&backbuffer.sprite(), 0, -backbuffer.offsetY(), m1replay::kKey);
+    frameprofile::AddCycStatic(frameprofile::A_REPLAY, c0);
+}
+#endif
+// THE FRAME PROFILE END
 void AircraftManager::DrawRadarCircles(BandCanvas& backbuffer) const
 {
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    if (framebench::StaticReplay() && !m1replay::Building()) return;   // R: replayed, not drawn live
+    frameprofile::PlantCircles();   // M1-CTRL: +1.00 ms inside st_circles, on its scene only
+#endif
+    // THE FRAME PROFILE END
     constexpr int CENTRE = SCREEN_SIZE_DIV_2 - 1;
     constexpr int OUTER = SCREEN_SIZE_DIV_2 - 1;
 
@@ -6108,6 +6205,11 @@ void AircraftManager::DrawRadarCircles(BandCanvas& backbuffer) const
 
 void AircraftManager::DrawAirports(BandCanvas& backbuffer) const
 {
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    if (framebench::StaticReplay() && !m1replay::Building()) return;   // R: replayed, not drawn live
+#endif
+    // THE FRAME PROFILE END
     // Dim, neutral ink: geography is context, not signal, so it must never
     // compete with a blip. Cull on the scan box first -- the whole table is a
     // few hundred float compares, cheap even per band on the C3.

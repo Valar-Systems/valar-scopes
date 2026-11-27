@@ -21,6 +21,7 @@ static const char* const kArmName[] = {"S-CTRL", "1bM-OLD1", "1bM-NEW1", "1bM-OL
 constexpr bool kLabelsPlant[] = {false, false, false, false, false};
 constexpr bool kSweepPlant[] = {true, false, false, false, false};
 constexpr bool kOutlinePlant[] = {false, false, false, false, false};
+constexpr bool kCirclesPlant[] = {false, false, false, false, false};
 constexpr bool kGMap = true;
 #elif FRAME_PROFILE_GAINS == 11
 // W (bench/fp-port-w = the port + W's PR): W-CHECK untimed first (REG-W amendment 1); O-CTRL (OUTLINE_8COPY with
@@ -33,9 +34,23 @@ static const char* const kArmName[] = {"W-CHECK", "O-CTRL", "W-OLD1", "W-NEW1", 
 constexpr bool kLabelsPlant[] = {false, false, false, false, false, false};
 constexpr bool kSweepPlant[] = {false, false, false, false, false, false};
 constexpr bool kOutlinePlant[] = {false, true, false, false, false, false};
+constexpr bool kCirclesPlant[] = {false, false, false, false, false, false};
+constexpr bool kGMap = false;
+#elif FRAME_PROFILE_GAINS == 12
+// M1 (REG-M1-static, A2/A3): M1-CTRL (+1.00 ms spun inside DrawRadarCircles, the control on st_circles), then A1
+// (circles and airports drawn live), R (replayed from the keyed layer), A2. Level 40, weather as v20 ships it,
+// FrameBench's own settle 100 s / measure 120 s (A3: the 4,096-frame buffer).
+static const Scene kScenes[] = {
+    {C1, 40, true}, {C1, 40, true}, {STATIC_REPLAY, 40, true}, {C1, 40, true},
+};
+static const char* const kArmName[] = {"M1-CTRL", "M1-A1", "M1-R", "M1-A2"};
+constexpr bool kLabelsPlant[] = {false, false, false, false};
+constexpr bool kSweepPlant[] = {false, false, false, false};
+constexpr bool kOutlinePlant[] = {false, false, false, false};
+constexpr bool kCirclesPlant[] = {true, false, false, false};
 constexpr bool kGMap = false;
 #else
-#error "the port's lists are 10 (1b-MAP) and 11 (W)"
+#error "the port's lists are 10 (1b-MAP), 11 (W) and 12 (M1)"
 #endif
 
 // THE DRAWING KEYS (docs/frame-profile.md section 0 (e)): the keys that touch a phase P5/P6 targets (outline, labels,

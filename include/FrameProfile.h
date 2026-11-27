@@ -40,25 +40,30 @@ namespace frameprofile {
 // The stored phases, in this order, each in 10 us units (framebench::Ten).
 enum Phase : uint8_t {
     UPD, WAIT, UNDER, SWEEP, SW_RASTER, SW_BLEND, SW_BEAM, STATIC, CONTACTS, OUTLINE, LBL_LAYOUT, LBL_DRAW, REST,
-    HANDOVER, FLUSH, TAIL, kPhases
+    HANDOVER, FLUSH, TAIL,
+    // M1 (REG-M1-static A2.3), appended so the order above holds: the static span's parts, and the replay arm's cost
+    ST_CIRCLES, ST_NOTES, ST_AIRPORTS, ST_FOLLOW, REPLAY, kPhases
 };
 static const char* const kPhaseName[kPhases] = {"upd", "wait", "under", "sweep", "sw_raster", "sw_blend", "sw_beam",
                                                 "static", "contacts", "outline", "lbl_layout", "lbl_draw", "rest",
-                                                "handover", "flush", "tail"};
+                                                "handover", "flush", "tail", "st_circles",
+                                                "st_notes", "st_airports", "st_follow", "replay"};
 // The micros() boundaries. The loop's seven are required on every frame; the radar's three and the sweep split's
 // four only when that code ran (the radar view; weather under the sweep).
 enum Bound : uint8_t { B_UPD, B_WAIT, B_UNDER, B_SWEEP, B_DRAW, B_HAND, B_FLUSH, B_RADAR, B_LOOP0, B_LOOP1,
-                       B_SWR, B_SWB, B_SWM, B_SWE, kBounds };
-constexpr uint16_t kLoopMask = (1u << B_UPD) | (1u << B_WAIT) | (1u << B_UNDER) | (1u << B_SWEEP) | (1u << B_DRAW) |
+                       B_SWR, B_SWB, B_SWM, B_SWE, B_CIRC, B_NOTES, B_APTS, B_FOLLOW, kBounds };
+static_assert(kBounds <= 32, "the seen mask is 32 bits");
+constexpr uint32_t kLoopMask = (1u << B_UPD) | (1u << B_WAIT) | (1u << B_UNDER) | (1u << B_SWEEP) | (1u << B_DRAW) |
                                (1u << B_HAND) | (1u << B_FLUSH);
-constexpr uint16_t kRadarMask = (1u << B_RADAR) | (1u << B_LOOP0) | (1u << B_LOOP1);
-constexpr uint16_t kSweepMask = (1u << B_SWR) | (1u << B_SWB) | (1u << B_SWM) | (1u << B_SWE);
-enum Acc : uint8_t { A_OUTLINE, A_LAYOUT, A_DRAW, kAccs };
+constexpr uint32_t kRadarMask = (1u << B_RADAR) | (1u << B_LOOP0) | (1u << B_LOOP1);
+constexpr uint32_t kSweepMask = (1u << B_SWR) | (1u << B_SWB) | (1u << B_SWM) | (1u << B_SWE);
+constexpr uint32_t kStaticMask = (1u << B_RADAR) | (1u << B_CIRC) | (1u << B_NOTES) | (1u << B_APTS) | (1u << B_FOLLOW);
+enum Acc : uint8_t { A_OUTLINE, A_LAYOUT, A_DRAW, A_REPLAY, kAccs };
 
 struct ProfRec {
     uint16_t ph[kPhases];
 };
-static_assert(sizeof(ProfRec) == 32, "32 bytes a frame");
+static_assert(sizeof(ProfRec) == 42, "42 bytes a frame (21 phases, REG-M1-static A3.4)");
 constexpr uint16_t kPartial = 0xFFFE;   // in ph[TAIL]: a loop boundary was missing on this frame (counted, not graded)
 
 struct State {
@@ -69,11 +74,12 @@ struct State {
     uint32_t partial = 0, negContacts = 0, negRest = 0;   // this scene's counts, printed at its end
     uint32_t start = 0;
     uint32_t t[kBounds] = {};
-    uint16_t seen = 0;
+    uint32_t seen = 0;
     bool inLoop = false;
     bool planted = false;        // P-CTRL's plant has run on this frame
     bool plantedSweep = false;   // S-CTRL's plant has run on this frame (the port, list 10)
     bool plantedOutline = false; // O-CTRL's plant has run on this frame (the port, list 11)
+    bool plantedCircles = false; // M1-CTRL's plant has run on this frame (list 12)
     int answeredScene = -1;      // the last scene whose answered line was printed
     uint32_t cyc[kAccs] = {};
     uint32_t mhz = 0;
@@ -96,13 +102,14 @@ inline void Start(uint32_t t0)
     p.planted = false;
     p.plantedSweep = false;
     p.plantedOutline = false;
+    p.plantedCircles = false;
     for (int a = 0; a < kAccs; ++a) p.cyc[a] = 0;
 }
 inline void Mark(Bound b)
 {
     State& p = P();
     p.t[b] = micros();
-    p.seen |= (uint16_t)(1u << b);
+    p.seen |= (uint32_t)(1u << b);
 }
 inline void LoopBegin() { Mark(B_LOOP0); P().inLoop = true; }
 inline void LoopEnd() { P().inLoop = false; Mark(B_LOOP1); }
@@ -113,6 +120,8 @@ inline void AddCyc(Acc a, uint32_t c0)
     const uint32_t c1 = Cyc();
     if (p.inLoop) p.cyc[a] += c1 - c0;
 }
+// A span outside the contact loop (M1's replay), from c0 to now.
+inline void AddCycStatic(Acc a, uint32_t c0) { P().cyc[a] += Cyc() - c0; }
 
 // P-CTRL's plant (section 4): +5.0 ms inside `labels` (lbl_draw), once a frame, inside the contact loop, on the
 // scenes FrameProfileScenes.h flags in kLabelsPlant. A spin, on purpose: the plant is the loop's own work.
@@ -142,6 +151,17 @@ inline void PlantSweep()
     const framebench::State& fb = framebench::S();
     if (p.plantedSweep || fb.scene < 0 || fb.done || !framebench::kSweepPlant[fb.scene]) return;
     p.plantedSweep = true;
+    delayMicroseconds(1000);
+}
+// M1-CTRL (REG-M1-static :43): +1.00 ms spun inside DrawRadarCircles, once a frame, on the scenes kCirclesPlant flags.
+static_assert(sizeof(framebench::kCirclesPlant) / sizeof(framebench::kCirclesPlant[0]) == (size_t)framebench::kNumScenes,
+              "kCirclesPlant needs one entry per scene");
+inline void PlantCircles()
+{
+    State& p = P();
+    const framebench::State& fb = framebench::S();
+    if (p.plantedCircles || fb.scene < 0 || fb.done || !framebench::kCirclesPlant[fb.scene]) return;
+    p.plantedCircles = true;
     delayMicroseconds(1000);
 }
 inline void PlantOutline()
@@ -190,6 +210,13 @@ inline bool Build(uint32_t frameUs, ProfRec& r)
     if (contactsUs < -50) p.negContacts++;
     if (restUs < -50) p.negRest++;
     r.ph[STATIC] = TenS(staticUs);
+    if ((p.seen & kStaticMask) == kStaticMask) {   // M1's four marks inside the static span
+        r.ph[ST_CIRCLES] = TenS(Span(p, B_RADAR, B_CIRC));
+        r.ph[ST_NOTES] = TenS(Span(p, B_CIRC, B_NOTES));
+        r.ph[ST_AIRPORTS] = TenS(Span(p, B_NOTES, B_APTS));
+        r.ph[ST_FOLLOW] = TenS(Span(p, B_APTS, B_FOLLOW));
+    }
+    r.ph[REPLAY] = TenS(mhz ? (int32_t)(p.cyc[A_REPLAY] / mhz) : 0);
     r.ph[CONTACTS] = TenS(contactsUs);
     r.ph[OUTLINE] = TenS(outlineUs);
     r.ph[LBL_LAYOUT] = TenS(layoutUs);
@@ -304,7 +331,7 @@ inline void EndMeasure(int scene)
     p.partial = p.negContacts = p.negRest = 0;
 }
 
-// After the bench's own dump: 32 bytes a frame, 16 frames a line, two lines a loop pass.
+// After the bench's own dump: sizeof(ProfRec) bytes a frame, 16 frames a line, two lines a loop pass.
 inline void PumpDump()
 {
     State& p = P();
@@ -312,7 +339,7 @@ inline void PumpDump()
     static const char* hexd = "0123456789abcdef";
     constexpr int kPerLine = 16;
     for (int line = 0; line < 2 && p.dumpPos < p.dumpN; ++line) {
-        char out[kPerLine * 64 + 4];
+        char out[kPerLine * 2 * sizeof(ProfRec) + 4];   // two hex digits a byte (42-byte records, A3.4)
         int o = 0;
         const int end = p.dumpPos + kPerLine < p.dumpN ? p.dumpPos + kPerLine : p.dumpN;
         for (int i = p.dumpPos; i < end; ++i) {

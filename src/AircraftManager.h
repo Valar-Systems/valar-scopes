@@ -778,6 +778,12 @@ private:
     bool fpMapRefused = false;   // a refusal is printed once and never retried
 #endif
     // THE FRAME BENCH END
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    // M1's replay arm (REG-M1-static A3.5): a keyed layer per cacheable part, replayed in that part's place
+    void M1Replay(BandCanvas& backbuffer, bool airports) const;
+#endif
+    // THE FRAME PROFILE END
 
     // Public spotting leaderboard (opt-in, off by default). Submits the logbook
     // tallies hourly through the proxy; the parsed standing feeds a Stats block.
