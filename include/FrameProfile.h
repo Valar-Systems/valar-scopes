@@ -80,6 +80,11 @@ struct State {
     bool plantedSweep = false;   // S-CTRL's plant has run on this frame (the port, list 10)
     bool plantedOutline = false; // O-CTRL's plant has run on this frame (the port, list 11)
     bool plantedCircles = false; // M1-CTRL's plant has run on this frame (list 12)
+    // M1-CHECK (REG-M1-static A4): per part (0 circles, 1 airports), the frames checked and the differing pixels;
+    // the one-pixel control's right and wrong counts, and frames where no equal pixel was left to flip.
+    int chkScene = -1;
+    uint32_t chkFrames[2] = {}, chkDiff[2] = {};
+    uint32_t chkCtrlOk = 0, chkCtrlBad = 0, chkUnplaced = 0;
     int answeredScene = -1;      // the last scene whose answered line was printed
     uint32_t cyc[kAccs] = {};
     uint32_t mhz = 0;
@@ -163,6 +168,44 @@ inline void PlantCircles()
     if (p.plantedCircles || fb.scene < 0 || fb.done || !framebench::kCirclesPlant[fb.scene]) return;
     p.plantedCircles = true;
     delayMicroseconds(1000);
+}
+// M1-CHECK's compare (A4.2): `live` is the band after the part drew live; `replay` is the same band, copied just
+// before the part drew, with the part's keyed layer pushed onto it. Every pixel, no mask. Then the CONTROL: the
+// first equal pixel from the band's centre onward (wrapping) is set to the complement of the live pixel, and the
+// whole band is counted again; it must read exactly one more.
+inline uint32_t DiffCount(const uint16_t* a, const uint16_t* b, size_t n)
+{
+    uint32_t d = 0;
+    for (size_t i = 0; i < n; ++i) d += a[i] != b[i];
+    return d;
+}
+inline void M1CheckCount(int part, const uint16_t* live, uint16_t* replay, size_t n, size_t centre)
+{
+    State& p = P();
+    const framebench::State& fb = framebench::S();
+    if (p.chkScene != fb.scene) {
+        p.chkScene = fb.scene;
+        p.chkFrames[0] = p.chkFrames[1] = p.chkDiff[0] = p.chkDiff[1] = 0;
+        p.chkCtrlOk = p.chkCtrlBad = p.chkUnplaced = 0;
+    }
+    const uint32_t d = DiffCount(live, replay, n);
+    p.chkFrames[part]++;
+    p.chkDiff[part] += d;
+    size_t idx = n;
+    for (size_t k = 0; k < n; ++k) {
+        const size_t i = (centre + k) % n;
+        if (live[i] == replay[i]) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == n) {
+        p.chkUnplaced++;
+        return;
+    }
+    replay[idx] = (uint16_t)~live[idx];
+    if (DiffCount(live, replay, n) == d + 1) p.chkCtrlOk++;
+    else p.chkCtrlBad++;
 }
 inline void PlantOutline()
 {
@@ -320,6 +363,16 @@ inline void EndMeasure(int scene)
     Serial.printf("[frame-profile] scene S%d end arm=%s frames=%d partial=%lu neg-contacts=%lu neg-rest=%lu\n",
                   scene, (scene >= 0 && scene < framebench::kNumScenes) ? framebench::kArmName[scene] : "?", p.dumpN,
                   (unsigned long)p.partial, (unsigned long)p.negContacts, (unsigned long)p.negRest);
+    // M1-CHECK's line (A4.2), right after its scene's end line; zeros if no frame was checked in this scene.
+    if (scene >= 0 && scene < framebench::kNumScenes && framebench::kScenes[scene].kind == framebench::STATIC_CHECK) {
+        const bool mine = p.chkScene == scene;
+        Serial.printf("[m1] check S%d circles frames=%lu diff=%lu airports frames=%lu diff=%lu control ok=%lu bad=%lu "
+                      "unplaced=%lu\n",
+                      scene, (unsigned long)(mine ? p.chkFrames[0] : 0), (unsigned long)(mine ? p.chkDiff[0] : 0),
+                      (unsigned long)(mine ? p.chkFrames[1] : 0), (unsigned long)(mine ? p.chkDiff[1] : 0),
+                      (unsigned long)(mine ? p.chkCtrlOk : 0), (unsigned long)(mine ? p.chkCtrlBad : 0),
+                      (unsigned long)(mine ? p.chkUnplaced : 0));
+    }
     // G-MAP (PORT-SPEC amendment 1 B), list 10 only: right after this end line, with this end line's frames.
     if (framebench::kGMap) {
         const framebench::State& fb = framebench::S();

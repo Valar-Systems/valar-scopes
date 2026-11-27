@@ -4857,9 +4857,15 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         overlapFrame.Reset();
         perf.labelFrames++;
     }
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    if (framebench::StaticCheck()) M1CheckBegin(backbuffer, false);   // M1-CHECK: the band before the circles
+#endif
+    // THE FRAME PROFILE END
     DrawRadarCircles(backbuffer);
     // THE FRAME PROFILE BEGIN
 #ifdef FRAME_PROFILE
+    if (framebench::StaticCheck()) M1CheckEnd(backbuffer, false);     // M1-CHECK: live against the keyed replay
     if (framebench::StaticReplay()) M1Replay(backbuffer, false);   // R: the circles' layer, in their place
     frameprofile::Mark(frameprofile::B_CIRC);
 #endif
@@ -4879,10 +4885,16 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
 
     // fixed geography under the moving traffic: airports ground the picture
     // ("that blip is landing at OUR airport")
+    // THE FRAME PROFILE BEGIN
+#ifdef FRAME_PROFILE
+    if (displayAirports && framebench::StaticCheck()) M1CheckBegin(backbuffer, true);   // M1-CHECK
+#endif
+    // THE FRAME PROFILE END
     if (displayAirports)
         DrawAirports(backbuffer);
     // THE FRAME PROFILE BEGIN
 #ifdef FRAME_PROFILE
+    if (displayAirports && framebench::StaticCheck()) M1CheckEnd(backbuffer, true);     // M1-CHECK
     if (displayAirports && framebench::StaticReplay()) M1Replay(backbuffer, true);   // R: the airports' layer
     frameprofile::Mark(frameprofile::B_APTS);
 #endif
@@ -6113,7 +6125,7 @@ inline Layer& Get(bool airports) { static Layer l[2]; return l[airports ? 1 : 0]
 inline bool& BuildingFlag() { static bool b = false; return b; }
 inline bool Building() { return BuildingFlag(); }
 }  // namespace m1replay
-void AircraftManager::M1Replay(BandCanvas& backbuffer, bool airports) const
+LGFX_Sprite* AircraftManager::M1Layer(BandCanvas& backbuffer, bool airports) const
 {
     m1replay::Layer& L = m1replay::Get(airports);
     if (!L.s && !L.failed) {
@@ -6125,7 +6137,7 @@ void AircraftManager::M1Replay(BandCanvas& backbuffer, bool airports) const
             Serial.printf("[m1] layer %s alloc FAILED\n", airports ? "airports" : "circles");
         }
     }
-    if (L.failed) return;
+    if (L.failed) return nullptr;
     const void* apts = cloudAirports.data();
     const size_t nApts = cloudAirports.size();
     if (!L.built || L.lat != lat || L.lon != lon || L.radLat != viewRadLat || L.radLon != viewRadLon ||
@@ -6152,9 +6164,52 @@ void AircraftManager::M1Replay(BandCanvas& backbuffer, bool airports) const
         L.nApts = nApts;
         Serial.printf("[m1] layer %s rebuilt\n", airports ? "airports" : "circles");
     }
+    return L.s;
+}
+void AircraftManager::M1Replay(BandCanvas& backbuffer, bool airports) const
+{
+    LGFX_Sprite* layer = M1Layer(backbuffer, airports);
+    if (!layer) return;
     const uint32_t c0 = frameprofile::Cyc();
-    L.s->pushSprite(&backbuffer.sprite(), 0, -backbuffer.offsetY(), m1replay::kKey);
+    layer->pushSprite(&backbuffer.sprite(), 0, -backbuffer.offsetY(), m1replay::kKey);
     frameprofile::AddCycStatic(frameprofile::A_REPLAY, c0);
+}
+// M1-CHECK (A4.2): one scratch band in PSRAM, the size of the live band. Begin copies the band as it stands just
+// before the part draws; the part then draws LIVE into the real band, as A does; End pushes the part's keyed layer
+// onto the copy, exactly as R does, and counts the two bands' differing pixels, with the one-pixel control.
+namespace m1check {
+inline LGFX_Sprite*& Scratch() { static LGFX_Sprite* s = nullptr; return s; }
+inline bool& Failed() { static bool f = false; return f; }
+}  // namespace m1check
+void AircraftManager::M1CheckBegin(BandCanvas& backbuffer, bool airports) const
+{
+    if (!M1Layer(backbuffer, airports)) return;   // built or refreshed here, outside the compare
+    LGFX_Sprite& band = backbuffer.sprite();
+    LGFX_Sprite*& s = m1check::Scratch();
+    if (!s && !m1check::Failed()) {
+        s = new LGFX_Sprite();
+        s->setColorDepth(16);
+        s->setPsram(true);
+        if (!s->createSprite(band.width(), band.height())) {
+            m1check::Failed() = true;
+            Serial.printf("[m1] check scratch alloc FAILED\n");
+        }
+    }
+    if (m1check::Failed() || band.getColorDepth() != 16 || s->bufferLength() != band.bufferLength()) return;
+    memcpy(s->getBuffer(), band.getBuffer(), band.bufferLength());
+}
+void AircraftManager::M1CheckEnd(BandCanvas& backbuffer, bool airports) const
+{
+    LGFX_Sprite* layer = M1Layer(backbuffer, airports);
+    LGFX_Sprite* s = m1check::Scratch();
+    LGFX_Sprite& band = backbuffer.sprite();
+    if (!layer || !s || m1check::Failed() || band.getColorDepth() != 16 || s->bufferLength() != band.bufferLength())
+        return;
+    layer->pushSprite(s, 0, -backbuffer.offsetY(), m1replay::kKey);
+    const size_t n = band.bufferLength() / 2;
+    const size_t centre = (size_t)(band.height() / 2) * (size_t)band.width() + (size_t)(band.width() / 2);
+    frameprofile::M1CheckCount(airports ? 1 : 0, (const uint16_t*)band.getBuffer(), (uint16_t*)s->getBuffer(), n,
+                               centre % n);
 }
 #endif
 // THE FRAME PROFILE END

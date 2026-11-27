@@ -37,17 +37,18 @@ constexpr bool kOutlinePlant[] = {false, true, false, false, false, false};
 constexpr bool kCirclesPlant[] = {false, false, false, false, false, false};
 constexpr bool kGMap = false;
 #elif FRAME_PROFILE_GAINS == 12
-// M1 (REG-M1-static, A2/A3): M1-CTRL (+1.00 ms spun inside DrawRadarCircles, the control on st_circles), then A1
-// (circles and airports drawn live), R (replayed from the keyed layer), A2. Level 40, weather as v20 ships it,
-// FrameBench's own settle 100 s / measure 120 s (A3: the 4,096-frame buffer).
+// M1 (REG-M1-static, A2-A4): M1-CHECK first and untimed (A4: live against keyed replay on the same band, every
+// frame, with its one-pixel control), then M1-CTRL (+1.00 ms spun inside DrawRadarCircles, the control on
+// st_circles), A1 (circles and airports drawn live), R (replayed from the keyed layer), A2. Level 40, weather as v20
+// ships it, FrameBench's own settle 100 s / measure 120 s (A3: the 4,096-frame buffer).
 static const Scene kScenes[] = {
-    {C1, 40, true}, {C1, 40, true}, {STATIC_REPLAY, 40, true}, {C1, 40, true},
+    {STATIC_CHECK, 40, true}, {C1, 40, true}, {C1, 40, true}, {STATIC_REPLAY, 40, true}, {C1, 40, true},
 };
-static const char* const kArmName[] = {"M1-CTRL", "M1-A1", "M1-R", "M1-A2"};
-constexpr bool kLabelsPlant[] = {false, false, false, false};
-constexpr bool kSweepPlant[] = {false, false, false, false};
-constexpr bool kOutlinePlant[] = {false, false, false, false};
-constexpr bool kCirclesPlant[] = {true, false, false, false};
+static const char* const kArmName[] = {"M1-CHECK", "M1-CTRL", "M1-A1", "M1-R", "M1-A2"};
+constexpr bool kLabelsPlant[] = {false, false, false, false, false};
+constexpr bool kSweepPlant[] = {false, false, false, false, false};
+constexpr bool kOutlinePlant[] = {false, false, false, false, false};
+constexpr bool kCirclesPlant[] = {false, true, false, false, false};
 constexpr bool kGMap = false;
 #else
 #error "the port's lists are 10 (1b-MAP), 11 (W) and 12 (M1)"

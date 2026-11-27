@@ -48,7 +48,8 @@ namespace framebench {
 // paths (wxsweep::Blend / mapsweep::Blend(pct, ..)), SWEEP_LUT is main's shared table; OUTLINE_8COPY is today's 8-copy
 // loop, OUTLINE_W main's W path, OUTLINE_WCHECK draws both and counts the pixels that differ (untimed; W only).
 enum Kind : uint8_t { C1 = 0, C1_PUSH10 = 1, C1_PUSH60 = 2, C1_LOOP10 = 3, SWEEP_OLD = 4, SWEEP_LUT = 5,
-                      OUTLINE_8COPY = 6, OUTLINE_W = 7, OUTLINE_WCHECK = 8, STATIC_REPLAY = 9, kKinds };
+                      OUTLINE_8COPY = 6, OUTLINE_W = 7, OUTLINE_WCHECK = 8, STATIC_REPLAY = 9,
+                      STATIC_CHECK = 10, kKinds };
 constexpr int kLevel = 40;      // C1's level: a scene's default, and Level() outside a scene
 constexpr int kTableMax = 60;   // the rows TBL-HOST verifies (tbl_host_lv.py: i < 60); Allocate() refuses a level above
 struct Scene {
@@ -68,9 +69,9 @@ static const Scene kScenes[] = {{C1}};   // image A: A1, and A2 after B
 constexpr int kNumScenes = sizeof(kScenes) / sizeof(kScenes[0]);
 static const char* const kKindName[] = {"C1",        "C1+push10",     "C1+push60", "C1+loop10",    "sweep-old",
                                         "sweep-lut", "outline-8copy", "outline-w", "outline-wcheck",
-                                        "static-replay"};
+                                        "static-replay", "static-check"};
 static_assert(sizeof(kKindName) / sizeof(kKindName[0]) == kKinds, "kKindName needs one entry per Kind");
-constexpr uint32_t kPushDelayMs[] = {0, 10, 60, 0, 0, 0, 0, 0, 0, 0};
+constexpr uint32_t kPushDelayMs[] = {0, 10, 60, 0, 0, 0, 0, 0, 0, 0, 0};
 static_assert(sizeof(kPushDelayMs) / sizeof(kPushDelayMs[0]) == kKinds, "kPushDelayMs needs one entry per Kind");
 
 // THE HOME (PORT-SPEC amendments 1 and 2b): the embedded public fixture ksfo.bmpk's own centre (its header's
@@ -291,6 +292,8 @@ inline bool OutlineOld() { return InScene() && kScenes[S().scene].kind == OUTLIN
 inline bool OutlineWCheck() { return InScene() && kScenes[S().scene].kind == OUTLINE_WCHECK; }
 // M1's replay arm (REG-M1-static A2/A3): the cacheable static parts are replayed from a keyed layer, not drawn live.
 inline bool StaticReplay() { return InScene() && kScenes[S().scene].kind == STATIC_REPLAY; }
+// M1-CHECK (REG-M1-static A4): live and keyed replay compared on the same band, every frame, untimed.
+inline bool StaticCheck() { return InScene() && kScenes[S().scene].kind == STATIC_CHECK; }
 
 // The table's synthetic hexes (fb0000 up to the list's largest level) never leave the board: the enrichment scan's
 // region skips them. The LARGEST level, never the current one: after a scene drops from 60 to 20, fb0014 .. fb003b stay

@@ -780,8 +780,12 @@ private:
     // THE FRAME BENCH END
     // THE FRAME PROFILE BEGIN
 #ifdef FRAME_PROFILE
-    // M1's replay arm (REG-M1-static A3.5): a keyed layer per cacheable part, replayed in that part's place
+    // M1's replay arm (REG-M1-static A3.5): a keyed layer per cacheable part, replayed in that part's place; and
+    // M1-CHECK (A4), which compares that replay with the live draw on the same band
+    LGFX_Sprite* M1Layer(BandCanvas& backbuffer, bool airports) const;
     void M1Replay(BandCanvas& backbuffer, bool airports) const;
+    void M1CheckBegin(BandCanvas& backbuffer, bool airports) const;
+    void M1CheckEnd(BandCanvas& backbuffer, bool airports) const;
 #endif
     // THE FRAME PROFILE END
 
