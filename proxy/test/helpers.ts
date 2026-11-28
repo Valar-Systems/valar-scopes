@@ -1,5 +1,6 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import worker from "../src/index";
+import { deriveDeviceKey } from "../src/deviceauth";
 import type { Env } from "../src/types";
 
 // Per-device keys are the only auth path (the shared BLIP_KEYS list was removed
@@ -24,6 +25,12 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
 // "X-Blip-Key": TEST_KEY by hand: a key without its device id is now a 401, and
 // that half-pair is the easiest thing in the world to leave behind.
 export const AUTH_HEADERS = { "X-Blip-Key": TEST_KEY, "X-Blip-Device": TEST_DEVICE } as const;
+
+// The credential pair for ANY test id: that id and the key derived for it under TEST_DEVICE_SECRET. For a request that
+// must come FROM a given device, such as a leaderboard submit, which is accepted only for the device that sends it.
+export async function authHeadersFor(id: string): Promise<Record<string, string>> {
+  return { "X-Blip-Key": await deriveDeviceKey(TEST_DEVICE_SECRET, id), "X-Blip-Device": id };
+}
 
 export function apiRequest(path: string, headers: Record<string, string> = {}): Request {
   return new Request(`https://proxy.test${path}`, {

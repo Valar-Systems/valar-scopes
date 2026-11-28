@@ -430,7 +430,7 @@ async function route(
   // airport routes read together.
   const airportMatch = api.suffix.match(/^airport\/([^/]+)$/);
   if (airportMatch) return handleAirportByCode(env, airportMatch[1] as string);
-  if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env);
+  if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env, auth.deviceId);   // the verified id, as config
   const enrichMatch = api.suffix.match(/^enrich\/([^/]+)$/);
   if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta);
   const photoMatch = api.suffix.match(/^photo\/([^/]+)$/);
