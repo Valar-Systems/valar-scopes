@@ -1,8 +1,8 @@
 import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { rarityMultiplier } from "../src/leaderboard";
 import { deviceLabel } from "../src/devlabel";
-import { AUTH_HEADERS, call, TEST_KEY } from "./helpers";
+import { AUTH_HEADERS, authHeadersFor, call, TEST_DEVICE, TEST_KEY } from "./helpers";
 
 // Capture the structured console lines the submit path emits, so a diagnostic
 // that is supposed to fire can be shown firing rather than assumed to.
@@ -29,17 +29,36 @@ async function captureLogs<T>(fn: () => Promise<T>): Promise<{ result: T; events
 const API = "/api/v1/blipscope";
 const PAGE = "/blipscope";
 
-// A leaderboard submit: authed POST with a JSON body.
+// A leaderboard submit: authed POST with a JSON body, sent AS the device its body names, since a submit is accepted
+// only for the device that sends it. The credentials come from KEYED, filled once below for this file's ids. A body
+// whose id is not a device id at all ("nope") keeps the default pair, so its 400 is still the body's own. A device id
+// missing from KEYED throws: a test bug, never a silent fall-back to another device's credentials.
+const KEYED = new Map<string, Record<string, string>>();
 function submit(body: unknown, headers: Record<string, string> = {}, path = `${API}/leaderboard`): Request {
+  const id = (body as { id?: unknown } | null)?.id;
+  let auth: Record<string, string> = { ...AUTH_HEADERS };
+  if (typeof id === "string" && /^[0-9a-f]{8,32}$/.test(id)) {
+    const k = KEYED.get(id);
+    if (!k) throw new Error(`submit(): no test credentials for this id; add it to KEYED's list`);
+    auth = k;
+  }
   return new Request(`https://proxy.test${path}`, {
     method: "POST",
-    headers: { ...AUTH_HEADERS, "Content-Type": "application/json", ...headers },
+    headers: { ...auth, "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
 }
 
 const ID_A = "aaaa0001";
 const ID_B = "bbbb0002";
+
+// Every device id this file submits as: the two named ones, the rarity fillers, the model-shape ids, and TEST_DEVICE.
+beforeAll(async () => {
+  const ids = [ID_A, ID_B, TEST_DEVICE,
+    ...Array.from({ length: 20 }, (_, i) => `f000${1000 + i}`),
+    ...Array.from({ length: 5 }, (_, i) => `cccc000${i}`)];
+  for (const id of ids) KEYED.set(id, await authHeadersFor(id));
+});
 
 // Board is cached in KV between tests in the same worker; clear it so each test
 // sees a fresh aggregation.
@@ -734,5 +753,71 @@ describe("the stored model (docs/leaderboard-model-shape.md)", () => {
   it("LM4: no header stores nothing, as before", async () => {
     await call(submit(body(ID_B)));
     expect(await stored(ID_B)).toBe("");
+  });
+});
+
+// A submit is accepted only for the device that sends it: the body's id must be the VERIFIED sender's, compared with
+// the id the auth gate verified (index.ts passes it, as it does to /config). Rows LB-B1 to LB-B5; LB-B6 is LL5b in
+// device-label-lines.test.ts. Headers are built explicitly here, never through submit(), so the helper's own choice of
+// credentials cannot hide a mismatch.
+describe("a submit is accepted only for the device that sends it", () => {
+  const post = (body: unknown, headers: Record<string, string>, path = `${API}/leaderboard`) =>
+    new Request(`https://proxy.test${path}`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const keysUnder = async (prefix: string) =>
+    (await env.ENRICH_KV.list({ prefix })).keys.map((k) => k.name).sort();
+  const other = { id: ID_B, name: "Other", claimed: { airlines: 9 }, claimedTypes: ["A320", "C17"] };
+
+  // ID_B's own row, written by ID_B itself: the state a refused submit must leave exactly as it was.
+  async function seedB() {
+    const res = await call(post({ id: ID_B, name: "Bee", claimed: { airlines: 1 }, claimedTypes: ["A320"] }, KEYED.get(ID_B)!));
+    expect(res.status, "CONTROL: ID_B's own submit is accepted").toBe(200);
+    return {
+      row: await env.ENRICH_KV.get(`lb:dev:${ID_B}`),
+      names: await keysUnder("lb:name:"),
+      firsts: await keysUnder("lb:firsttype:"),
+    };
+  }
+
+  async function refusedWritesNothing(path: string) {
+    const before = await seedB();
+    expect(before.row, "CONTROL: the seed wrote a row").not.toBeNull();
+    const res = await call(post(other, { ...AUTH_HEADERS }, path));
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe("id_mismatch");
+    expect(await env.ENRICH_KV.get(`lb:dev:${ID_B}`)).toBe(before.row);
+    expect(await keysUnder("lb:name:")).toEqual(before.names);
+    expect(await keysUnder("lb:firsttype:")).toEqual(before.firsts);
+  }
+
+  it("LB-B1: a submit authenticated as one device, naming another in its body, is refused 403 id_mismatch and writes nothing", async () => {
+    await refusedWritesNothing(`${API}/leaderboard`);
+  });
+
+  it("LB-B2: the same submit naming its own sender is accepted (the control)", async () => {
+    const res = await call(post({ ...other, id: TEST_DEVICE }, { ...AUTH_HEADERS }));
+    expect(res.status).toBe(200);
+    expect(await env.ENRICH_KV.get(`lb:dev:${TEST_DEVICE}`)).not.toBeNull();
+  });
+
+  it("LB-B3: the legacy path refuses it the same way", async () => {
+    await refusedWritesNothing("/v1/leaderboard");
+  });
+
+  it("LB-B4: the comparison uses the verified id, so an upper-case device header with a matching body is accepted", async () => {
+    // The auth gate lowercases the header before verifying (index.ts), so this pair authenticates as TEST_DEVICE.
+    expect(TEST_DEVICE.toUpperCase(), "CONTROL: the upper-case form differs").not.toBe(TEST_DEVICE);
+    const res = await call(post({ ...other, id: TEST_DEVICE }, { "X-Blip-Key": TEST_KEY, "X-Blip-Device": TEST_DEVICE.toUpperCase() }));
+    expect(res.status).toBe(200);
+  });
+
+  it("LB-B5: the refusal claims no display name", async () => {
+    await seedB();
+    const res = await call(post(other, { ...AUTH_HEADERS }));
+    expect(res.status, "CONTROL: it was refused").toBe(403);
+    expect(await env.ENRICH_KV.get("lb:name:other")).toBeNull();
   });
 });

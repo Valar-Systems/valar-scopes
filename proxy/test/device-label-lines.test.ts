@@ -1,10 +1,10 @@
 import { env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { deviceLabel } from "../src/devlabel";
 import { deviceIdFromMac, handleProvision, PROVISION_DAILY_CAP } from "../src/provision";
 import { REVOKED_KEY, resetRevocationCache } from "../src/revocation";
 import fixture from "./fixtures/mint-equivalence.json";
-import { AUTH_HEADERS, call, testEnv } from "./helpers";
+import { AUTH_HEADERS, authHeadersFor, call, TEST_DEVICE, testEnv } from "./helpers";
 
 /* ===========================================================================
  * "LABEL TOO" (the owner, 2026-11-17): the log lines that carried a device id
@@ -176,8 +176,11 @@ describe("LL5-LL7: the leaderboard lines carry the label, never the id", () => {
   const API = "/api/v1/blipscope";
   const ID_A = "aaaa0001";
   const ID_C = "cccc0003";
+  // A submit is accepted only for the device that sends it, so LL5's submits are sent AS ID_A.
+  let asA: Record<string, string> = {};
+  beforeAll(async () => { asA = await authHeadersFor(ID_A); });
   const submit = (body: unknown) => new Request(`https://proxy.test${API}/leaderboard`, {
-    method: "POST", headers: { ...AUTH_HEADERS, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method: "POST", headers: { ...asA, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const month = () => new Date().toISOString().slice(0, 7);
   /** A stored row whose score has no claim behind it: a claimed type in the map, zero claimed counts. */
@@ -209,6 +212,21 @@ describe("LL5-LL7: the leaderboard lines carry the label, never the id", () => {
     expect(keys(o)).toEqual(["clamps", "devl", "evt", "legacy", "model"]);
     expect(o.devl).toBe(await deviceLabel(ID_A));
     expect(lines.join("\n")).not.toContain(ID_A);
+  });
+
+  // LB-B6 of the leaderboard fix's registration: a submit is accepted only for the device that sends it, and the
+  // refusal's one line names the verified SENDER by label, never either id.
+  it("LL5b: lb_id_mismatch: devl of the sender only -- and no id", async () => {
+    const res = await call(new Request(`https://proxy.test${API}/leaderboard`, {
+      method: "POST", headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: ID_A, name: "Other", claimed: {}, claimedTypes: [] }),
+    }));
+    expect(res.status, "CONTROL: the submit was refused").toBe(403);
+    const o = one("lb_id_mismatch");
+    expect(keys(o)).toEqual(["devl", "evt"]);
+    expect(o.devl).toBe(await deviceLabel(TEST_DEVICE));
+    expect(lines.join("\n")).not.toContain(ID_A);
+    expect(lines.join("\n")).not.toContain(TEST_DEVICE);
   });
 
   it("LL6: incoherent_row: devl and points -- and no id", async () => {
