@@ -38,8 +38,9 @@
 // THE PORT builds the profile's lists 10 and 11 and nothing else (PORT-SPEC b8c558fe87b9); bench/m1-static adds
 // list 12 (REG-M1-static A2/A3).
 #if !defined(FRAME_PROFILE) || !defined(FRAME_PROFILE_GAINS) || \
-    (FRAME_PROFILE_GAINS != 10 && FRAME_PROFILE_GAINS != 11 && FRAME_PROFILE_GAINS != 12)
-#error "bench/m1-static builds the frame profile's lists 10, 11 (PORT-SPEC b8c558fe87b9) and 12 (REG-M1-static) only"
+    (FRAME_PROFILE_GAINS != 10 && FRAME_PROFILE_GAINS != 11 && FRAME_PROFILE_GAINS != 12 && \
+     FRAME_PROFILE_GAINS != 13)
+#error "bench/v20-fb builds the frame profile's lists 10, 11 (PORT-SPEC b8c558fe87b9), 12 (REG-M1-static) and 13 (REG-V20FB) only"
 #endif
 
 namespace framebench {

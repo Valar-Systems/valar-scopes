@@ -16,8 +16,10 @@ MEMBER = {"infotext": "displayInfoText", "triangle": "displayTriangles", "trail"
 
 def load(tree):
     rd = lambda rel: open(os.path.join(tree, rel), encoding="utf-8").read()
+    saved = os.path.join(tree, "include", "FrameProfileSavedLabels.h")
     return {"scenes": rd("include/FrameProfileScenes.h"), "fields": rd("src/AircraftInfoFields.cpp"),
-            "header": rd("src/AircraftManager.h")}
+            "header": rd("src/AircraftManager.h"),
+            "saved": open(saved, encoding="utf-8").read() if os.path.exists(saved) else None}
 
 
 def arr(text, name):
@@ -47,6 +49,34 @@ def rows(f):
     out["K2"] = (not bad, "; ".join(bad) or f"{len(MEMBER)} defaults match")
     empt = [k for k in keys if (k.startswith("info-") or k == "wx-look") and ans[k] != ""]
     out["K3"] = (not empt, f"not empty: {empt}" if empt else "info-* and wx-look answer \"\"")
+    # K4, list 13 only (REG-V20FB): the SAVED scenes' label set. Its keys are the table's, its count is its list's,
+    # its source stamp is 12 hex (or PLACEHOLDER, which the reader refuses to grade), and list 13 has 4 kSavedScene
+    # entries, two of them true.
+    if "FRAME_PROFILE_GAINS == 13" in f["scenes"]:
+        why = []
+        sv = f.get("saved")
+        if not sv:
+            why.append("no FrameProfileSavedLabels.h")
+        else:
+            m = re.search(r"kSavedOn\[\] = \{(.*?)\};", sv, re.S)
+            on = [k for k in re.findall(r'"([^"]*)"', m.group(1)) if k] if m else None
+            n = re.search(r"kSavedOnCount = (\d+);", sv)
+            src = re.search(r'kSavedSource = "([^"]*)";', sv)
+            if on is None or not n or not src:
+                why.append("the header lacks kSavedOn, kSavedOnCount or kSavedSource")
+            else:
+                if not set(on) <= table:
+                    why.append(f"keys outside the table: {sorted(set(on) - table)}")
+                if int(n.group(1)) != len(on):
+                    why.append(f"count {n.group(1)} != {len(on)} listed")
+                if not re.fullmatch(r"[0-9a-f]{12}|PLACEHOLDER", src.group(1)):
+                    why.append(f"source stamp {src.group(1)!r}")
+        blk = f["scenes"].split("FRAME_PROFILE_GAINS == 13", 1)[1].split("#else", 1)[0]
+        ks = re.search(r"kSavedScene\[\] = \{(.*?)\};", blk, re.S)
+        flags = re.findall(r"true|false", ks.group(1)) if ks else []
+        if len(flags) != 4 or flags.count("true") != 2:
+            why.append(f"kSavedScene {flags}")
+        out["K4"] = (not why, "; ".join(why) or "list 13's saved label set: table keys, count, stamp; 2 of 4 scenes SAVED")
     return out
 
 
@@ -88,6 +118,11 @@ def selftest(tree):
     rc |= plant("one info key dropped from the answers", drop, ["K1"])
     rc |= plant("a member's default flipped in the header", flip, ["K2"])
     rc |= plant("wx-look answered \"A\" instead of \"\"", answer, ["K3"])
+    if base.get("saved") is not None and "FRAME_PROFILE_GAINS == 13" in base["scenes"]:
+        def badkey(f):
+            f["saved"] = f["saved"].replace('kSavedOn[] = {', 'kSavedOn[] = {"info-typo", ', 1)
+            f["saved"] = re.sub(r"kSavedOnCount = (\d+);", lambda m: f"kSavedOnCount = {int(m.group(1)) + 1};", f["saved"], count=1)
+        rc |= plant("a saved label key outside the table", badkey, ["K4"])
     print("selftest PASSED" if rc == 0 else "selftest FAILED")
     return rc
 

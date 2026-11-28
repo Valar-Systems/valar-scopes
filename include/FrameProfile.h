@@ -348,6 +348,9 @@ inline void SelfTime()
     p = keep;
     Serial.printf("[frame-profile] cost %lu ns/frame cpu=%lu\n", (unsigned long)((t1 - t0) / 10),
                   (unsigned long)p.mhz);
+#if defined(FP_SAVED_LABELS)
+    Serial.printf("[frame-profile] saved-labels source %s on %d\n", framebench::kSavedSource, framebench::kSavedOnCount);
+#endif
 }
 
 // framebench::EndMeasure's region: this scene's profile goes to the dump, and its counts are printed.
