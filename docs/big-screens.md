@@ -249,3 +249,20 @@ that myself."
   excerpt of a longer message, verbatim: "2.1 native: it works. I know this board and don't need to test it. Close the
   question and take the November 12 "unknown device" note off the list." The 2.8"'s facts stay not known from our
   records.
+
+## 2026-11-28: the 7" is round, 177.8 mm (append only; the rows above are left as written)
+
+The owner, verbatim (relayed by the orchestrator, 2026-11-28, passed to p4 by valarscopes-screen): "7in: 177.8. shape:
+round".
+
+- **The 7"'s visible area is ROUND, 177.8 mm in diameter (7.0 in).** It supersedes the 172.8 mm in section 1's table
+  (the 7" row) and in section 5's measuring step ("to confirm 172.8 mm and 599 mm"). That step now confirms 177.8 mm.
+- **The derived figures move with it**, computed rather than copied: 1080 / 177.8 = 6.07 px per mm (was 6.25), and
+  177.8 / 1080 = 0.165 mm per px (was 0.160). Section 1's "1080 px at 0.16 mm per pixel" reads 0.165 from here on.
+- The old 172.8 and its 6.25 / 0.160 were consistent with each other, so the table was arithmetically right for the
+  wrong diameter.
+- **What else it touches, checked line by line:** section 2's sizing rules (text, lines, touch) are formulas in the
+  diameter, so they take 177.8 as their input unchanged. ONE STATED FIGURE may move and is NOT recomputed here:
+  section 2's "their 720 and 1080 text is 4% over the 3.8 mm target" was worked at the old 7" pixel size (0.160 mm).
+  It is re-derived with the units layer (step 2), not by hand.
+- The same value goes to the web app session for the K1 card and credit sizing (screen-diameter-mm = 177.8).
