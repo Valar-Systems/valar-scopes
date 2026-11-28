@@ -43,7 +43,9 @@
 // the strap pin -> touch reset, GPIO40 clusters with the TF pins -> TF_CS); DC=18/CS=2
 // CONFIRMED 2026-07-09 by firmware trial (splash + setup portal render correctly).
 #define BLIPSCOPE_DISP_SPI_HOST   SPI3_HOST   // the demo used SPI3 for the panel (FSPI is the TF card)
+#ifndef BLIPSCOPE_DISP_FREQ_WRITE   // L2's bench read may set 80 MHz (bench envs only)
 #define BLIPSCOPE_DISP_FREQ_WRITE 40000000
+#endif
 #define BLIPSCOPE_DISP_PIN_MOSI   10
 #define BLIPSCOPE_DISP_PIN_SCLK   3
 #define BLIPSCOPE_DISP_PIN_DC     18

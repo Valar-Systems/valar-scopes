@@ -437,6 +437,11 @@ void setup()
   // wrong-env flash presents as a hardware or upstream fault, and the only cheap
   // defence is that the device says its own name unprompted.
   BuildIdentity::PrintBanner();
+#ifdef BLIPSCOPE_L2_BENCH
+#define L2_STR2(x) #x
+#define L2_STR(x) L2_STR2(x)
+  Serial.printf("%s\n", "[l2-bench] freq_write=" L2_STR(BLIPSCOPE_DISP_FREQ_WRITE));   // L2's bench read: the clock this image runs
+#endif
   // ...and which half of the flash it woke up in. Same reasoning as the banner: after an
   // OTA the device is the only thing that can tell you the update stuck rather than being
   // rolled back, and it must say so unprompted.
