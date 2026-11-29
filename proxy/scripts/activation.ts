@@ -4,11 +4,17 @@
  *   npx tsx scripts/activation.ts add    <16-hex id> [--staging]
  *   npx tsx scripts/activation.ts reset  <16-hex id> [--staging]
  *   npx tsx scripts/activation.ts status <16-hex id> [--staging]
- *   npx tsx scripts/activation.ts import <file>      [--staging]   MACs one per line, or esptool logs
+ *   npx tsx scripts/activation.ts import <file>      [--staging]   MACs one per line, esptool logs, or the flasher's log
  *   npx tsx scripts/activation.ts seed   <file>      [--staging] [--state listed|activated]   BEFORE #548 deploys
  *   npx tsx scripts/activation.ts seed   --ledger    [--staging] --state activated              grandfather enr:dev:
  *   npx tsx scripts/activation.ts seed   --token-ids test-device,records-device --state activated
  *   npx tsx scripts/activation.ts sweep  --ledger | --token-ids test-device,records-device    AFTER #548 deploys
+ *   npx tsx scripts/activation.ts verify <file>      [--staging]   READ-ONLY: what the list holds for the file's ids
+ *
+ * THE FLASHER'S LOG (flash-log.csv) is a CSV whose header names a MAC column; a row whose MAC cell is
+ * empty (an attempt that never read a MAC) is skipped and named by its number. VERIFY lists `act:`
+ * with the kv-read token, asks only for keys that listing returned, and prints counts: exit 0
+ * COMPLETE (every id has a row, no bad line), 1 INCOMPLETE. It needs no provision token.
  *
  * The id is the one the customer reads off the Connect screen or the config page.
  *
@@ -35,10 +41,10 @@ import { ACTIVATION_ID_RE, actKey, MAX_BATCH } from "../src/activation";
 import { deviceIdFromMac } from "../src/provision";
 import {
   chunk, errorCode, failureText, parseImport, parseRecords, seedWith, sumAdd, summarize, summarizeSeed, summarizeSweep,
-  sweepCounts,
+  sweepCounts, verifyReport,
   type SeedState, type SeedStore,
 } from "./activation-lib";
-import { bulkGet, kvTargetFromWranglerToml } from "./kv-rest";
+import { bulkGet, kvTargetFromWranglerToml, listKeys } from "./kv-rest";
 import { readTokenFile, type TokenPurpose } from "./token-file";
 
 const BASES = { production: "https://scopes.valarsystems.com", staging: "https://scopes-staging.valarsystems.com" } as const;
@@ -46,7 +52,7 @@ const TOKEN_FILES = { production: "provision-token", staging: "provision-token-s
 
 function usage(msg: string): never {
   console.error(`activation: ${msg}`);
-  console.error("usage: activation.ts add|reset|status <16-hex id> [--staging]   |   activation.ts import|seed <file> [--staging]");
+  console.error("usage: activation.ts add|reset|status <16-hex id> [--staging]   |   activation.ts import|seed|verify <file> [--staging]");
   process.exit(2);
 }
 
@@ -73,8 +79,8 @@ if (seedFromStore ? rest.length !== 1 : rest.length !== 2 || !target) usage("exp
 if (!op) usage("expected an operation");
 if (seedState !== "listed" && seedState !== "activated") usage("--state must be listed or activated");
 if (fromLedger && tokenIds !== undefined) usage("seed takes one source: a file, --ledger, or --token-ids");
-if (op !== "add" && op !== "reset" && op !== "status" && op !== "import" && op !== "seed" && op !== "sweep") {
-  usage("the operation must be add, reset, status, import, seed or sweep");
+if (op !== "add" && op !== "reset" && op !== "status" && op !== "import" && op !== "seed" && op !== "sweep" && op !== "verify") {
+  usage("the operation must be add, reset, status, import, seed, sweep or verify");
 }
 if (op === "sweep" && !seedFromStore) usage("sweep takes --ledger or --token-ids");
 
@@ -133,6 +139,12 @@ function wranglerStore(envName: string): SeedStore {
       }
     },
   };
+}
+
+/** The flasher's rows with no MAC: skipped, and named by their numbers only. */
+function noMacNote(lines: readonly number[] | undefined): void {
+  if (!lines || lines.length === 0) return;
+  console.log(`${lines.length} row(s) have no MAC and were skipped (line ${lines.slice(0, 20).join(", ")}${lines.length > 20 ? ", ..." : ""})`);
 }
 
 function token(): string {
@@ -230,6 +242,37 @@ async function main(): Promise<void> {
     console.log(summarizeSeed(env, result));
     process.exit(result.complete ? 0 : 1);
   }
+  if (op === "verify") {
+    // READ-ONLY. The act: listing comes first, and only names it returned are read back, so no key is asked for
+    // that the namespace did not already hold. Counts only (verifyReport), and the exit is its verdict.
+    if (!existsSync(target!)) usage("the file does not exist");
+    const parsed = parseRecords(readFileSync(target!, "utf8"));
+    const ids = parsed.mode === "macs" ? [...new Set(await Promise.all(parsed.macs.map(deviceIdFromMac)))] : parsed.ids;
+    console.log(`verify (${env}): ${ids.length} unique id(s) from a ${parsed.mode} file`);
+    if (parsed.badLines.length > 0) {
+      console.log(`${parsed.badLines.length} bad line(s) (line ${parsed.badLines.slice(0, 20).join(", ")}${parsed.badLines.length > 20 ? ", ..." : ""})`);
+    }
+    noMacNote(parsed.noMacLines);
+    const t = kvTargetFromWranglerToml(join(PROXY_DIR, "wrangler.toml"), env, readTokenFile("kv-read"));
+    const wanted = new Set(ids.map((id) => actKey(id)));
+    const names = [...(await listKeys(t, actKey("")))].filter((n) => wanted.has(n));
+    const rows = await bulkGet(t, names);
+    const states = new Map<string, string>();
+    for (const n of names) {
+      let s = "unreadable";
+      try {
+        const st = (JSON.parse(rows[n] ?? "null") as { state?: unknown } | null)?.state;
+        if (typeof st === "string") s = st;
+      } catch { /* unreadable */ }
+      states.set(n.slice(actKey("").length), s);
+    }
+    const r = verifyReport(ids, states, parsed.noMacLines ?? [], parsed.badLines, env);
+    console.log(r.line);
+    // exitCode, then return, NOT process.exit(): exiting while fetch's handles are still closing aborts on Windows
+    // (libuv's async.c assertion, exit 127, seen on this op's first run), and the exit code is verify's verdict.
+    process.exitCode = r.complete ? 0 : 1;
+    return;
+  }
   if (op === "seed") {
     if (!existsSync(target!)) usage("the records file does not exist");
     const parsed = parseRecords(readFileSync(target!, "utf8"));
@@ -239,6 +282,7 @@ async function main(): Promise<void> {
     const ids = parsed.mode === "macs" ? [...new Set(await Promise.all(parsed.macs.map(deviceIdFromMac)))] : parsed.ids;
     if (ids.length === 0) refuse("the file holds no id or MAC; nothing was written");
     console.log(`seed (${env}): ${ids.length} unique id(s) from a ${parsed.mode} file, as ${seedState}`);
+    noMacNote(parsed.noMacLines);
     const result = await seedWith(wranglerStore(env), ids, seedState as SeedState);
     console.log(summarizeSeed(env, result));
     process.exit(result.complete ? 0 : 1);
@@ -252,6 +296,7 @@ async function main(): Promise<void> {
     }
     if (parsed.macs.length === 0) refuse("the file holds no MAC; nothing was sent");
     console.log(`import (${env}): ${parsed.macs.length} unique MAC(s) read from a ${parsed.mode}`);
+    noMacNote(parsed.noMacLines);
     const tok = token();
     const answers: Record<string, unknown>[] = [];
     for (const batch of chunk(parsed.macs, MAX_BATCH)) answers.push(await post({ op: "add", macs: batch }, tok));
