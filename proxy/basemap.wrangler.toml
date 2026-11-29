@@ -55,7 +55,7 @@ head_sampling_rate = 1
 
 # Request (invocation) logs off, as on the proxy: the builder's own build line stays (D4's (B), 2026-11-18).
 [env.staging.observability.logs]
-invocation_logs = false
+invocation_logs = true
 
 # The same, read-only store as production: there is one sealed store, and the builder never writes.
 [[env.staging.r2_buckets]]
