@@ -150,6 +150,21 @@ what one guess costs.
 **Not adopted (ruling):** making ids live only when their order ships. It needs per-unit tracking
 at packing.
 
+### A reset that expires (2026-11-29)
+
+**What changed:** a reset re-opens an id for a **window**, not indefinitely.
+
+- **The window:** `activation.ts reset <id>` re-opens the id for **30 minutes**. `--for 45m` or `--for 2h` sets
+  another window, from 1 minute to 24 hours. The admin route takes it as `forMinutes` and answers with
+  `window_minutes`; any other value is refused (400 `bad_window`) before anything is written.
+- **An activation inside the window** works as before, and closes the id again.
+- **Unused when the window ends,** the id reads `activated` again, on every path (the gate, `status`, `add`, `reset`).
+  The first read after the window writes that back, under the current key generation.
+- **A listed id with no window never lapses:** stock imported onto the list, and every row written before this change.
+- So the support step for an erased board is: run the reset **while the customer is ready**, then they set the board
+  up within the window. If the window passes, run the reset again.
+- Pinned by `test/activation-reset.test.ts`.
+
 ## Predictions (frozen before any code; the suite is run only after the code is written)
 
 ### S-0: the existing tests against the change, before any of them is adapted
