@@ -266,3 +266,25 @@ round".
   section 2's "their 720 and 1080 text is 4% over the 3.8 mm target" was worked at the old 7" pixel size (0.160 mm).
   It is re-derived with the units layer (step 2), not by hand.
 - The same value goes to the web app session for the K1 card and credit sizing (screen-diameter-mm = 177.8).
+
+## 2026-11-30: after v20's freeze, the owner's two rulings (append only; the plan above is left as written)
+
+The owner, verbatim, both relayed to p4 by the orchestrator on 2026-11-30 (no action before v20's freeze):
+
+- **02:09Z:** "Big-screen work after v20's freeze, as planned. The 8.2" and 15.6" stay sold out on the store until it
+  is done and I've looked at it on the screen. When it's planned, include the home update rhythm judged on the screen
+  itself, not only kiosk mode."
+- **02:11Z:** "The native Linux renderer trial: on hold until the firmware has text that scales and a map that draws at
+  any size. Plan that work once, after the freeze, for every large screen together."
+
+What that adds to this plan, and what it doesn't:
+
+- **The release gate for the 8.2" and 15.6" listings is his own look on the screen**, after the work is done. They stay
+  sold out until then.
+- **The home update rhythm is judged on the screen itself, kiosk mode OFF as well as ON.** The orchestrator's context:
+  with kiosk off, the screen slows to the firmware's idle and night poll rates. So a plan judged only in kiosk mode
+  would miss the rhythm an owner actually sees.
+- **The native Linux renderer trial waits** for two firmware properties, text that scales and a map that draws at any
+  size. It is then planned ONCE, for every large screen together, not per screen.
+- **Interim, a sizing only** (the orchestrator, 02:11Z): the owner has asked the app session to size the 2.1" (480 px)
+  web layout on the 7" and the 15.6". Nothing is built before the freeze; its answer comes to p4 when it lands.
