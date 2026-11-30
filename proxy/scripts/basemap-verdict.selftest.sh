@@ -3,6 +3,7 @@
 # WHOLE verdict list must equal the expected one (no fragment matching). Then the sabotage -- the validate() call
 # skipped -- must change exactly case 3 (a 200 with BMPK magic and an ETag that the validator refuses as kCrc) to PASS,
 # and the selftest must see it: if the sabotage changes nothing, it did not apply, and that is a failure too.
+# Then basemap_poll, the smoke's ride through a 202: seven canned sequences (C1-C6, C5 in two), each compared whole.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export BASEMAP_PROXY_DIR="$(cd "$HERE/.." && pwd)"

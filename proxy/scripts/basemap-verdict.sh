@@ -45,11 +45,31 @@ _bm_retry_after() {
   grep -i '^retry-after:' "$1" 2>/dev/null | head -1 | tr -d '\r' | sed 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*$//'
 }
 
-# basemap_poll <body file> <header file>: STUB (F1, red first) -- today's single ask, graded.
+# basemap_poll <body file> <header file>: asks, and while the answer is 202 waits that answer's Retry-After and asks
+# again, at most 12 asks; prints one line per ask, then the FINAL answer's basemap_verdict line. A never-built place
+# answers 202 for its first ask (proxy/src/basemap/handler.ts: SYNC_WAIT_MS, RETRY_AFTER_S), so a single ask read a
+# correct first ask as FAIL on D4's first run (2026-11-30, S4-9). Riding the 202 is what a device does.
+#   twelve 202s                                  FAIL  still building after 12 tries
+#   a 202 with no Retry-After, or one that is
+#   not a whole number of seconds 1..60          FAIL  never defaulted or clamped: a 202 nobody can ride is a broken contract
+# The cap is checked before the Retry-After: on the last ask there is no next ask to ride it to.
+# BASEMAP_FETCH (required) names the fetch: called as <fetch> <body file> <header file>, it writes both files and prints
+# the HTTP status. BASEMAP_SLEEP (default: sleep) is the wait. basemap-verdict.selftest.sh sets both to fakes.
 basemap_poll() {
-  local body="$1" hdr="$2" st ra
-  st="$("$BASEMAP_FETCH" "$body" "$hdr")"
-  ra="$(_bm_retry_after "$hdr")"
-  printf 'ask 1: HTTP %s, retry-after %s\n' "$st" "${ra:-<none>}"
-  basemap_verdict "$st" "$body" "$hdr"
+  local body="$1" hdr="$2" fetch="${BASEMAP_FETCH:-}" nap="${BASEMAP_SLEEP:-sleep}" n st ra
+  local max=12
+  if [ -z "$fetch" ]; then printf 'FAIL -- basemap_poll has no fetch (BASEMAP_FETCH is unset)\n'; return; fi
+  for (( n = 1; n <= max; n++ )); do
+    st="$("$fetch" "$body" "$hdr")"
+    ra="$(_bm_retry_after "$hdr")"
+    printf 'ask %d: HTTP %s, retry-after %s\n' "$n" "$st" "${ra:-<none>}"
+    if [ "$st" != "202" ]; then basemap_verdict "$st" "$body" "$hdr"; return; fi
+    if [ "$n" -ge "$max" ]; then break; fi
+    if [ -z "$ra" ]; then printf 'FAIL -- a 202 without Retry-After: nothing can ride it\n'; return; fi
+    if ! [[ "$ra" =~ ^[1-9][0-9]?$ ]] || [ "$ra" -gt 60 ]; then
+      printf 'FAIL -- a 202 whose Retry-After is out of range (%s; the contract is whole seconds, 1 to 60)\n' "$ra"; return
+    fi
+    "$nap" "$ra"
+  done
+  printf 'FAIL -- still building after %d tries (every answer a 202)\n' "$max"
 }
