@@ -288,3 +288,12 @@ What that adds to this plan, and what it doesn't:
   size. It is then planned ONCE, for every large screen together, not per screen.
 - **Interim, a sizing only** (the orchestrator, 02:11Z): the owner has asked the app session to size the 2.1" (480 px)
   web layout on the 7" and the 15.6". Nothing is built before the freeze; its answer comes to p4 when it lands.
+
+## 2026-11-30: a correction to the 2026-11-28 7" note (append only)
+
+That note's last line says the 177.8 mm "goes to the web app session for the K1 card and credit sizing
+(screen-diameter-mm = 177.8)". **There is no such key.** valarscopes-screen, passing on valarscopes-app-09's finding
+(src, include and tools/web-renderer at HEAD, v19 and origin/main), reports that the firmware has no physical-size
+config key at all. The K1-K4 card keys are design only (docs/web-kiosk-card.md, #632). So the 177.8 mm is a number
+for the plan and the units layer (step 2), not a value any build reads today. The rest of the 7" note stands: round,
+177.8 mm, 6.07 px per mm, 0.165 mm per px.
