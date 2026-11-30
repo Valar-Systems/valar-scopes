@@ -113,5 +113,26 @@ got="$(poll_failed "$HERE/basemap-verdict.sh")"
 printf 'poll cases: %d; differing: %s\n' "${#POLL_NAMES[@]}" "$got"
 [ "$got" = "none" ] || { printf 'SELFTEST FAIL: basemap_poll differs on %s\n' "$got"; rc=1; }
 
+# The poll's sabotages, each in a temp copy (the real file is never written). Each must APPLY -- its needle in the file
+# exactly once, gone from the copy, the copy different -- before it is read, and must turn exactly its registered cases.
+poll_sabotage() {   # $1: name; $2: needle; $3: replacement; $4: the cases it must turn, as poll_failed prints them
+  local copy="$T/sab-$1.sh" n src got
+  n="$(grep -cF -- "$2" "$HERE/basemap-verdict.sh")"
+  if [ "$n" != "1" ]; then printf 'SELFTEST FAIL: sabotage %s did not apply (its needle is in the file %s times, not once)\n' "$1" "$n"; rc=1; return; fi
+  src="$(cat "$HERE/basemap-verdict.sh")"
+  printf '%s\n' "${src/"$2"/"$3"}" > "$copy"
+  if [ "$(grep -cF -- "$2" "$copy")" != "0" ] || cmp -s "$copy" "$HERE/basemap-verdict.sh"; then
+    printf 'SELFTEST FAIL: sabotage %s did not apply (the copy still holds its needle, or is unchanged)\n' "$1"; rc=1; return
+  fi
+  got="$(poll_failed "$copy" 2>/dev/null)"
+  printf 'sabotage %s: differing %s; registered %s\n' "$1" "$got" "$4"
+  [ "$got" = "$4" ] || { printf 'SELFTEST FAIL: sabotage %s did not turn exactly %s\n' "$1" "$4"; rc=1; }
+}
+poll_sabotage A-cap-1 'local max=12' 'local max=1' "C1 C2 C4 C5a C5b C6"
+poll_sabotage B-cap-13 'local max=12' 'local max=13' "C2"
+poll_sabotage C-ra-default \
+  "if [ -z \"\$ra\" ]; then printf 'FAIL -- a 202 without Retry-After: nothing can ride it\\n'; return; fi" \
+  'ra="${ra:-15}"' "C4"
+
 [ "$rc" -eq 0 ] && printf 'SELFTEST PASSED\n'
 exit "$rc"
