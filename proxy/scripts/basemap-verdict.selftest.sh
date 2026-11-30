@@ -52,5 +52,65 @@ else
   printf 'sabotaged : %s\nexpected  : %s\n' "$got" "$SABOTAGED"
   [ "$got" = "$SABOTAGED" ] || { printf 'SELFTEST FAIL: the sabotage did not turn exactly case 3\n'; rc=1; }
 fi
+
+# ---- basemap_poll: the smoke rides a 202 the way a device does (docs/basemap-deploy.md, D4 Tuesday's Fix 1) ----------
+# A fake fetch serves canned answers in order (the last one again past the end) and counts the asks; a fake sleep
+# records each wait. Nothing here sleeps or touches the network. Each case compares the poll's WHOLE output, its ask
+# count and its waits against one expected line.
+printf '{"status":"building"}' > "$T/building.json"
+printf 'HTTP/1.1 202 Accepted\r\ncontent-type: application/json\r\nretry-after: 15\r\ncache-control: no-cache\r\n\r\n' > "$T/ra15.hdr"
+printf 'HTTP/1.1 202 Accepted\r\ncontent-type: application/json\r\ncache-control: no-cache\r\n\r\n' > "$T/rano.hdr"
+printf 'HTTP/1.1 202 Accepted\r\ncontent-type: application/json\r\nretry-after: 0\r\n\r\n' > "$T/ra0.hdr"
+printf 'HTTP/1.1 202 Accepted\r\ncontent-type: application/json\r\nRetry-After: 3600\r\n\r\n' > "$T/ra3600.hdr"
+fake_fetch() {   # <body out> <header out>: prints the canned status
+  local k line s b h
+  echo x >> "$T/asks"; k="$(wc -l < "$T/asks" | tr -d ' ')"
+  line="$(sed -n "${k}p" "$T/seq")"; [ -n "$line" ] || line="$(tail -1 "$T/seq")"
+  IFS='|' read -r s b h <<< "$line"; cp "$b" "$1"; cp "$h" "$2"; printf '%s' "$s"
+}
+fake_sleep() { printf '%s ' "$1" >> "$T/sleeps"; }
+poll_case() {    # $1: the verdict file; $2...: the canned answers, status|body|headers, in order
+  ( . "$1"; : > "$T/asks"; : > "$T/sleeps"; printf '%s\n' "${@:2}" > "$T/seq"
+    out="$(BASEMAP_FETCH=fake_fetch BASEMAP_SLEEP=fake_sleep basemap_poll "$T/pbody" "$T/phdr")"
+    printf '%s || asks %s || sleeps [%s]' "$(printf '%s' "$out" | tr '\n' '/')" "$(wc -l < "$T/asks" | tr -d ' ')" "$(sed 's/ $//' "$T/sleeps")" )
+}
+A202="202|$T/building.json|$T/ra15.hdr"
+PKG='PASS -- wired: a BMPK package, ETag "bm1-1-0123456789ab-0123456789abcdef01234567", validate() kOk'
+twelve=""; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do twelve="${twelve}ask $i: HTTP 202, retry-after 15/"; done
+POLL_NAMES=(C1 C2 C3 C4 C5a C5b C6)
+POLL_SEQS=(
+  "$A202;200|$FX/syn-min.bmpk|$T/etag.hdr"
+  "$A202;$A202;$A202;$A202;$A202;$A202;$A202;$A202;$A202;$A202;$A202;$A202"
+  "503|$T/notconf.json|$T/json.hdr"
+  "202|$T/building.json|$T/rano.hdr"
+  "202|$T/building.json|$T/ra0.hdr"
+  "202|$T/building.json|$T/ra3600.hdr"
+  "$A202;404|$T/notfound.json|$T/json.hdr"
+)
+POLL_WANT=(
+  "ask 1: HTTP 202, retry-after 15/ask 2: HTTP 200, retry-after <none>/$PKG || asks 2 || sleeps [15]"
+  "${twelve}FAIL -- still building after 12 tries (every answer a 202) || asks 12 || sleeps [15 15 15 15 15 15 15 15 15 15 15]"
+  "ask 1: HTTP 503, retry-after <none>/PASS -- not wired (no BASEMAP binding): the inert answer || asks 1 || sleeps []"
+  "ask 1: HTTP 202, retry-after <none>/FAIL -- a 202 without Retry-After: nothing can ride it || asks 1 || sleeps []"
+  "ask 1: HTTP 202, retry-after 0/FAIL -- a 202 whose Retry-After is out of range (0; the contract is whole seconds, 1 to 60) || asks 1 || sleeps []"
+  "ask 1: HTTP 202, retry-after 3600/FAIL -- a 202 whose Retry-After is out of range (3600; the contract is whole seconds, 1 to 60) || asks 1 || sleeps []"
+  "ask 1: HTTP 202, retry-after 15/ask 2: HTTP 404, retry-after <none>/FAIL -- HTTP 404 \"error\":\"not_found\": neither the inert answer nor a package || asks 2 || sleeps [15]"
+)
+poll_failed() {  # $1: the verdict file. Prints the names of the cases that differ, or "none"
+  local i got bad="" seq
+  for i in "${!POLL_NAMES[@]}"; do
+    IFS=';' read -r -a seq <<< "${POLL_SEQS[$i]}"
+    got="$(poll_case "$1" "${seq[@]}")"
+    if [ "$got" != "${POLL_WANT[$i]}" ]; then
+      bad="$bad ${POLL_NAMES[$i]}"
+      printf '  %s differs\n    got  : %s\n    want : %s\n' "${POLL_NAMES[$i]}" "$got" "${POLL_WANT[$i]}" >&2
+    fi
+  done
+  if [ -n "$bad" ]; then printf '%s' "${bad# }"; else printf 'none'; fi
+}
+got="$(poll_failed "$HERE/basemap-verdict.sh")"
+printf 'poll cases: %d; differing: %s\n' "${#POLL_NAMES[@]}" "$got"
+[ "$got" = "none" ] || { printf 'SELFTEST FAIL: basemap_poll differs on %s\n' "$got"; rc=1; }
+
 [ "$rc" -eq 0 ] && printf 'SELFTEST PASSED\n'
 exit "$rc"

@@ -39,3 +39,17 @@ basemap_verdict() {
   fi
   printf 'PASS -- wired: a BMPK package, ETag %s, validate() kOk\n' "$etag"
 }
+
+# A response's Retry-After, as sent (empty when there is none).
+_bm_retry_after() {
+  grep -i '^retry-after:' "$1" 2>/dev/null | head -1 | tr -d '\r' | sed 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+# basemap_poll <body file> <header file>: STUB (F1, red first) -- today's single ask, graded.
+basemap_poll() {
+  local body="$1" hdr="$2" st ra
+  st="$("$BASEMAP_FETCH" "$body" "$hdr")"
+  ra="$(_bm_retry_after "$hdr")"
+  printf 'ask 1: HTTP %s, retry-after %s\n' "$st" "${ra:-<none>}"
+  basemap_verdict "$st" "$body" "$hdr"
+}
