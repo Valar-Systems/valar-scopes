@@ -297,3 +297,54 @@ That note's last line says the 177.8 mm "goes to the web app session for the K1 
 config key at all. The K1-K4 card keys are design only (docs/web-kiosk-card.md, #632). So the 177.8 mm is a number
 for the plan and the units layer (step 2), not a value any build reads today. The rest of the 7" note stands: round,
 177.8 mm, 6.07 px per mm, 0.165 mm per px.
+
+## 2026-11-30: a size setting, the 15.6" is round, and range R3 (append only; the plan above is left as written)
+
+Three items from the owner, each relayed to p4 by the orchestrator on 2026-11-30. All three are for after v20's freeze.
+
+### A per-screen size setting is a requirement
+
+The owner chose the third of three options the orchestrator offered (relayed to p4 at 03:52:20Z). His words:
+"A real size setting (small / medium / large, or a slider). This comes naturally once the firmware draws text that
+scales, which is the big-screen work you've put after v20's freeze. It's the proper version."
+
+- **A per-screen SIZE SETTING is a REQUIREMENT of the big-screen work.** It is built on the text that scales, and it is
+  set from the config page.
+- Why he chose it: in the true-size pictures he found the 2.1" (480 px) layout too small on the 7-inch, with labels of
+  3.7 mm against 7.4 mm today. He did not take the interim middle step.
+
+### The 15.6" is round
+
+The owner, about 02:40Z: "15.6: round". So the 15.6-inch's visible area is round.
+
+- **Its 396.2 mm diameter is COMPUTED from 15.6 in (15.6 x 25.4 = 396.24 mm), not measured.**
+- **A flag on section 1's 15.7" venue-screen row ("~399 mm").** That figure is also a conversion: 15.7 in gives
+  398.78 mm, from docs/web-kiosk-card.md. The two differ by 2.54 mm. This note does not settle whether the store's
+  15.6" and section 1's 15.7" are the same screen. If they are, the owner's ruler measurement of the lit glass (8a,
+  item 1) decides the diameter, and nothing is graded on either converted figure before it.
+
+### Range R3: 100 and 150 nm for club screens
+
+The owner chose "range: as recommended" on valarscopes-screen's range-sizing-2026-11-30.md, in the version
+54e8218c95b9 (the file has since had only the ruling appended). Its step "R3: 100 and 150 nm" is now part of the
+big-screen work, together with the size setting. R3, as that version states it:
+
+> **R3: 100 and 150 nm.**
+> - **Firmware, web build only (p4 or 5c):** lift `MAX_DEGREES = 2.0` (OM `src/AircraftManager.cpp:1025`). Today north-south tops out at about 222 km (120 nm); east-west clamps above 33.5° latitude at 100 nm; 150 nm is clamped everywhere (app-09). Also raise `BLIPS_LIMIT` with the app's limit. Their size.
+> - **5c:** a bucket or radius rule beyond 160 km, through WorldDO or a new bucket. Their size: Phase 4' itself is about 3.5 working days.
+> - **p4:** the big-screen size setting and label de-collision, already planned after v20's freeze (BSP steps 6-8; "F + 22").
+> - **app-09:** caps per feed, about 0.5 working days on top of R2.
+> - **Waits on:** v20, the any-location licensing (Q3/6/7 and Q4/5/8, and the global plan), and his deploy OK.
+
+What that brings into this plan:
+
+- **The 2° scope clamp, lifted in the web build only**, as R3 says (the orchestrator confirmed this scope at 05:06Z).
+  The clamp's own comment says it keeps the OpenSky box inside its rate-limit area, so lifting it on the boards is a
+  separate decision with its own cost; the big screens run the web build. On main (ea6fa1c1) it is
+  src/AircraftManager.cpp:1025.
+- **The 40-aircraft limit**, raised with it. The file's check RF6: "A busy fixture at 150 nm returns rows out to the
+  rim only once both limits are raised."
+- **Labels that do not pile up** (de-collision), with the size setting: BSP steps 6-8.
+- **5c going beyond the 160 km bucket.**
+- **The any-location licence**, which R3 waits on.
+- **Club screens use nautical miles** (the orchestrator). R1 and R2 are not p4's.
