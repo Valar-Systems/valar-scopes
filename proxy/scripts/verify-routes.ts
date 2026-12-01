@@ -36,6 +36,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isGenuineSelfLoop, routeEndpoints } from "./routerule";
 import { fk1Refusal } from "./routes-fk1";
+import { MIRROR_KEY } from "./routes-guards";
 import { bulkGet as readBulk } from "./routes-kvread";
 import { sweepAtStart, tmpDir } from "./routes-tmp";
 import { q, sh } from "./shquote";
@@ -200,7 +201,11 @@ async function main() {
       `--env=${args.env}`, "--remote"].join(" "),
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 512 * 1024 * 1024 },
   );
-  const actual = new Set((JSON.parse(listed) as { name: string }[]).map((k) => k.name));
+  // O3(a): each listed key carries `expiration` when it has a TTL (the real wrangler field, seen on 4.35.0's listings;
+  // the fake KV reports it the same way). Read here from the listing this verify already makes: no extra KV call.
+  type Listed = { name: string; expiration?: unknown };
+  const listedKeys = JSON.parse(listed) as Listed[];
+  const actual = new Set(listedKeys.map((k) => k.name));
   console.log(`actual:   ${actual.size} keys present under rt:`);
 
   // THE PROBE MUST PROVE IT CAN OBSERVE PRESENCE BEFORE ITS ABSENCES MEAN
@@ -304,10 +309,24 @@ async function main() {
   let sentinels = 0;
   for (const k of actual) if (/^rt:ZZ[0-9A-F]{5}S$/.test(k)) sentinels++;
   console.log(`sentinels: ${sentinels} leftover rt:ZZ sentinel key(s)`);
+  // O3(a) (_handoffs/uk-data/o3a-verify-ttl-registration-20261201.md; the TTL'd rt: puts decision, 2026-12-01): a
+  // mirror-shaped key IN THE CORPUS that carries a TTL is a doomed row. The Worker's runtime route cache (enrich.ts,
+  // resolveRoute) put it over the mirror inside KV's propagation window, and it expires 24 h later -- after which no
+  // weekly run re-puts it, because an unchanged key is never in a run's diff. So it FAILS the verify, before any
+  // receipt. Outside the corpus such a key expires by itself and is counted only. A count line; the keys join the local
+  // bad-keys file below and are never printed.
+  const hasTtl = (k: Listed) => typeof k.expiration === "number" && k.expiration > 0;
+  let ttlIn = 0, ttlOut = 0;
+  const ttlKeys: string[] = [];
+  for (const k of listedKeys) {
+    if (!hasTtl(k) || !MIRROR_KEY.test(k.name)) continue;
+    if (expectedAll.has(k.name)) { ttlIn++; ttlKeys.push(k.name); } else ttlOut++;
+  }
+  console.log(`ttl: mirror-shaped rt: keys with a TTL: ${ttlIn + ttlOut} (in the corpus ${ttlIn}, outside it ${ttlOut})`);
 
   // ---- W3: the values the run wrote, and the absence of what it deleted ---------------------------------------
   let valuesBad = 0, presentBad = 0;
-  const bad: string[] = [];
+  const bad: string[] = [...ttlKeys];
   if (wf || df) {
     // The controls first. A check that cannot fail, or cannot see absence, is not believed (#700's D2).
     const written = (wf?.written ?? {}) as Record<string, string>;
@@ -350,7 +369,7 @@ async function main() {
     console.log(`the ${bad.length} failing key(s) are in a local file, not printed: ${p}`);
   }
 
-  const pass = missingTotal === 0 && valuesBad === 0 && presentBad === 0;
+  const pass = missingTotal === 0 && valuesBad === 0 && presentBad === 0 && ttlIn === 0;
   if (args.receipt) {
     const why = !pass ? "the verify did not PASS"
       : !wf || !df ? "a receipt needs both --check-values and --expect-absent"

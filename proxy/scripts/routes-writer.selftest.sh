@@ -213,6 +213,34 @@ if [ "$rc" = 0 ] && $CMP "$T/sn1.out" "sentinels: 1 leftover rt:ZZ sentinel key(
 from_written; rc=$(vrun "$T/sn0.out" "${V[@]}")
 if [ "$rc" = 0 ] && $CMP "$T/sn0.out" "sentinels: 0 leftover rt:ZZ sentinel key(s)"; then ok SN1-ctl; else bad SN1-ctl "exit $rc; the count line $(grep -c '^sentinels:' "$T/sn0.out") time(s)"; fi
 
+# ---- TT1-TTc (O3(a); _handoffs/uk-data/o3a-verify-ttl-registration-20261201.md with Amendment 1) ----------------------
+# A mirror-shaped key in the corpus that carries a TTL is a doomed row: the Worker's runtime cache put it over the mirror
+# (enrich.ts, resolveRoute), and it expires 24 h later. The verify FAILs on it, before any receipt. A TTL'd key outside
+# the corpus, or a bucketed one, is counted and never fails. Each control has a BEHAVIOUR half (-b: the exit and the
+# receipt, unchanged by this change) and a LINE half (-l: the new count line, compared whole).
+ttlmark() { # ttlmark <changed|key> [value]: mark a key as carrying a TTL in the fake (with a value, also put it there)
+  node -e '
+const fs=require("fs"), [S,E,which,val]=process.argv.slice(1);
+const s=JSON.parse(fs.readFileSync(S,"utf8")), e=JSON.parse(fs.readFileSync(E,"utf8"));
+const k = which === "changed" ? e.changedKeys[0] : which;
+if (val) s.staging[k] = val;
+s.__ttl ??= {}; s.__ttl.staging ??= {}; s.__ttl.staging[k] = 4102444800; fs.writeFileSync(S, JSON.stringify(s));
+' "$T/s.json" "$F/expect.json" "$1" "${2:-}"
+}
+receipt_yn() { [ -f "$1" ] && echo yes || echo no; }
+from_written; ttlmark changed; rm -f "$T/r.json"; rc=$(vrun "$T/tt1.out" "${V[@]}" --receipt "$T/r.json")
+if [ "$rc" = 1 ] && $CMP "$T/tt1.out" "ttl: mirror-shaped rt: keys with a TTL: 1 (in the corpus 1, outside it 0)" && [ ! -f "$T/r.json" ]; then ok TT1
+else bad TT1 "exit $rc, receipt $(receipt_yn "$T/r.json"), the ttl line $(grep -c '^ttl:' "$T/tt1.out") time(s)"; fi
+from_written; ttlmark rt:QZ00002 '{"o":"QQA","d":"QQB"}'; rm -f "$T/r.json"; rc=$(vrun "$T/tt2.out" "${V[@]}" --receipt "$T/r.json")
+if [ "$rc" = 0 ] && [ -f "$T/r.json" ]; then ok TT2-b; else bad TT2-b "exit $rc, receipt $(receipt_yn "$T/r.json")"; fi
+if $CMP "$T/tt2.out" "ttl: mirror-shaped rt: keys with a TTL: 1 (in the corpus 0, outside it 1)"; then ok TT2-l; else bad TT2-l "the ttl line $(grep -c '^ttl:' "$T/tt2.out") time(s)"; fi
+from_written; ttlmark rt:QZ00002:2 '{"o":"QQA","d":"QQB"}'; rm -f "$T/r.json"; rc=$(vrun "$T/tt3.out" "${V[@]}" --receipt "$T/r.json")
+if [ "$rc" = 0 ] && [ -f "$T/r.json" ]; then ok TT3-b; else bad TT3-b "exit $rc, receipt $(receipt_yn "$T/r.json")"; fi
+if $CMP "$T/tt3.out" "ttl: mirror-shaped rt: keys with a TTL: 0 (in the corpus 0, outside it 0)"; then ok TT3-l; else bad TT3-l "the ttl line $(grep -c '^ttl:' "$T/tt3.out") time(s)"; fi
+from_written; rm -f "$T/r.json"; rc=$(vrun "$T/ttc.out" "${V[@]}" --receipt "$T/r.json")
+if [ "$rc" = 0 ] && [ -f "$T/r.json" ]; then ok TTc-b; else bad TTc-b "exit $rc, receipt $(receipt_yn "$T/r.json")"; fi
+if $CMP "$T/ttc.out" "ttl: mirror-shaped rt: keys with a TTL: 0 (in the corpus 0, outside it 0)"; then ok TTc-l; else bad TTc-l "the ttl line $(grep -c '^ttl:' "$T/ttc.out") time(s)"; fi
+
 # ---- M1c: the comparator GR10 and GR11 use rejects a near miss (MISMATCH 10 where it wants MISMATCH 1) --------------
 printf 'values: checked 70, match 60, MISMATCH 10, ABSENT 0\n' > "$T/m1c.out"
 if ! $CMP "$T/m1c.out" "values: checked 70, match 69, MISMATCH 1, ABSENT 0" && ! $CMP "$T/m1c.out" "MISMATCH 1"; then ok M1c; else bad M1c "the comparator accepted MISMATCH 10 as MISMATCH 1"; fi
