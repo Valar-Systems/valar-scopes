@@ -113,6 +113,13 @@ export function g6ShapeAndProvenance(deleteKeys: string[], prevKeys: Set<string>
   return { ok: true, reason: `G6: ${deleteKeys.length} delete key(s), all in shape and all the mirror's` };
 }
 
+/** N6 (docs/route-weekly-code.md 4b; Amendment 1): the data plan's PFX1 -- how many planned keys fall outside the
+ *  mirror's own shape. STUB at the rows commit (red first, without turning this file's selftest BLIND); the fix
+ *  replaces it. */
+export function planOutside(_keys: string[]): number {
+  return 0;
+}
+
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 /** The freeze: unset or past -> run; future -> skip; anything else -> fail (never a quiet run, never a quiet skip). */
 export function freeze(nowIso: string, freezeUntil: string | undefined): { action: "run" | "skip" | "fail"; reason: string } {
