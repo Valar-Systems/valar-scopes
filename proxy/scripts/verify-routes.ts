@@ -319,6 +319,10 @@ async function main() {
       const controlMismatches = same(`${written[k0]}#deliberately-wrong`, got0) ? 0 : 1;
       console.log(`CONTROL (GR10m): a known-correct key against a deliberately wrong value: ${controlMismatches} mismatch (must be exactly 1)`);
       if (controlMismatches !== 1) { console.error("REFUSING TO JUDGE: the value comparison cannot detect a mismatch."); process.exit(2); }
+    } else if (wf) {
+      // N5 (docs/route-weekly-code.md 4b): an empty written set used to skip GR10m and every value check WITHOUT A WORD.
+      // A genuinely empty change (an upstream commit that touched no route) stays legitimate; it is now said.
+      console.log("CONTROL (GR10m): NOT RUN -- the change wrote no key, so there is nothing to compare");
     }
     const madeUp = bulkGet([MADE_UP], args.env, tmp).get(MADE_UP);
     console.log(`CONTROL (GR10a): the made-up key reads ${madeUp === null ? "null" : "NOT null"} (must be null)`);

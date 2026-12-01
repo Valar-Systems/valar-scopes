@@ -109,6 +109,10 @@ const PLANTS = [
   { id: "S-JN-W", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "writer", want: ["J1", "J2", "J3", "J7", "J7w-ctl", "UNDO2"] },   // 2r: J7w-ctl, UNDO2 DERIVED, NOT RUN
   { id: "S-JN-R", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "runs", want: ["RR6"] },
   { id: "S-J7", file: "scripts/ingest-routes.ts", a: '  if (saw !== nowJournal) refuse(1, "REFUSING (J7)', b: '  if (false && saw !== nowJournal) refuse(1, "REFUSING (J7)', grade: "writer", want: ["J7", "J7w-ctl"] },   // 2r: J7w-ctl DERIVED, NOT RUN
+  // N5 (its registration): the conversion's carry-forward reverted (prev == source sealed again), and the verify's
+  // NOT RUN line removed (an empty change silent again)
+  { id: "S-N5", file: "scripts/ingest-routes.ts", a: '  const chainPrev = pv.commit === nw.commit && typeof sealedPrev === "string" && /^[0-9a-f]{40}$/.test(sealedPrev) ? sealedPrev : pv.commit;', b: "  const chainPrev = pv.commit;", grade: "runs", want: ["N5a"] },
+  { id: "S-N5v", file: "scripts/verify-routes.ts", a: '      console.log("CONTROL (GR10m): NOT RUN -- the change wrote no key, so there is nothing to compare");', b: "      void 0;", grade: "writer", want: ["N5b"] },
 ];
 
 // --only <id>: one plant, still after the full baseline (the reviewer's order: S-SW alone, then the whole driver).

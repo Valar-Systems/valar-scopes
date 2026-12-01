@@ -1045,8 +1045,14 @@ async function keyLevelMain(args: Args) {
   console.log(`sample: ${sampleOk}/${sampleChecked} written keys read back byte-identical`);
 
   // The verifier's inputs: local files, never printed (W3 reads them, and writes the receipt --seal-only needs).
+  // N5 (docs/route-weekly-code.md 4b): when --prev IS --file -- the run script's replay-to-write conversion, a key-level
+  // write for the same source -- the change being sealed is not prev -> source (that is empty). The sealed meta's own
+  // prevSourceCommit is carried forward instead, so later replays re-derive the last REAL change and their verify has
+  // keys to check. The seal does not check this chain (GR9 compares source, env, sha and meta), so nothing else moves.
+  const sealedPrev = (m as { meta: Meta }).meta.prevSourceCommit;
+  const chainPrev = pv.commit === nw.commit && typeof sealedPrev === "string" && /^[0-9a-f]{40}$/.test(sealedPrev) ? sealedPrev : pv.commit;
   const run = {
-    v: 1, env, sourceCommit: nw.commit, sourceSha256: sha256File(args.file as string), prevSourceCommit: pv.commit,
+    v: 1, env, sourceCommit: nw.commit, sourceSha256: sha256File(args.file as string), prevSourceCommit: chainPrev,
     prevMetaSha256: sha256Text((m as { raw: string }).raw), deletesRefused: !deletesAllowed,
     journalSha256: journalRaw === null ? null : sha256Text(journalRaw),   // J7 (2n)
     readback: live ? "on" : "not run", ...(live ? { sentinel: sentinelCs } : {}),
