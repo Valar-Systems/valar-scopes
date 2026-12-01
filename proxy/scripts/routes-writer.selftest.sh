@@ -213,6 +213,12 @@ if [ "$rc" = 0 ] && $CMP "$T/sn1.out" "sentinels: 1 leftover rt:ZZ sentinel key(
 from_written; rc=$(vrun "$T/sn0.out" "${V[@]}")
 if [ "$rc" = 0 ] && $CMP "$T/sn0.out" "sentinels: 0 leftover rt:ZZ sentinel key(s)"; then ok SN1-ctl; else bad SN1-ctl "exit $rc; the count line $(grep -c '^sentinels:' "$T/sn0.out") time(s)"; fi
 
+# ---- N5b (N5): an EMPTY written set says so, instead of skipping GR10m silently ----------------------------------------
+from_written; node -e 'const fs=require("fs"),[W,O]=process.argv.slice(1); const w=JSON.parse(fs.readFileSync(W,"utf8")); w.written={}; fs.writeFileSync(O, JSON.stringify(w));' "$T/w.json" "$T/w-empty.json"
+rc=$(vrun "$T/n5b.out" --env staging --file "$F/new.tar.gz" --check-values "$T/w-empty.json")
+if [ "$rc" = 0 ] && line_is "$T/n5b.out" "CONTROL (GR10m): NOT RUN -- the change wrote no key, so there is nothing to compare"; then ok N5b
+else bad N5b "exit $rc; the GR10m line $(grep -c 'CONTROL (GR10m)' "$T/n5b.out") time(s)"; fi
+
 # ---- M1c: the comparator GR10 and GR11 use rejects a near miss (MISMATCH 10 where it wants MISMATCH 1) --------------
 printf 'values: checked 70, match 60, MISMATCH 10, ABSENT 0\n' > "$T/m1c.out"
 if ! $CMP "$T/m1c.out" "values: checked 70, match 69, MISMATCH 1, ABSENT 0" && ! $CMP "$T/m1c.out" "MISMATCH 1"; then ok M1c; else bad M1c "the comparator accepted MISMATCH 10 as MISMATCH 1"; fi

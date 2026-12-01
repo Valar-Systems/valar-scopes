@@ -82,6 +82,22 @@ fs.writeFileSync(S, JSON.stringify(s));' "$T/s.json"
   else bad RR6 "exit $rc; replayed: $(has "$T/rr6.out" "replaying the last change" && echo yes || echo no); after: $left"; fi
 else bad RR6 "no sealed store (RR1 failed)"; fi
 
+# ---- N5a (N5; _handoffs/uk-data/n5-n6-registrations-20261201.md): after a conversion, prevSourceCommit stays the last
+# REAL change's, so the next unchanged-source run replays that change and its verify checks something (GR10m runs) -----
+if [ -f "$T/sealed.json" ]; then
+  cp "$T/sealed.json" "$T/s.json"
+  node -e 'const fs=require("fs"),c=require("crypto"),S=process.argv[1]; const s=JSON.parse(fs.readFileSync(S,"utf8"));
+s.staging["rt:QZ00001"]=JSON.stringify({o:"QQQ",d:"ZZZ"});
+s.staging["meta:routes-pending"]=JSON.stringify({v:1, since:c.createHash("sha256").update(s.staging["meta:routes"]).digest("hex"), keys:["rt:QZ00001"]});
+fs.writeFileSync(S, JSON.stringify(s));' "$T/s.json"
+  rc1=$(run "$T/n5a1.out"); p=$(meta prevSourceCommit)
+  rc2=$(run "$T/n5a2.out")
+  if [ "$rc1" = 0 ] && [ "$p" = "$P1" ] && [ "$rc2" = 0 ] \
+    && has "$T/n5a2.out" "replay: the last change re-emitted for the verify -- written 70, deleted 25; nothing written or deleted now" \
+    && has "$T/n5a2.out" "CONTROL (GR10m): a known-correct key against a deliberately wrong value: 1 mismatch (must be exactly 1)"; then ok N5a
+  else bad N5a "conversion $rc1, prevSourceCommit $([ "$p" = "$P1" ] && echo P1 || echo "${p:0:12}"), replay $rc2"; fi
+else bad N5a "no sealed store (RR1 failed)"; fi
+
 # ---- RR5: a future freeze ends green with the stated line, and reads no KV at all -----------------------------------
 cp "$T/store-kl.json" "$T/s.json"
 rc=$(run "$T/rr5.out" ROUTES_FREEZE_UNTIL=2099-01-01T00:00:00Z ROUTES_KV_CLI=scripts/no-such-kv-cli.mjs)
