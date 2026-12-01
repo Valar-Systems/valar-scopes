@@ -122,6 +122,11 @@ const PLANTS = [
   // a runtime fixture store, so it lives in RM9, with its removal proved applied first.)
   { id: "S-RMp", file: "scripts/ingest-routes.ts", a: '  const puts = keys.map((k) => ({ key: k, value: newVal.get(k) as string }));\n  kvChunks("put", puts, env, tmp);', b: '  const puts = keys.map((k) => ({ key: k, value: newVal.get(k) as string }));\n  void kvChunks;', grade: "repair", want: ["RM9", "RM10", "RM8-ctl", "RM1a-ctl"] },
   { id: "S-RMx", file: "scripts/ingest-routes.ts", a: "  if (present > 0 || gone > 0) {", b: "  if (false && (present > 0 || gone > 0)) {", grade: "repair", want: ["RM2"] },
+  // Amendment 4 (BK2s pinned at two writeBackup( calls, each with 2 arguments): S-BK2s tests the argument half (the
+  // repair's call gains a third argument); S-BK2n tests the count half (a third call with 2 arguments, never executed,
+  // so only a source scan can see it).
+  { id: "S-BK2s", file: "scripts/ingest-routes.ts", a: "  try { digest = writeBackup(args.backup as string, payload); }", b: "  try { digest = writeBackup(args.backup as string, payload, {}); }", grade: "guards", want: ["BK2s"] },
+  { id: "S-BK2n", file: "scripts/ingest-routes.ts", a: '  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);', b: '  void (() => writeBackup(args.backup as string, payload));\n  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);', grade: "guards", want: ["BK2s"] },
 ];
 
 // --only <id>: one plant, still after the full baseline (the reviewer's order: S-SW alone, then the whole driver).
