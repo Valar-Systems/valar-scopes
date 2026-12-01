@@ -56,6 +56,7 @@ interface Args {
   checkValues?: string;
   expectAbsent?: string;
   receipt?: string;
+  outMissing?: string;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -66,6 +67,7 @@ function parseArgs(argv: string[]): Args {
     else if (argv[i] === "--check-values") a.checkValues = argv[++i];
     else if (argv[i] === "--expect-absent") a.expectAbsent = argv[++i];
     else if (argv[i] === "--receipt") a.receipt = argv[++i];
+    else if (argv[i] === "--out-missing") a.outMissing = argv[++i];
   }
   return a;
 }
@@ -225,12 +227,14 @@ async function main() {
 
   // ---- the diff, per shard -------------------------------------------------
   let missingTotal = 0;
+  const allMissing: string[] = []; // F1: every missing key, for --out-missing (a local file, never printed)
   const badShards: { shard: string; have: number; want: number; sample: string[] }[] = [];
   for (const [shard, want] of expectedByShard) {
     const missing: string[] = [];
     for (const k of want) if (!actual.has(k)) missing.push(k);
     if (missing.length > 0) {
       missingTotal += missing.length;
+      allMissing.push(...missing);
       badShards.push({ shard, have: want.size - missing.length, want: want.size, sample: missing.slice(0, 3) });
     }
   }
@@ -323,6 +327,20 @@ async function main() {
     if (expectedAll.has(k.name)) { ttlIn++; ttlKeys.push(k.name); } else ttlOut++;
   }
   console.log(`ttl: mirror-shaped rt: keys with a TTL: ${ttlIn + ttlOut} (in the corpus ${ttlIn}, outside it ${ttlOut})`);
+  // F1 (_handoffs/uk-data/repair-missing-registration-20261201.md): --out-missing lists the keys an attended
+  // --repair-missing may put back -- every missing corpus key, and every TTL'd one (Q1) -- in a local file, written
+  // whether this verify passes or not, never printed. metaSha256 hashes meta:routes read EXACTLY as the writer's
+  // readMeta reads it (the same `kv key get` through the same helper; N2: key get and bulk get can differ by a byte), so
+  // the writer's RM1 compares like with like and refuses a list made against another meta.
+  if (args.outMissing) {
+    const metaRaw = execSync(["node", KV_CLI, "kv", "key", "get", q("meta:routes"), "--binding=ENRICH_KV", `--env=${args.env}`, "--remote"].join(" "),
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+    writeFileSync(args.outMissing, JSON.stringify({
+      v: 1, env: args.env, sourceCommit, metaSha256: createHash("sha256").update(metaRaw).digest("hex"),
+      checkedAt: new Date().toISOString(), missing: [...allMissing].sort(), ttl: [...ttlKeys].sort(),
+    }));
+    console.log(`missing: ${allMissing.length} key(s), ttl: ${ttlKeys.length} key(s), listed in ${args.outMissing} (not printed)`);
+  }
 
   // ---- W3: the values the run wrote, and the absence of what it deleted ---------------------------------------
   let valuesBad = 0, presentBad = 0;
