@@ -95,12 +95,20 @@ if [ "$rc" = 0 ] && has "$T/vmc.out" "missing: 0 key(s), ttl: 0 key(s), listed i
 else bad VM-ctl "exit $rc"; fi
 
 # ---- RM9 (the happy path) and RM-u (its undo) ------------------------------------------------------------------------
-base; rmkeys 1; cp "$T/s.json" "$T/after-removal.json"; vr "$T/rm9v.out" --env staging --file "$F/new.tar.gz" --out-missing "$T/m-rm9.json" > /dev/null
-rc=$(wr "$T/rm9.out" "${RM[@]}" --repair-missing "$T/m-rm9.json" --backup "$(nobk rm9)")
-rv=$(vr "$T/rm9p.out" --env staging --file "$F/new.tar.gz")
-if [ "$rc" = 0 ] && line_is "$T/rm9.out" "repair-missing: re-put 1 key(s) (missing 1, ttl 0) from the sealed snapshot $NEW12; read back 1/1 byte-identical" \
-  && [ "$(same_routes)" = equal ] && [ "$rv" = 0 ]; then ok RM9
-else bad RM9 "exit $rc; the store $(same_routes); verify after $rv"; fi
+# S-RM (Amendment 3, (a)): the sabotage is a removed KEY, so its applied-proof comes FIRST -- the key is absent and the
+# store file shrank -- before any verify or repair. A removal that did not apply reads red, never green.
+base; b0=$(wc -c < "$T/s.json"); rmkeys 1; b1=$(wc -c < "$T/s.json"); cp "$T/s.json" "$T/after-removal.json"
+gone=$(js 'const fs=require("fs"); const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8")), r=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
+process.stdout.write(r.length===1 && !(r[0] in s.staging) ? "absent" : "present")' "$T/s.json" "$T/removed.json")
+if [ "$gone" != absent ] || [ "$b1" -ge "$b0" ]; then bad RM9 "removal not applied (key $gone; store $b0 -> $b1 bytes)"
+else
+  vr "$T/rm9v.out" --env staging --file "$F/new.tar.gz" --out-missing "$T/m-rm9.json" > /dev/null
+  rc=$(wr "$T/rm9.out" "${RM[@]}" --repair-missing "$T/m-rm9.json" --backup "$(nobk rm9)")
+  rv=$(vr "$T/rm9p.out" --env staging --file "$F/new.tar.gz")
+  if [ "$rc" = 0 ] && line_is "$T/rm9.out" "repair-missing: re-put 1 key(s) (missing 1, ttl 0) from the sealed snapshot $NEW12; read back 1/1 byte-identical" \
+    && [ "$(same_routes)" = equal ] && [ "$rv" = 0 ]; then ok RM9
+  else bad RM9 "exit $rc; the store $(same_routes); verify after $rv"; fi
+fi
 rc=$(wr "$T/rmu.out" --key-level --env staging --restore "$(nobk rm9)")
 back=$(js 'const fs=require("fs"); const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8")).staging, a=JSON.parse(fs.readFileSync(process.argv[2],"utf8")).staging;
 const rt=(o)=>Object.keys(o).filter((k)=>k.startsWith("rt:")).sort(); const x=rt(s), y=rt(a);
@@ -115,6 +123,8 @@ refused() { # refused <row> <tag> <outfile> <rc> <h0>
 prep() { base; rmkeys 1; vr "$T/prep.out" --env staging --file "$F/new.tar.gz" --out-missing "$T/m.json" > /dev/null; h0=$(sha "$T/s.json"); }
 
 prep; rc=$(wr "$T/rm0.out" "${RM[@]}" --repair-missing "$T/m.json" --backup "$(nobk rm0)" --max-deletes 1000); refused RM0 RM0 "$T/rm0.out" "$rc" "$h0"
+# RM0b (Amendment 2): --max-repairs anywhere but --repair-missing is refused, never parsed and then ignored
+prep; rc=$(wr "$T/rm0b.out" --key-level --env staging --prev "$F/prev.tar.gz" --file "$F/new.tar.gz" --dry-run --max-repairs 5); refused RM0b RM0 "$T/rm0b.out" "$rc" "$h0"
 prep; edit_list "$T/m.json" env '"production"'; rc=$(wr "$T/rm1e.out" "${RM[@]}" --repair-missing "$T/m.json" --backup "$(nobk rm1e)"); refused RM1-env RM1 "$T/rm1e.out" "$rc" "$h0"
 prep; edit_list "$T/m.json" metaSha256 "\"$(printf '0%.0s' $(seq 64))\""; rc=$(wr "$T/rm1m.out" "${RM[@]}" --repair-missing "$T/m.json" --backup "$(nobk rm1m)"); refused RM1-meta RM1 "$T/rm1m.out" "$rc" "$h0"
 prep; printf 'not json' > "$T/m.json"; rc=$(wr "$T/rm1x.out" "${RM[@]}" --repair-missing "$T/m.json" --backup "$(nobk rm1x)"); refused RM1-shape RM1 "$T/rm1x.out" "$rc" "$h0"
