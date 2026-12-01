@@ -30,7 +30,7 @@ REGISTERED = {
         "promote": {"contents": "write"},                     # gh release edit --prerelease=false
     },
     "no-traffic-captures": {TOP: {"contents": "read"}},
-    # Schedule and dispatch only. The top level grants nothing (contents: none is the same grant as {}, in block form);
+    # Dispatch only. The top level grants nothing (contents: none is the same grant as {}, in block form);
     # each job checks out the repository (contents: read), and grade-ci lists and downloads this workflow's own
     # artifacts with GITHUB_TOKEN (actions: read). Nothing writes.
     "opera-return": {

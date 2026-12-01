@@ -5308,6 +5308,16 @@ Strong. The owner looks at Strong and Extra strong on E2:08 in a window of his o
 | **Strong, the default** | gain 0.45, mid **180** |
 | Extra strong | gain 0.45, mid 128 |
 
+> **Ruled 2026-11-29, at the owner's sitting (relayed by the orchestrator): Extra strong takes F2's look in v20.** His
+> words: "extra strong can be F2"; "ok, we're done. off, subtle, strong (0.45 default), and extra strong (0.70)";
+> "extra strong in v20". So Extra strong is now `{gain 0.70, mid 154}`: F2's own constant (Strong's mid, a larger
+> gain), which he looked at on E2:08 that day. Strong stays `{0.45, 154}` ("terrain: P1", 2026-11-25, below) and stays
+> the default; Off and Subtle are unchanged. The key, its four values, the labels and the page do not change, and no
+> migration is needed: the default does not move, and no published image ever wrote `map-terrain`. The table above is
+> the 2026-11-12 registration, kept as written. Checked red first: `test_map_terrain`'s xstrong row was changed alone
+> and was the one red row; the constant then turned the suite green (registration outside the repo,
+> `XSTRONG_V20_REGISTRATION.txt` cb599735a37b).
+
 **D1, the key and its values.**
 - **The key:** `map-terrain` (11 characters, inside NVS's 15). The values are exactly `off`, `subtle`, `strong` and
   `xstrong`.

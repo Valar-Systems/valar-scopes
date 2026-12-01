@@ -37,6 +37,7 @@
 #include "JoinDiagScreen.h"   // bench-only Wi-Fi join diagnostic; see the header
 #endif
 #include "NightOverride.h"
+#include "DispSpeed.h"        // the screen-speed switch (v20): "disp-speed" -> the display bus clock
 
 // JoinFailure.h duplicates the SDK's reason codes so it can stay pure and be
 // host-tested. That duplication is a transcription, and a transcription is the
@@ -500,6 +501,17 @@ void setup()
 
   variant::BoardPreInit();
 
+  // THE SCREEN-SPEED SWITCH (include/DispSpeed.h). The display bus's write clock is chosen HERE, before tft.init(),
+  // and nowhere else: a change on the config page restarts the board once to come back through this line. Only an
+  // image whose env sets BLIPSCOPE_DISP_FAST_HZ has the switch ([env:blipscope-s3-128]); every other image keeps the
+  // variant's clock. Read-only: the key is written only by /save. An unreadable value boots the standard clock. The
+  // [display] line below prints the result, after the USB-CDC wait, so a trace opened at boot receives it.
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  const dispspeed::Stored dispSpeed = dispspeed::Classify(configServer.HasStoredKey(dispspeed::kKey),
+                                                          configServer.GetStoredString(dispspeed::kKey).c_str());
+  tft.SetBusWriteHz(dispspeed::ClockHz(dispSpeed, BLIPSCOPE_DISP_FREQ_WRITE, BLIPSCOPE_DISP_FAST_HZ));
+#endif
+
   // initialise LGFX + screen. init() returns false if the panel/bus didn't come up (on an
   // RGB panel that means the framebuffer/bus init failed -> nothing scans out).
   const bool panelOk = tft.init();
@@ -576,6 +588,13 @@ void setup()
   Serial.printf("[disp] tft.init=%d %dx%d  backbuffer %s; psram_free=%u heap_free=%u\n",
                 panelOk, (int)tft.width(), (int)tft.height(), spriteBuf ? "ok" : "ALLOC FAILED",
                 (unsigned)ESP.getFreePsram(), (unsigned)ESP.getFreeHeap());
+  // The display clock, read back from the bus config (not the macro), once per boot, so every later check READS the
+  // clock instead of trusting a setting. An image without the switch prints its variant's clock and says so.
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  Serial.printf("[display] clock=%lu Hz (disp-speed=%s)\n", (unsigned long)tft.BusWriteHz(), dispspeed::Name(dispSpeed));
+#else
+  Serial.printf("[display] clock=%lu Hz (no switch)\n", (unsigned long)tft.BusWriteHz());
+#endif
 
 #ifdef BLIPSCOPE_BRINGUP_DIAG
   // Bring-up only (behind a per-env flag): cycle full-screen colours straight to the panel so we
@@ -941,6 +960,22 @@ void loop()
     delay(1000); // let the HTTP response flush, and let the user read the screen
     ESP.restart();
   }
+
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  // THE SCREEN-SPEED SWITCH: a saved CHANGE of "disp-speed" restarts the board ONCE, here on the loop task, after
+  // /save has queued its reply -- the clock is applied only before tft.init() (include/DispSpeed.h). An unchanged value,
+  // a refused one and a save without the field never set this. After the reset tier above, so a reset requested in the
+  // same pass wins.
+  if (configServer.ConsumeDisplayRestart()) {
+    Serial.println("[display] disp-speed changed -- restarting once to apply it");
+#if defined(BLIPSCOPE_PUSH_TASK)
+    pushtask::Quiesce();   // M3: this splash writes the panel directly; no push may be in flight
+#endif
+    DrawSplash(tft, backbuffer, "Screen speed", "Restarting...");
+    delay(1000); // let the HTTP response flush, and let the user read the screen
+    ESP.restart();
+  }
+#endif
 
   // REACHABILITY WATCHDOG. The block below watches ASSOCIATION; this one watches
   // whether traffic actually moves, and they are not the same failure. On
