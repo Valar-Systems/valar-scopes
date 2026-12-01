@@ -75,7 +75,9 @@ def run_lines(text):
 
 
 SEGMENTS = re.compile(r"&&|\|\||;|\|")  # D6 (2m): each command in a line is judged alone
-XTRACE = re.compile(r"\b(?:bash|sh)\s+-[A-Za-z]*x|\bset\s+-o\s+xtrace\b")
+# N4 (docs/route-weekly-code.md 4b): `set -ex` / `set -eux` turn xtrace on too, so any short-flag `set` whose flags hold
+# an x is flagged; `set -euo pipefail` (no x) is not.
+XTRACE = re.compile(r"\b(?:bash|sh)\s+-[A-Za-z]*x|\bset\s+-o\s+xtrace\b|\bset\s+-[A-Za-z]*x")
 BARE_ENV = re.compile(r"^env(\s+-\S+)*$")  # env printing the environment, not `env VAR=x cmd`
 
 
@@ -90,7 +92,7 @@ def check_target(text, sab=None):
     scan = run_lines(text) if sab != "sc3" else []  # the sabotage: the scan sees no run: line at all
     for n, l in scan:
         segs = [s.strip() for s in SEGMENTS.split(l)]
-        if ("secrets." in l or "set -x" in l or "printenv" in l or XTRACE.search(l)
+        if ("secrets." in l or "secrets[" in l or "set -x" in l or "printenv" in l or XTRACE.search(l)  # N4: secrets['X'] too
                 or any(BARE_ENV.match(s) for s in segs)):
             f.append(("SC3e", n, "a run: line that can echo a secret"))
     for n, l in code_lines(text):
