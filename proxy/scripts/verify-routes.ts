@@ -36,6 +36,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isGenuineSelfLoop, routeEndpoints } from "./routerule";
 import { fk1Refusal } from "./routes-fk1";
+import { MIRROR_KEY } from "./routes-guards";
 import { bulkGet as readBulk } from "./routes-kvread";
 import { sweepAtStart, tmpDir } from "./routes-tmp";
 import { q, sh } from "./shquote";
@@ -55,6 +56,7 @@ interface Args {
   checkValues?: string;
   expectAbsent?: string;
   receipt?: string;
+  outMissing?: string;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -65,6 +67,7 @@ function parseArgs(argv: string[]): Args {
     else if (argv[i] === "--check-values") a.checkValues = argv[++i];
     else if (argv[i] === "--expect-absent") a.expectAbsent = argv[++i];
     else if (argv[i] === "--receipt") a.receipt = argv[++i];
+    else if (argv[i] === "--out-missing") a.outMissing = argv[++i];
   }
   return a;
 }
@@ -200,7 +203,11 @@ async function main() {
       `--env=${args.env}`, "--remote"].join(" "),
     { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 512 * 1024 * 1024 },
   );
-  const actual = new Set((JSON.parse(listed) as { name: string }[]).map((k) => k.name));
+  // O3(a): each listed key carries `expiration` when it has a TTL (the real wrangler field, seen on 4.35.0's listings;
+  // the fake KV reports it the same way). Read here from the listing this verify already makes: no extra KV call.
+  type Listed = { name: string; expiration?: unknown };
+  const listedKeys = JSON.parse(listed) as Listed[];
+  const actual = new Set(listedKeys.map((k) => k.name));
   console.log(`actual:   ${actual.size} keys present under rt:`);
 
   // THE PROBE MUST PROVE IT CAN OBSERVE PRESENCE BEFORE ITS ABSENCES MEAN
@@ -220,12 +227,14 @@ async function main() {
 
   // ---- the diff, per shard -------------------------------------------------
   let missingTotal = 0;
+  const allMissing: string[] = []; // F1: every missing key, for --out-missing (a local file, never printed)
   const badShards: { shard: string; have: number; want: number; sample: string[] }[] = [];
   for (const [shard, want] of expectedByShard) {
     const missing: string[] = [];
     for (const k of want) if (!actual.has(k)) missing.push(k);
     if (missing.length > 0) {
       missingTotal += missing.length;
+      allMissing.push(...missing);
       badShards.push({ shard, have: want.size - missing.length, want: want.size, sample: missing.slice(0, 3) });
     }
   }
@@ -304,10 +313,38 @@ async function main() {
   let sentinels = 0;
   for (const k of actual) if (/^rt:ZZ[0-9A-F]{5}S$/.test(k)) sentinels++;
   console.log(`sentinels: ${sentinels} leftover rt:ZZ sentinel key(s)`);
+  // O3(a) (_handoffs/uk-data/o3a-verify-ttl-registration-20261201.md; the TTL'd rt: puts decision, 2026-12-01): a
+  // mirror-shaped key IN THE CORPUS that carries a TTL is a doomed row. The Worker's runtime route cache (enrich.ts,
+  // resolveRoute) put it over the mirror inside KV's propagation window, and it expires 24 h later -- after which no
+  // weekly run re-puts it, because an unchanged key is never in a run's diff. So it FAILS the verify, before any
+  // receipt. Outside the corpus such a key expires by itself and is counted only. A count line; the keys join the local
+  // bad-keys file below and are never printed.
+  const hasTtl = (k: Listed) => typeof k.expiration === "number" && k.expiration > 0;
+  let ttlIn = 0, ttlOut = 0;
+  const ttlKeys: string[] = [];
+  for (const k of listedKeys) {
+    if (!hasTtl(k) || !MIRROR_KEY.test(k.name)) continue;
+    if (expectedAll.has(k.name)) { ttlIn++; ttlKeys.push(k.name); } else ttlOut++;
+  }
+  console.log(`ttl: mirror-shaped rt: keys with a TTL: ${ttlIn + ttlOut} (in the corpus ${ttlIn}, outside it ${ttlOut})`);
+  // F1 (_handoffs/uk-data/repair-missing-registration-20261201.md): --out-missing lists the keys an attended
+  // --repair-missing may put back -- every missing corpus key, and every TTL'd one (Q1) -- in a local file, written
+  // whether this verify passes or not, never printed. metaSha256 hashes meta:routes read EXACTLY as the writer's
+  // readMeta reads it (the same `kv key get` through the same helper; N2: key get and bulk get can differ by a byte), so
+  // the writer's RM1 compares like with like and refuses a list made against another meta.
+  if (args.outMissing) {
+    const metaRaw = execSync(["node", KV_CLI, "kv", "key", "get", q("meta:routes"), "--binding=ENRICH_KV", `--env=${args.env}`, "--remote"].join(" "),
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+    writeFileSync(args.outMissing, JSON.stringify({
+      v: 1, env: args.env, sourceCommit, metaSha256: createHash("sha256").update(metaRaw).digest("hex"),
+      checkedAt: new Date().toISOString(), missing: [...allMissing].sort(), ttl: [...ttlKeys].sort(),
+    }));
+    console.log(`missing: ${allMissing.length} key(s), ttl: ${ttlKeys.length} key(s), listed in ${args.outMissing} (not printed)`);
+  }
 
   // ---- W3: the values the run wrote, and the absence of what it deleted ---------------------------------------
   let valuesBad = 0, presentBad = 0;
-  const bad: string[] = [];
+  const bad: string[] = [...ttlKeys];
   if (wf || df) {
     // The controls first. A check that cannot fail, or cannot see absence, is not believed (#700's D2).
     const written = (wf?.written ?? {}) as Record<string, string>;
@@ -350,7 +387,7 @@ async function main() {
     console.log(`the ${bad.length} failing key(s) are in a local file, not printed: ${p}`);
   }
 
-  const pass = missingTotal === 0 && valuesBad === 0 && presentBad === 0;
+  const pass = missingTotal === 0 && valuesBad === 0 && presentBad === 0 && ttlIn === 0;
   if (args.receipt) {
     const why = !pass ? "the verify did not PASS"
       : !wf || !df ? "a receipt needs both --check-values and --expect-absent"

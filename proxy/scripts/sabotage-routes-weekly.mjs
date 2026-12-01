@@ -67,6 +67,10 @@ const GRADERS = {
     read: () => passFail(run("bash", ["scripts/routes-freeze.selftest.sh"])) },
   runs: { declared: () => all(/\b(?:ok|bad) ([A-Z][A-Za-z0-9-]*)\b/g, src("scripts/routes-run.selftest.sh")),
     read: () => passFail(run("bash", ["scripts/routes-run.selftest.sh"])) },
+  // F1 (--repair-missing): the repair selftest's rows -- its ok/bad/refused calls, plus RM3's loop, which names its rows
+  // in "RM3-<case>:<key>" strings
+  repair: { declared: () => { const s = src("scripts/routes-repair.selftest.sh"); return union(all(/\b(?:ok|bad|refused) ((?:RM|VM)[A-Za-z0-9-]*)\b/g, s), all(/"(RM3-[a-z]+):/g, s)); },
+    read: () => passFail(run("bash", ["scripts/routes-repair.selftest.sh"])) },
   health: { declared: () => all(/\bit\("(RH\w+)\b/g, src("test/routes-health.test.ts")),
     read: () => vitest(run(NODE, [VITEST, "run", "test/routes-health.test.ts", "--reporter=verbose"])) },
   reconcile: { declared: () => new Set(["RC5-RC6"]),
@@ -91,7 +95,7 @@ const PLANTS = [
   { id: "S-GR9", file: "scripts/ingest-routes.ts", a: "  if (why.length > 0) refuse(1, `REFUSING (GR9)", b: "  if (false && why.length > 0) refuse(1, `REFUSING (GR9)", grade: "writer", want: ["GR9b", "GR9c", "GR9e", "GR9f", "GR9g"] },
   { id: "S-GR8", file: "scripts/ingest-routes.ts", a: '  console.log(`wrote ${writes.length} route keys${live ? " (+1 sentinel)" : ""}; deleted ${dels.length}`);', b: '  kvChunks("put", [{ key: META_KEY, value: "planted" }], env, tmp);\n  console.log(`wrote ${writes.length} route keys${live ? " (+1 sentinel)" : ""}; deleted ${dels.length}`);', grade: "writer", want: ["GR8", "RCP2", "UN1", "UN2", "UN3", "J1", "J2", "J3", "J4", "J5", "J7", "JR1", "UNDO1", "UNDO2", "UNDO3", "RS2", "J7w", "J7w-ctl"] },   // 2r: DERIVED from the code, NOT RUN (W8 runs once)
   { id: "S-FK1", file: "scripts/routes-fk1.ts", a: "  for (const v of CREDENTIAL_VARS) if (env[v]) return `a real credential variable is set (${v})`;\n  const tf = env.BLIPSCOPE_TOKEN_FILE;\n  if (tf && exists(tf)) return", b: "  const tf = env.BLIPSCOPE_TOKEN_FILE;\n  if (false && tf && exists(tf)) return", grade: "guards", want: ["FK1d", "FK1e", "FK1f", "FK1h", "BL1", "BL2"] },
-  { id: "S-VAL", file: "scripts/verify-routes.ts", a: "const same = (expected: string, got: string | null | undefined) => got === expected;", b: "const same = (expected: string, got: string | null | undefined) => true || got === expected;", grade: "writer", want: ["GR10m", "GR10a", "RCP2", "GR10", "GR11", "UN1", "UN2", "UN3", "J3", "J7", "JR1", "SN1", "SN1-ctl", "UNDO1", "RS2", "J7w", "J7w-ctl"] },   // 2p: SN1 and SN1-ctl added (the 15:55Z MISS stays on the record); 2r: UNDO1, RS2, J7w, J7w-ctl DERIVED, NOT RUN
+  { id: "S-VAL", file: "scripts/verify-routes.ts", a: "const same = (expected: string, got: string | null | undefined) => got === expected;", b: "const same = (expected: string, got: string | null | undefined) => true || got === expected;", grade: "writer", want: ["GR10m", "GR10a", "RCP2", "GR10", "GR11", "UN1", "UN2", "UN3", "J3", "J7", "JR1", "SN1", "SN1-ctl", "UNDO1", "RS2", "J7w", "J7w-ctl", "TT1", "TT2-b", "TT3-b", "TTc-b"] },   // 2p: SN1 and SN1-ctl added (the 15:55Z MISS stays on the record); 2r: UNDO1, RS2, J7w, J7w-ctl DERIVED, NOT RUN; O3(a) Amendment 2: TT1, TT2-b, TT3-b, TTc-b DERIVED (each grades a --check-values verify's exit, which S-VAL makes 2)
   { id: "S-RH9s", file: "src/routeshealth.ts", a: 'typeof sc === "string" && SOURCE_DATE.test(sc) && Number.isFinite(Date.parse(sc))', b: 'typeof sc === "string"', grade: "health", want: ["RH9s"] },
   { id: "S-TK1", file: "scripts/routes-token-check.ts", a: "if (days <= WARN_DAYS) return", b: "if (days < 0) return", grade: "guards", want: ["TK1a"] },
   { id: "S-FZ", file: "scripts/routes-guards.ts", a: "  return Date.parse(nowIso) < Date.parse(freezeUntil)", b: "  return false && Date.parse(nowIso) < Date.parse(freezeUntil)", grade: "guards", want: ["FZ1"] },
@@ -109,6 +113,20 @@ const PLANTS = [
   { id: "S-JN-W", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "writer", want: ["J1", "J2", "J3", "J7", "J7w-ctl", "UNDO2"] },   // 2r: J7w-ctl, UNDO2 DERIVED, NOT RUN
   { id: "S-JN-R", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "runs", want: ["RR6"] },
   { id: "S-J7", file: "scripts/ingest-routes.ts", a: '  if (saw !== nowJournal) refuse(1, "REFUSING (J7)', b: '  if (false && saw !== nowJournal) refuse(1, "REFUSING (J7)', grade: "writer", want: ["J7", "J7w-ctl"] },   // 2r: J7w-ctl DERIVED, NOT RUN
+  // O3(a) (the TTL'd rt: puts decision, 2026-12-01; its registration with Amendment 1): the TTL parse drops `expiration`.
+  // ONE registered red set, {TT1, TT2-l, TT-run}, read by the two graders its rows live in (as S-JN-W and S-JN-R).
+  { id: "S-TT", file: "scripts/verify-routes.ts", a: '  const hasTtl = (k: Listed) => typeof k.expiration === "number" && k.expiration > 0;', b: '  const hasTtl = (k: Listed) => false && typeof k.expiration === "number" && k.expiration > 0;', grade: "writer", want: ["TT1", "TT2-l"] },
+  { id: "S-TT-R", file: "scripts/verify-routes.ts", a: '  const hasTtl = (k: Listed) => typeof k.expiration === "number" && k.expiration > 0;', b: '  const hasTtl = (k: Listed) => false && typeof k.expiration === "number" && k.expiration > 0;', grade: "runs", want: ["TT-run"] },
+  // F1 (the repair-missing registration, Amendment 3): S-RMp, the repair's puts skipped -- a two-line anchor, because the
+  // put line alone also occurs in restoreMain; S-RMx, RM2's still-absent check skipped. (S-RM itself is a removed KEY in
+  // a runtime fixture store, so it lives in RM9, with its removal proved applied first.)
+  { id: "S-RMp", file: "scripts/ingest-routes.ts", a: '  const puts = keys.map((k) => ({ key: k, value: newVal.get(k) as string }));\n  kvChunks("put", puts, env, tmp);', b: '  const puts = keys.map((k) => ({ key: k, value: newVal.get(k) as string }));\n  void kvChunks;', grade: "repair", want: ["RM9", "RM10", "RM8-ctl", "RM1a-ctl"] },
+  { id: "S-RMx", file: "scripts/ingest-routes.ts", a: "  if (present > 0 || gone > 0) {", b: "  if (false && (present > 0 || gone > 0)) {", grade: "repair", want: ["RM2"] },
+  // Amendment 4 (BK2s pinned at two writeBackup( calls, each with 2 arguments): S-BK2s tests the argument half (the
+  // repair's call gains a third argument); S-BK2n tests the count half (a third call with 2 arguments, never executed,
+  // so only a source scan can see it).
+  { id: "S-BK2s", file: "scripts/ingest-routes.ts", a: "  try { digest = writeBackup(args.backup as string, payload); }", b: "  try { digest = writeBackup(args.backup as string, payload, {}); }", grade: "guards", want: ["BK2s"] },
+  { id: "S-BK2n", file: "scripts/ingest-routes.ts", a: '  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);', b: '  void (() => writeBackup(args.backup as string, payload));\n  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);', grade: "guards", want: ["BK2s"] },
 ];
 
 // --only <id>: one plant, still after the full baseline (the reviewer's order: S-SW alone, then the whole driver).
