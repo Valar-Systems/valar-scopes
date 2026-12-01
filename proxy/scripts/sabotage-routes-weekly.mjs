@@ -106,9 +106,11 @@ const PLANTS = [
   { id: "S-RC6", file: "../scripts/reconcile-fleet.py", a: 'key.strip() in ("test-device", "ci-test-device")', b: 'key.strip() in ("test-device",)', grade: "reconcile", want: ["RC6"] },
   // D1 and J7 (docs/route-weekly-code.md 2n, re-registered 09:09Z before any run): the diff ignores the journal, under
   // both graders; and the seal's journal comparison disabled
-  { id: "S-JN-W", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "writer", want: ["J1", "J2", "J3", "J7", "J7w-ctl", "UNDO2"] },   // 2r: J7w-ctl, UNDO2 DERIVED, NOT RUN
+  { id: "S-JN-W", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "writer", want: ["J1", "J2", "J3", "J7", "J7w-ctl", "UNDO2", "N1a", "N1-ctl"] },   // 2r: J7w-ctl, UNDO2 DERIVED, NOT RUN; N1 Amendment 1: N1a, N1-ctl DERIVED (the pending line prints pendingKeys.size)
   { id: "S-JN-R", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "runs", want: ["RR6"] },
   { id: "S-J7", file: "scripts/ingest-routes.ts", a: '  if (saw !== nowJournal) refuse(1, "REFUSING (J7)', b: '  if (false && saw !== nowJournal) refuse(1, "REFUSING (J7)', grade: "writer", want: ["J7", "J7w-ctl"] },   // 2r: J7w-ctl DERIVED, NOT RUN
+  // N1 (its registration): the journal read's bound set back to Node's 1 MiB default
+  { id: "S-N1", file: "scripts/ingest-routes.ts", a: '    raw = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 512 * 1024 * 1024 });', b: '    raw = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024 });', grade: "writer", want: ["N1a"] },
 ];
 
 // --only <id>: one plant, still after the full baseline (the reviewer's order: S-SW alone, then the whole driver).

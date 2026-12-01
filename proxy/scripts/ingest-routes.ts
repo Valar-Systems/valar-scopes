@@ -553,7 +553,9 @@ function readPending(env: string, metaRaw: string): Pending {
   const cmd = ["node", KV_CLI, "kv", "key", "get", q(META_PENDING_KEY), "--binding=ENRICH_KV", `--env=${env}`, "--remote"].join(" ");
   let raw: string;
   try {
-    raw = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    // N1 (docs/route-weekly-code.md 4b): the verify's listing bound, so the two never disagree about what is readable.
+    // Node's default (1 MiB) threw on a journal of ~80,000 keys, and JN2 then refused every later run of every kind.
+    raw = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 512 * 1024 * 1024 });
   } catch (e) {
     const err = e as { status?: number; stdout?: string; stderr?: string };
     if (isCleanNotFound(`${err.stdout ?? ""}\n${err.stderr ?? ""}`)) return { kind: "absent" };
