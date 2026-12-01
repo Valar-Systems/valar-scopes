@@ -300,6 +300,21 @@ if [ "$rc" = 0 ] && has "$T/j6.out" "pending: stale, ignored" && j6_cmp "$T/j6.o
 grep -E '^plan: write 70; delete 25' "$T/j6.out" | sed 's/delete 25/delete 250/' > "$T/j6x.out"
 if [ -s "$T/j6x.out" ] && ! j6_cmp "$T/j6x.out"; then ok J6x; else bad J6x "J6's comparator accepted a plan line reading delete 250 (or no plan line to plant)"; fi
 
+# ---- N6a, N6b, N6-ctl (N6; _handoffs/uk-data/n5-n6-registrations-20261201.md): a journal key outside the mirror's shape
+# is refused at READ (JN2), a count, never the key. The journal is a list of MIRROR keys; anything else is corruption.
+n6() { # n6 <row> <key>: a CURRENT journal naming <key>, then a key-level dry run; refused, store byte-identical
+  local row="$1" key="$2"; fresh
+  setpending "$T/s.json" "$(metasha "$T/s.json")" "[\"$key\"]"; local h0; h0=$(sha "$T/s.json")
+  local rc; rc=$(run "$T/$row.out" "${KL[@]}" --file "$F/new.tar.gz" --dry-run)
+  if [ "$rc" = 1 ] && line_is "$T/$row.out" "REFUSING (JN2): meta:routes-pending names 1 key(s) outside the mirror's shape. Nothing written." \
+    && [ "$(sha "$T/s.json")" = "$h0" ]; then ok "$row"
+  else bad "$row" "exit $rc; store changed: $([ "$(sha "$T/s.json")" = "$h0" ] && echo no || echo yes)"; fi
+}
+n6 N6a meta:routes
+n6 N6b rt:AAL1:2
+fresh; setpending "$T/s.json" "$(metasha "$T/s.json")" '["rt:QZ00009"]'; rc=$(run "$T/n6c.out" "${KL[@]}" --file "$F/new.tar.gz" --dry-run)
+if [ "$rc" = 0 ] && line_is "$T/n6c.out" "pending: 1 key(s) from unsealed runs (rewrite 0, delete 1)"; then ok N6-ctl; else bad N6-ctl "exit $rc"; fi
+
 # ---- J7 (2n): an OLD receipt is refused after a newer unsealed run (meta unchanged, so GR9 cannot see it) ---------------
 fresh; run "$T/j7a.out" "${KL[@]}" --file "$F/new.tar.gz" --no-seal --readback off --out-written "$T/j7w.json" --out-deleted "$T/j7d.json" > /dev/null
 rm -f "$T/j7r.json"; v7=$(vrun "$T/j7v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/j7w.json" --expect-absent "$T/j7d.json" --receipt "$T/j7r.json")
