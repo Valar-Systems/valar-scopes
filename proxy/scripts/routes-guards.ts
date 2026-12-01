@@ -114,10 +114,10 @@ export function g6ShapeAndProvenance(deleteKeys: string[], prevKeys: Set<string>
 }
 
 /** N6 (docs/route-weekly-code.md 4b; Amendment 1): the data plan's PFX1 -- how many planned keys fall outside the
- *  mirror's own shape. STUB at the rows commit (red first, without turning this file's selftest BLIND); the fix
- *  replaces it. */
-export function planOutside(_keys: string[]): number {
-  return 0;
+ *  mirror's own shape. The plan holds route writes and deletes ONLY: meta is written by the seal and the sentinel by
+ *  stage 2, each behind its own PFX1, so a meta key here is a corrupt plan, never a legitimate one. */
+export function planOutside(keys: string[]): number {
+  return keys.filter((k) => !MIRROR_KEY.test(k)).length;
 }
 
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
