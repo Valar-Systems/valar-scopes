@@ -22,11 +22,11 @@ import type { NormalizedAircraft } from "../schema";
 import { normalizeReadsbAc, upstreamDistNm } from "../schema";
 import type { Env } from "../types";
 
-/** Downtown Bend, Oregon (Daniel, 2026-10-21). The snapshot's centre, always -- never a device's tile. */
+/** Downtown Bend, Oregon (the owner, 2026-10-21). The snapshot's centre, always -- never a device's tile. */
 export const BEND = { lat: 44.06, lon: -121.31 } as const;
-/** 30 mi (Daniel, 2026-10-21): the circle the snapshot keeps. */
+/** 30 mi (the owner, 2026-10-21): the circle the snapshot keeps. */
 export const RADIUS_KM = 48.28;
-/** At most one stored write per 10 s, enforced on the STORED row's own time. 30 s until 2026-11-04 (Daniel): the
+/** At most one stored write per 10 s, enforced on the STORED row's own time. 30 s until 2026-11-04 (the owner): the
  *  site measured a median age of 21 s and a max of 42 s with it (docs/bend-site-feed.md, "The 10 s writer throttle").
  *  It gates only how often the snapshot is SAVED; nothing here fetches an upstream. */
 export const WRITE_MIN_INTERVAL_MS = 10_000;
@@ -45,7 +45,7 @@ export const ATTRIBUTION: Record<string, string> = {
   "adsb.lol": "aircraft data © adsb.lol contributors, ODbL 1.0",
 };
 
-/** The link every page showing the data must carry (Daniel, 2026-10-21: credit adsb.fi with a link to adsb.fi). */
+/** The link every page showing the data must carry (the owner, 2026-10-21: credit adsb.fi with a link to adsb.fi). */
 export const ATTRIBUTION_URL: Record<string, string> = {
   "adsb.fi": "https://adsb.fi",
   "adsb.lol": "https://adsb.lol",
@@ -92,7 +92,7 @@ export interface SiteAircraft {
   vrate_fpm: number | null;
   category: number;
   seen_s: number | null;
-  // v2 (Daniel, 2026-10-21): passed through from the upstream AS RECEIVED, under the upstream's own names.
+  // v2 (the owner, 2026-10-21): passed through from the upstream AS RECEIVED, under the upstream's own names.
   // A value of the wrong type is refused (null), never coerced. Registration and operator are NOT passed.
   t: string | null;       // readsb type code, e.g. "B738"
   desc: string | null;    // readsb type name, e.g. "BOEING 737-800"
@@ -285,7 +285,7 @@ export class BendStore {
     // "refused_30s" keeps its name (the 30 s rule's) so the event's readers and series continue; it counts refusals
     // by WRITE_MIN_INTERVAL_MS, whatever its value (docs/bend-site-feed.md, "The 10 s writer throttle").
     if (prev && now - prev.writtenAt < WRITE_MIN_INTERVAL_MS) return "refused_30s";
-    // Keep the newest (Daniel, 2026-11-05): a fetch whose upstream data is OLDER than the stored row's (a relay's cache,
+    // Keep the newest (the owner, 2026-11-05): a fetch whose upstream data is OLDER than the stored row's (a relay's cache,
     // a slow request, any writer) never replaces it. Strictly older: an equal `t` is accepted. Checked after the
     // interval, so a write that is both too soon and older counts as refused_30s, as it always has.
     if (prev && snap.t < prev.t) return "refused_older";
@@ -410,8 +410,8 @@ export async function sitefeedHealth(env: Env, nowMs: number = Date.now(), cache
 
 /**
  * The service-binding entrypoint: `[[services]] service = "blipscope-proxy", entrypoint = "BendFeed"`.
- * BEND ONLY, BY CONSTRUCTION: adsb.fi's OK (Daniel, 2026-10-21) covers Bend and nothing else, so `snapshot()` takes
- * no place. Adding one is a licensing change, not a feature -- it needs Samuli's OK first (test B12 refuses it).
+ * BEND ONLY, BY CONSTRUCTION: adsb.fi's OK (the owner, 2026-10-21) covers Bend and nothing else, so `snapshot()` takes
+ * no place. Adding one is a licensing change, not a feature -- it needs the OK of adsb.fi's maintainer first (test B12 refuses it).
  */
 export class BendFeed extends WorkerEntrypoint<Env> {
   async snapshot(): Promise<SiteFeedResponse> {
