@@ -25,8 +25,11 @@ describe("/v1/enrich/{hex}", () => {
       .intercept({ path: "/api/0/routeset", method: "POST" })
       .reply(200, JSON.stringify([{ callsign: "SWR123", _airport_codes_iata: "ZRH-JFK", plausible: true }]));
 
-    // Mixed-case hex + callsign normalize; live position feeds plausibility.
-    const res = await call(apiRequest("/v1/enrich/4B1817?cs=swr123&lat=47.4&lon=8.55"));
+    // Mixed-case hex + callsign normalize; live position feeds plausibility. Both taps send a direction of travel
+    // (trk, as every current device does): O2 (the TTL'd rt: puts decision, 2026-12-01) caches a runtime route only
+    // under the BUCKETED key, never under the mirror's bare rt:<cs>, so "served from KV" is a property of the
+    // direction-sending path. The no-direction path re-asks the upstream: test/route-runtime-put.test.ts, RP3.
+    const res = await call(apiRequest("/v1/enrich/4B1817?cs=swr123&lat=47.4&lon=8.55&trk=290"));
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(text.length).toBeLessThan(512); // acceptance: enrich responses stay tiny
@@ -42,7 +45,7 @@ describe("/v1/enrich/{hex}", () => {
 
     // Second tap: both lookups served from KV -- no interceptors remain, so any
     // real fetch would throw.
-    const res2 = await call(apiRequest("/v1/enrich/4b1817?cs=SWR123&lat=47.4&lon=8.55"));
+    const res2 = await call(apiRequest("/v1/enrich/4b1817?cs=SWR123&lat=47.4&lon=8.55&trk=290"));
     expect(JSON.parse(await res2.text())).toEqual(JSON.parse(text));
   });
 
