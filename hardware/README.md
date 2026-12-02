@@ -39,7 +39,7 @@ Everything below comes in the [Blipscope DIY Kit](https://valarsystems.com/produ
 - Flashed ESP32-S3 board with 1.28" round touch display
 - 2.4 GHz FPC antenna
 - USB-C panel-mount extension, 10 cm
-- 10 × M2.2 × 10 mm flat-head thread-forming screws (bezel and housing)
+- 10 × M2.2 × 10 mm flat-head (90°) T6 Torx thread-forming screws (bezel and housing)
 - 2 × M2 pan-head screws + 2 × M2 hex nuts (USB panel mount)
 - 4 × stick-on steel weights (wheel-balancing type), 16 × 19 × 3 mm (base)
 - 4 × non-slip pads

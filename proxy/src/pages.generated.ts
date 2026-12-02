@@ -639,7 +639,7 @@ export const supportHtml = `<!DOCTYPE html>
       <li>Flashed board with the round display</li>
       <li>FPC antenna (the thin flat sticker on a wire)</li>
       <li>USB-C panel-mount cable, 10 cm</li>
-      <li>10 M2.2 × 10 mm thread-forming screws for the case</li>
+      <li>10 M2.2 × 10 mm flat-head thread-forming screws for the case (T6 Torx)</li>
       <li>2 M2 pan-head screws and 2 M2 nuts for the USB port</li>
       <li>4 stick-on steel weights and 4 non-slip pads</li>
     </ul>
