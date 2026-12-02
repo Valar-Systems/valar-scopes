@@ -9,8 +9,14 @@ Chrome or Edge to docs/Blipscope-Build-Guide.pdf.
   py -3.13 tools/build-guide/make_pdf.py          (from the repo root)
 
 Re-run it whenever the kit section or its pictures change.
+
+CI's binary-strings check (scripts/check_binary_strings.py) does not read PDFs: it
+allows one only by its exact SHA-256 in scripts/binary-allow.txt, after a recorded
+text read. A rebuilt PDF has a new hash, so after writing it this runs that text read
+(scripts/check_wifi.py's patterns over every line, plus user-directory paths) and
+prints the allowlist line to replace. Paste it in only if the counts are all zero.
 """
-import os, re, shutil, subprocess, sys, tempfile, pathlib
+import hashlib, os, re, shutil, subprocess, sys, tempfile, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PAGE = ROOT / 'proxy' / 'pages' / 'support.html'
@@ -80,6 +86,36 @@ def main():
         except PermissionError:
             sys.exit('cannot overwrite %s: close it in your PDF viewer and run again' % OUT)
     print('wrote', OUT, '(%d KB)' % (OUT.stat().st_size // 1024))
+    text_read()
+
+
+def text_read():
+    """The text read the binary-strings allowlist records for a PDF, and its new line."""
+    try:
+        import pymupdf
+    except ImportError:
+        print('pymupdf not installed: do the text read by hand before re-pinning scripts/binary-allow.txt')
+        return
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import check_wifi
+    doc = pymupdf.open(OUT)
+    lines = [ln for page in doc for ln in page.get_text().splitlines()]
+    found = [check_wifi.line_findings(ln) for ln in lines]
+    findings, contexts = sum(len(c) for c, _ in found), sum(n for _, n in found)
+    sep = '[/' + chr(92) + chr(92) + ']'
+    userdirs = sum(1 for ln in lines if re.search('(?i)([a-z]:' + sep + 'users' + sep + '[a-z]|/users/[a-z]|/home/(?!runner/)[a-z])', ln))
+    links = sorted({l['uri'] for page in doc for l in page.get_links() if l.get('uri')})
+    local = [u for u in links if not u.startswith(('https://', 'mailto:'))]
+    sha = hashlib.sha256(OUT.read_bytes()).hexdigest()
+    print('text read: PyMuPDF %s, %d pages, %d lines, %d findings, %d network contexts, %d user-directory paths, %d non-public links'
+          % (pymupdf.VersionBind, doc.page_count, len(lines), findings, contexts, userdirs, len(local)))
+    if findings or contexts or userdirs or local:
+        print('NOT CLEAN: review the PDF before allowing it')
+        return
+    print('replace the docs/Blipscope-Build-Guide.pdf line in scripts/binary-allow.txt with:')
+    print('pdf\tdocs/Blipscope-Build-Guide.pdf\t%s\tthe DIY Kit build guide (printed from proxy/pages/support.html by '
+          'tools/build-guide/make_pdf.py), text read: PyMuPDF %s %d pages, %d lines, 0 findings, 0 network contexts; '
+          'no user-directory path; links are public URLs only' % (sha, pymupdf.VersionBind, doc.page_count, len(lines)))
 
 
 if __name__ == '__main__':

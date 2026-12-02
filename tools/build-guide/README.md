@@ -53,6 +53,9 @@ state file after the document, and adds `hide` / `hide_bodies` to a step.
 
 4. Run `restore.py` the same way (no `STEP`), then rebuild the PDF:
    `py -3.13 tools/build-guide/make_pdf.py`.
+5. CI's binary-strings check allows a PDF only by its exact hash, so a rebuilt PDF fails it until
+   `scripts/binary-allow.txt` is re-pinned. `make_pdf.py` ends with the text read that allowlist
+   records and prints the replacement line; use it only when every count it prints is zero.
 
 The support page loads the pictures from `raw.githubusercontent.com/.../main/...`, so new
 or changed pictures only show there once they are on `main`, and the page itself only
