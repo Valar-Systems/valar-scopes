@@ -60,10 +60,10 @@ changes after the proxy Worker is deployed.
 
 ## Gotchas
 
-- All ten case screws (bezel, bottom, back plate) are one Fusion component, and a colour
+- All the case screws (bezel, bottom, back plate) are one Fusion component, and a colour
   applies to the component's body, so every instance takes the same colour. Each view
   keeps the screws it doesn't highlight out of sight (see the comments in `v5_steps.py`).
 - The camera needs `viewExtents` set as well as eye and target: left at this document's
   stale 0.4 cm, Fusion put the eye metres away. `stage.py` sets it.
-- In the model the two front bottom screws sit 0.7 mm into the pad-recess floor, so
-  `03b-bottom-screws` draws the base see-through to show them.
+- The model still has the two front bottom screws (`...Screws for Plastic:10` and `:11`),
+  which the build doesn't use; no step shows them (`UNUSED_SCREWS` in `v5_steps.py`).
