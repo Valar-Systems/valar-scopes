@@ -672,10 +672,15 @@ export const supportHtml = `<!DOCTYPE html>
           screws on the board itself.
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/03-board-bezel.png" width="1400" height="738" loading="lazy"
                alt="Left: the board in the front housing, seen from behind, with the antenna lead attached. Right: the bezel over the display with four screws"><figcaption>The bezel and its four screws hold the board</figcaption></figure></li>
+      <li>Plug the <b>USB lead</b> (the panel-mount cable) into the board's USB-C socket
+          now, before the front housing goes onto the base: afterwards the socket is very
+          hard to reach. Leave its other end loose; it goes onto the back plate in step 6.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/04-usb-lead.png" width="1200" height="554" loading="lazy"
+               alt="The back of the front housing with the board in place: the USB lead plugged into the board's USB-C socket, its panel-mount end hanging loose"><figcaption>USB lead into the board, before the base</figcaption></figure></li>
       <li>Lower the front housing into the <b>bottom housing</b>, so its edge drops
           into the lip around the base. Turn it over and drive two M2.2 × 10 screws up
           through the base, at its back corners.
-          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/04-front-on-base.png" width="1400" height="651" loading="lazy"
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/05-front-on-base.png" width="1400" height="651" loading="lazy"
                alt="Left: the front housing seated in the base. Right: the underside, with two screws through the base at the back corners"><figcaption>Front housing into the base, two screws from underneath</figcaption></figure></li>
       <li>First seat the two <b>nuts</b> in the small <b>port block</b>. Their pockets
           are a tight fit on purpose, so the plastic holds them, which also makes them
@@ -683,22 +688,19 @@ export const supportHtml = `<!DOCTYPE html>
           the pan-head screws through the block from the other side and turn it into the
           nut. Tightening the screw pulls the nut into the pocket. Then unscrew it and do
           the other one. (A vise or a press works too.)
-          <br>Then fit the <b>USB-C panel mount</b> and the port block to the inside of the
-          back plate. The two pan-head screws go in from the outside, either side of the
-          port, through the plate and the block, into the two nuts.
-          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/05-usb-port.png" width="1400" height="641" loading="lazy"
+          <br>Then fit the <b>USB-C panel mount</b> (the loose end of the USB lead) and the
+          port block to the inside of the back plate. The two pan-head screws go in from
+          the outside, either side of the port, through the plate and the block, into the
+          two nuts.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/06-usb-port.png" width="1400" height="641" loading="lazy"
                alt="Left: inside of the back plate, port block and two nuts. Right: outside, two screws beside the USB port"><figcaption>USB-C port: two screws through the plate and the block</figcaption></figure></li>
       <li>Peel the backing off the <b>antenna</b> sticker and stick it in the recess marked
           <b>ANTENNA</b> on the inside of the back plate. Its lead stays plugged into the
           board.
-          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/06-antenna-sticker.png" width="765" height="739" loading="lazy"
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/07-antenna-sticker.png" width="765" height="739" loading="lazy"
                alt="Inside of the back plate with the antenna stuck in the ANTENNA recess"><figcaption>Antenna in the ANTENNA recess</figcaption></figure></li>
-      <li>Hold the back plate behind the case and push its <b>USB lead</b> into the board's
-          USB-C socket.
-          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/07-usb-lead.png" width="1200" height="570" loading="lazy"
-               alt="The open back of the case: the USB lead going into the board's USB-C socket; the antenna lead is already plugged in at the top of the board"><figcaption>USB lead into the board</figcaption></figure></li>
-      <li>Slide the <b>back plate</b> in against the back of the front housing and
-          drive the last two M2.2 × 10 screws at its top corners.
+      <li>Slide the <b>back plate</b> in against the back of the front housing, tucking the
+          two leads inside, and drive the last two M2.2 × 10 screws at its top corners.
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/08-back-plate.png" width="823" height="779" loading="lazy"
                alt="The back plate in place, with two screws at its top corners"><figcaption>Back plate on, two screws at the top</figcaption></figure></li>
       <li>Stick the four <b>pads</b> into the round recesses underneath.
@@ -706,7 +708,7 @@ export const supportHtml = `<!DOCTYPE html>
                alt="Underside of the base with the four pads in their recesses"><figcaption>Pads in the four recesses</figcaption></figure></li>
     </ol>
     <div class="note">
-      <p>Plug it in once before the back plate goes on (step 7 is a good moment).
+      <p>Plug it in once before the back plate goes on (right after step 7 is a good moment).
          If the screen lights up, everything inside is working, and it's much easier
          to check now than after the case is closed.</p>
     </div>

@@ -34,7 +34,7 @@ def roles(**groups):
 
 FRONT_UNIT = [FRONT, BOARD, BEZEL] + BEZEL_SCREWS            # after step 3
 BASE_UNIT = [BOTTOM] + WEIGHTS                                 # after step 1
-BACK_UNIT = [BACK_PLATE, PORT_BLOCK, USB] + PAN_SCREWS + NUTS  # after step 5
+BACK_UNIT = [BACK_PLATE, PORT_BLOCK, USB] + PAN_SCREWS + NUTS  # after step 6
 
 STEPS = {
     '01-weights': {'show': roles(ctx=BOTTOM, new=WEIGHTS),
@@ -49,28 +49,28 @@ STEPS = {
                   'dir': (0.55, 1.0, 0.7), 'up': (0, 0, 1), 'focus': [FRONT], 'zoom': 0.95},
     '03b-bezel': {'show': roles(ctx=FRONT, natural=BOARD, new=BEZEL, screw=BEZEL_SCREWS),
                   'dir': (0.6, -1.0, 0.45), 'up': (0, 0, 1), 'focus': [FRONT], 'zoom': 0.95},
+    # the USB lead goes into the board before the base: the socket is hard to reach after.
+    # Its panel-mount end hangs where the back plate will go; the antenna sticker is hidden
+    '04-usb-lead': {'show': roles(ctx=[FRONT, BEZEL] + BEZEL_SCREWS, natural=[BOARD, ANTENNA], new=USB),
+                    'hide_bodies': [(ANTENNA, 'antenna patch')],
+                    'dir': (0.35, 1.0, 0.3), 'up': (0, 0, 1), 'focus': [BOARD], 'zoom': 1.5},
     # all the case screws share one component, so one colour applies to all of them:
     # each view keeps the screws it doesn't highlight out of sight
-    '04a-front-in-lip': {'show': roles(ctx=BASE_UNIT, new=FRONT, natural=[BOARD, BEZEL] + BEZEL_SCREWS),
+    '05a-front-in-lip': {'show': roles(ctx=BASE_UNIT, new=FRONT, natural=[BOARD, BEZEL] + BEZEL_SCREWS),
                          'dir': (0.75, -1.0, 0.55), 'up': (0, 0, 1), 'zoom': 0.95},
     # the black base hides the screws from below, so it is drawn light gray
-    '04b-bottom-screws': {'show': roles(gray=BOTTOM, new=FRONT, natural=[BOARD, BEZEL] + BEZEL_SCREWS, screw=BOTTOM_SCREWS),
+    '05b-bottom-screws': {'show': roles(gray=BOTTOM, new=FRONT, natural=[BOARD, BEZEL] + BEZEL_SCREWS, screw=BOTTOM_SCREWS),
                           'dir': (0.2, 0.3, -1.0), 'up': (0, 1, 0), 'focus': [BOTTOM], 'zoom': 0.85},
-    '05a-usb-inside': {'show': roles(ctx=BACK_PLATE, new=PORT_BLOCK, natural=USB, screw=PAN_SCREWS, nut=NUTS),
+    '06a-usb-inside': {'show': roles(ctx=BACK_PLATE, new=PORT_BLOCK, natural=USB, screw=PAN_SCREWS, nut=NUTS),
                        'dir': (0.55, -1.0, 0.45), 'up': (0, 0, 1), 'focus': [PORT_BLOCK, USB], 'zoom': 1.7},
-    '05b-usb-outside': {'show': roles(ctx=BACK_PLATE, new=PORT_BLOCK, natural=USB, screw=PAN_SCREWS, nut=NUTS),
+    '06b-usb-outside': {'show': roles(ctx=BACK_PLATE, new=PORT_BLOCK, natural=USB, screw=PAN_SCREWS, nut=NUTS),
                         'dir': (0.45, 1.0, 0.35), 'up': (0, 0, 1), 'focus': [PORT_BLOCK, USB], 'zoom': 1.7},
-    '06-antenna-sticker': {'show': roles(ctx=[BACK_PLATE, PORT_BLOCK] + PAN_SCREWS + NUTS, natural=USB, new=ANTENNA),
+    '07-antenna-sticker': {'show': roles(ctx=[BACK_PLATE, PORT_BLOCK] + PAN_SCREWS + NUTS, natural=USB, new=ANTENNA),
                            'dir': (0.45, -1.0, 0.35), 'up': (0, 0, 1), 'focus': [BACK_PLATE], 'zoom': 0.95},
-    # the back plate, its port block and the antenna sticker are left out so the view
-    # reaches the board: the USB lead (blue) and the already-plugged antenna lead show
-    '07-usb-lead': {'show': roles(ctx=BASE_UNIT + [FRONT, BEZEL] + BEZEL_SCREWS + BOTTOM_SCREWS, natural=[BOARD, ANTENNA], new=USB),
-                    'hide_bodies': [(ANTENNA, 'antenna patch')],
-                    'dir': (0.35, 1.0, 0.4), 'up': (0, 0, 1), 'focus': [BOARD], 'zoom': 1.5},
     '08-back-plate': {'show': roles(ctx=BASE_UNIT + FRONT_UNIT + BOTTOM_SCREWS, new=[BACK_PLATE, PORT_BLOCK], natural=[USB] + PAN_SCREWS,
                                     screw=BACK_SCREWS),
                       'dir': (0.65, 1.0, 0.6), 'up': (0, 0, 1), 'zoom': 0.95},
-    # gray base for contrast, the same view as 04b
+    # gray base for contrast, the same view as 05b
     '09-pads': {'show': roles(gray=BOTTOM, ctx=WEIGHTS + FRONT_UNIT + BACK_UNIT + BOTTOM_SCREWS + BACK_SCREWS, new=PADS),
                 'dir': (0.2, 0.3, -1.0), 'up': (0, 1, 0), 'focus': [BOTTOM], 'zoom': 0.85},
 }
@@ -94,17 +94,17 @@ IMAGES = {
                                 {'text': 'for now', 'at': [1110, 676], 'to': []}]}}},
     '03-board-bezel.png': {'steps': ['03a-board', '03b-bezel'], 'screenshot': SHOT,
                            'post': {'tool': 'pair', 'captions': ['Board in the opening (from behind)', 'Bezel and 4 screws hold it']}},
-    '04-front-on-base.png': {'steps': ['04a-front-in-lip', '04b-bottom-screws'], 'screenshot': SHOT,
-                             'post': {'tool': 'pair', 'captions': ["Front housing drops into the base's lip", '2 screws from underneath']}},
-    '05-usb-port.png': {'steps': ['05a-usb-inside', '05b-usb-outside'], 'screenshot': SHOT,
-                        'post': {'tool': 'pair', 'captions': ['Inside: port block and 2 nuts', 'Outside: 2 screws beside the port']}},
-    '06-antenna-sticker.png': {'steps': ['06-antenna-sticker'], 'screenshot': SHOT, 'post': {'tool': 'finish'}},
-    '07-usb-lead.png': {'steps': ['07-usb-lead'], 'screenshot': VIEWPORT,
+    '04-usb-lead.png': {'steps': ['04-usb-lead'], 'screenshot': VIEWPORT,
                         'post': {'tool': 'label', 'spec': {'size': 27, 'labels': [
-                            {'text': 'Antenna lead: already', 'at': [60, 190], 'to': [[719, 345]]},
-                            {'text': 'plugged in (step 2)', 'at': [60, 226], 'to': []},
-                            {'text': 'USB lead: into the', 'at': [1190, 560], 'to': [[757, 537]]},
-                            {'text': 'USB-C socket', 'at': [1190, 596], 'to': []}]}}},
+                            {'text': 'Antenna lead: plugged', 'at': [80, 230], 'to': [[720, 330]]},
+                            {'text': 'in at step 2', 'at': [80, 266], 'to': []},
+                            {'text': 'USB lead: into the USB-C', 'at': [1140, 500], 'to': [[757, 540]]},
+                            {'text': 'socket, before the base', 'at': [1140, 536], 'to': []}]}}},
+    '05-front-on-base.png': {'steps': ['05a-front-in-lip', '05b-bottom-screws'], 'screenshot': SHOT,
+                             'post': {'tool': 'pair', 'captions': ["Front housing drops into the base's lip", '2 screws from underneath']}},
+    '06-usb-port.png': {'steps': ['06a-usb-inside', '06b-usb-outside'], 'screenshot': SHOT,
+                        'post': {'tool': 'pair', 'captions': ['Inside: port block and 2 nuts', 'Outside: 2 screws beside the port']}},
+    '07-antenna-sticker.png': {'steps': ['07-antenna-sticker'], 'screenshot': SHOT, 'post': {'tool': 'finish'}},
     '08-back-plate.png': {'steps': ['08-back-plate'], 'screenshot': SHOT, 'post': {'tool': 'finish'}},
     '09-pads.png': {'steps': ['09-pads'], 'screenshot': SHOT, 'post': {'tool': 'finish'}},
 }
