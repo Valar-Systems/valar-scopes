@@ -47,6 +47,13 @@ const vitest = (out) => {
   return { ids: new Set([...o.matchAll(/^\s+(?:✓|×) .*?> (RH\w+)\b/gm)].map((m) => m[1])),
     fails: new Set([...o.matchAll(/^\s+× .*?> (RH\w+)\b/gm)].map((m) => m[1])) };
 };
+// O2 (its registration): the same parse for test/route-runtime-put.test.ts, whose rows are "RP1: ...", "RP2 (control):
+// ...", "RP3: ...". A separate parser, so the health grader's is untouched.
+const vitestRP = (out) => {
+  const o = out.replace(/\x1b\[[0-9;]*m/g, "");
+  return { ids: new Set([...o.matchAll(/^\s+(?:✓|×) .*?> (RP\d+)\b/gm)].map((m) => m[1])),
+    fails: new Set([...o.matchAll(/^\s+× .*?> (RP\d+)\b/gm)].map((m) => m[1])) };
+};
 const reconcileParse = (out) => {
   const m = out.match(/RC5-RC6 \(the real source\): [^\n]*red (?:\[([^\]]*)\]|none)/);
   return { ids: new Set(m ? ["RC5-RC6"] : []), fails: new Set(m && m[1] ? m[1].split(",").map((s) => s.trim().replace(/'/g, "")).filter(Boolean) : []) };
@@ -69,6 +76,9 @@ const GRADERS = {
     read: () => passFail(run("bash", ["scripts/routes-run.selftest.sh"])) },
   health: { declared: () => all(/\bit\("(RH\w+)\b/g, src("test/routes-health.test.ts")),
     read: () => vitest(run(NODE, [VITEST, "run", "test/routes-health.test.ts", "--reporter=verbose"])) },
+  // O2: the runtime route cache's rows (RP1-RP3), through vitest as the health grader runs
+  runtime: { declared: () => all(/\bit\("(RP\d+)\b/g, src("test/route-runtime-put.test.ts")),
+    read: () => vitestRP(run(NODE, [VITEST, "run", "test/route-runtime-put.test.ts", "--reporter=verbose"])) },
   reconcile: { declared: () => new Set(["RC5-RC6"]),
     read: () => reconcileParse(run(PY, ["scripts/reconcile-fleet.selftest.py"], "..")) },
 };
@@ -109,6 +119,8 @@ const PLANTS = [
   { id: "S-JN-W", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "writer", want: ["J1", "J2", "J3", "J7", "J7w-ctl", "UNDO2"] },   // 2r: J7w-ctl, UNDO2 DERIVED, NOT RUN
   { id: "S-JN-R", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "runs", want: ["RR6"] },
   { id: "S-J7", file: "scripts/ingest-routes.ts", a: '  if (saw !== nowJournal) refuse(1, "REFUSING (J7)', b: '  if (false && saw !== nowJournal) refuse(1, "REFUSING (J7)', grade: "writer", want: ["J7", "J7w-ctl"] },   // 2r: J7w-ctl DERIVED, NOT RUN
+  // O2 (its registration): the bare-key guard reverted, so a no-direction caller's runtime answer is put under rt:<cs>
+  { id: "S-O2", file: "src/enrich.ts", a: "  if (r.definitive && rtKey !== mirrorKey) {", b: "  if (r.definitive) {", grade: "runtime", want: ["RP1", "RP3"] },
 ];
 
 // --only <id>: one plant, still after the full baseline (the reviewer's order: S-SW alone, then the whole driver).
