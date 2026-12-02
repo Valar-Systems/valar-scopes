@@ -979,7 +979,7 @@ void loop()
     const uint8_t pushPhase = framebuf::Phase();
     const uint32_t pushT0 = micros();
 #endif
-    backbuffer.pushSprite(0, bandY);
+    board::Present(tft, backbuffer, bandY);   // REG-U U2: pushSprite on every SKU but the 4-inch
     framebuf::SetPhase(framebuf::kPhasePushed);    // diag only (A9.22)
 #ifdef FEATURE_WEATHERSCOPE
     appManager.OnPushed(framebuf::Tag(), pushPhase, micros() - pushT0);

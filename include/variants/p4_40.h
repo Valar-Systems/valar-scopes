@@ -59,10 +59,13 @@
 #define BLIPSCOPE_TOUCH_PIN_RST  (-1)
 #define BLIPSCOPE_TOUCH_I2C_ADDR 0x5D
 #define BLIPSCOPE_TOUCH_FREQ     400000
+#define BLIPSCOPE_UI_SCALE 3   // REG-U: each UI pixel a 3x3 block on the 720x720 panel
 
 namespace variant {
     // Screen geometry (round; square bounding box).
-    constexpr int SCREEN_SIZE = 720;
+    // REG-U (the owner, 2026-12-01: "go U"): the UI is the 1.28" one, drawn at 240 and shown 3x on the 720
+    // glass. BLIPSCOPE_UI_SCALE is above; variant::PANEL_SIZE = SCREEN_SIZE * UI_SCALE comes from Variant.h.
+    constexpr int SCREEN_SIZE = 240;
 
     // Capabilities.
     constexpr bool BANDED_RENDER = false; // 32 MB PSRAM: render the whole frame at once

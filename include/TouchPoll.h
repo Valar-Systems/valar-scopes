@@ -26,5 +26,8 @@ template <typename Tft>
 inline TouchPoll ReadTouch(Tft& tft, HttpRequestManager& http, int32_t& tx, int32_t& ty)
 {
     (void)http; // no bus serialization on any current SKU -- see above
-    return tft.getTouch(&tx, &ty) ? TouchPoll::Touched : TouchPoll::Idle;
+    if (!tft.getTouch(&tx, &ty)) return TouchPoll::Idle;
+    tx /= variant::UI_SCALE;   // REG-U U3: the panel's coordinates to the UI's (1 on every SKU but
+    ty /= variant::UI_SCALE;   // the 4-inch)
+    return TouchPoll::Touched;
 }

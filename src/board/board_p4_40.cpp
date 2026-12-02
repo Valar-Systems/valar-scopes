@@ -23,6 +23,10 @@
 
 #include "variants/Variant.h"
 #include "DeviceIdentity.h"
+#include "LGFX.h"
+#include "Board.h"
+#include "UpscaleNN.h"
+#include <esp_cache.h>
 
 #if defined(CONFIG_ESP_WIFI_REMOTE_ENABLED)
 #include "esp32-hal-hosted.h"
@@ -93,6 +97,22 @@ void variant::BoardPreInit()
 #else
     Serial.println("[hosted] not built: CONFIG_ESP_WIFI_REMOTE_ENABLED is unset in this image");
 #endif
+}
+
+// REG-U U2: the UI frame (240) into the 720x720 DSI framebuffer, each pixel a UI_SCALE x UI_SCALE block, in the
+// framebuffer's own byte order (rgb565_nonswapped; the sprite is swap565), then the cache written back so the DPI
+// DMA scans it, aligned and flagged as LovyanGFX's Panel_FrameBufferBase does.
+void board::Present(LGFX& tft, LGFX_Sprite& frame, int bandY)
+{
+    auto* panel = static_cast<lgfx::Panel_DSI*>(tft.getPanel());
+    auto* fb = static_cast<uint16_t*>(panel->config_detail().buffer);
+    auto* src = static_cast<const uint16_t*>(frame.getBuffer());
+    if (fb == nullptr || src == nullptr) { frame.pushSprite(0, bandY); return; }
+    upscale::NearestRows(src, frame.width(), bandY, frame.height(), variant::UI_SCALE, true, fb, variant::PANEL_SIZE);
+    const uintptr_t a = (uintptr_t)(fb + (size_t)bandY * variant::UI_SCALE * variant::PANEL_SIZE);
+    const uintptr_t b = a + (size_t)frame.height() * variant::UI_SCALE * variant::PANEL_SIZE * sizeof(uint16_t);
+    const uintptr_t start = a & ~(uintptr_t)127u, end = (b + 127u) & ~(uintptr_t)127u;
+    esp_cache_msync((void*)start, end - start, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
 }
 
 #endif // BLIPSCOPE_VARIANT_P4_40
