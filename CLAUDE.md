@@ -46,6 +46,7 @@ bench Missileer, and it was the photo unit.
 | `missileer-photo` | **Missileer**, photo unit | `E7:94` (VID:PID `303A:1001`) | Product photos (`env:missileer-photo`, [docs/missileer-photo-mode.md](docs/missileer-photo-mode.md)). Missileer envs only, flashed on Daniel's go (`-DanielApproved`). Ran `missileer-s3-128` v15 `no-cloud+eam` on 2026-10-12, mDNS `Missileer-E794.local`. |
 | `weatherscope` | **Weatherscope**, bench | `6E:64` (VID:PID `303A:1001`) | The Weatherscope session's board since 2026-10-20 (Daniel). Until then it was the Blipscope soak board; its last Blipscope state is in [docs/v18-reboot-cap.md](docs/v18-reboot-cap.md). **Never flash it for Blipscope or Missileer work**; ask Daniel before touching it. |
 | `blipscope-bench` | **Blipscope**, bench | `E2:08` | The Blipscope session's board (device `e5cd743f`, COM18 on 2026-10-12). **Never flash it for Missileer work**; ask Daniel before touching it. |
+| `p4-40` | **Blipscope 4-inch (ESP32-P4)**, bench | `74:28` (VID:PID `303A:1001`) | The P4 session's board, for bring-up and the 4-inch shipping work (since 2026-12-01). P4 envs only (`blipscope-p4-40*`), flashed on the owner's go (`-DanielApproved`). **Never on E2:08's YKUSH**: it is on its own hub (Port_#0008.Hub_#0002 on 2026-12-01). |
 
 The Blipscope and Weatherscope boards are separate units, and so are the two Missileers (Daniel, 2026-10-12; the Weatherscope row since 2026-10-20).
 
