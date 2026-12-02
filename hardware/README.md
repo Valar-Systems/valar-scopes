@@ -53,13 +53,14 @@ and as a printable PDF, [`docs/Blipscope-Build-Guide.pdf`](../docs/Blipscope-Bui
 
 1. Print both plates. Let the bezel cool on the bed before removing it so it stays flat.
 2. Peel the plastic backing off the four stick-on weights and press them into the pockets in the bottom housing.
-3. Set the board into the front housing's round opening, display out. The bezel holds it: four M2.2 × 10 screws through the bezel. There are no board screws.
-4. Lower the front housing into the bottom housing's lip and drive two M2.2 × 10 screws up through the base, at its back corners. (The two holes under the front pads are not used.)
-5. Fit the USB-C panel mount and the back-small port block to the inside of the back plate: two pan-head screws from outside, through the plate and the block, into the nuts.
-6. Stick the FPC antenna in the ANTENNA recess on the inside of the back plate.
-7. Plug the antenna's U.FL plug into the board's antenna socket and the panel-mount lead into the board's USB-C. Power it once here to check the screen lights.
-8. Slide the back plate in against the front housing and drive the last two M2.2 × 10 screws at its top corners.
-9. Stick the four pads into the recesses underneath, then follow the setup guide on the support page.
+3. Plug the antenna's U.FL plug into the board's antenna socket first: it is very hard to reach once the board is in the case.
+4. Feed the antenna, sticker first, through the front housing's round display opening from the front, then set the board into the opening, display out. The bezel holds it: four M2.2 × 10 screws through the bezel. There are no board screws.
+5. Lower the front housing into the bottom housing's lip and drive two M2.2 × 10 screws up through the base, at its back corners.
+6. Seat the two M2 nuts in the back-small port block first. The pockets are a deliberate press fit; to pull a nut in, set it on its pocket, run a pan-head screw through the block from the other side into it and tighten, then back the screw out (or use a vise or press). Then fit the USB-C panel mount and the port block to the inside of the back plate: two pan-head screws from outside, through the plate and the block, into the nuts.
+7. Stick the antenna in the ANTENNA recess on the inside of the back plate.
+8. Plug the panel-mount lead into the board's USB-C. Power it once here to check the screen lights.
+9. Slide the back plate in against the front housing and drive the last two M2.2 × 10 screws at its top corners.
+10. Stick the four pads into the recesses underneath, then follow the setup guide on the support page.
 
 ## License
 

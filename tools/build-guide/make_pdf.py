@@ -10,7 +10,7 @@ Chrome or Edge to docs/Blipscope-Build-Guide.pdf.
 
 Re-run it whenever the kit section or its pictures change.
 """
-import os, re, subprocess, sys, tempfile, pathlib
+import os, re, shutil, subprocess, sys, tempfile, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PAGE = ROOT / 'proxy' / 'pages' / 'support.html'
@@ -68,8 +68,17 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         src = pathlib.Path(tmp) / 'guide.html'
         src.write_text(doc, encoding='utf-8')
+        # print to a temp file first: Chrome exits 0 even when it can't write the
+        # target (e.g. the PDF is open in a viewer), which would leave a stale PDF
+        pdf = pathlib.Path(tmp) / 'guide.pdf'
         subprocess.run([browser, '--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--allow-file-access-from-files',
-                        '--print-to-pdf=' + str(OUT), src.as_uri()], check=True, capture_output=True, timeout=120)
+                        '--print-to-pdf=' + str(pdf), src.as_uri()], check=True, capture_output=True, timeout=120)
+        if not pdf.exists() or pdf.stat().st_size == 0:
+            sys.exit('the browser wrote no PDF')
+        try:
+            shutil.copyfile(pdf, OUT)
+        except PermissionError:
+            sys.exit('cannot overwrite %s: close it in your PDF viewer and run again' % OUT)
     print('wrote', OUT, '(%d KB)' % (OUT.stat().st_size // 1024))
 
 

@@ -47,8 +47,8 @@ state file after the document, and adds `hide` / `hide_bodies` to a step.
 
    ```sh
    py -3.13 tools/build-guide/finish.py shot.png docs/images/build-guide-v5/01-weights.png
-   py -3.13 tools/build-guide/pair.py a.png b.png "caption a" "caption b" docs/images/build-guide-v5/02-board-bezel.png
-   py -3.13 tools/build-guide/label.py shot.png docs/images/build-guide-v5/06-plug-in.png '<spec as JSON>'
+   py -3.13 tools/build-guide/pair.py a.png b.png "caption a" "caption b" docs/images/build-guide-v5/03-board-bezel.png
+   py -3.13 tools/build-guide/label.py shot.png docs/images/build-guide-v5/07-usb-lead.png '<spec as JSON>'
    ```
 
 4. Run `restore.py` the same way (no `STEP`), then rebuild the PDF:
