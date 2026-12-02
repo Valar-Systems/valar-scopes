@@ -55,7 +55,7 @@ name carries the MAC's last three bytes. A board is named here by its label. The
 every repo, `~/.config/blipscope/boards` or the path in `BLIPSCOPE_BOARDS_FILE`, and `scripts/board-port.py` refuses with
 exit 4 without it. `scripts/check_macs.py` refuses a full MAC or a device-name suffix in a tracked file.
 `scripts/board-port.py` (`BOARDS`) and `scripts/bench-flash.ps1` (`-Board`) carry the
-same four rows; change all three together.
+same five rows; change all three together.
 
 **A COM number is not an identity.** Windows numbers a port per USB interface layout, so
 the same board moves whenever its firmware's USB shape changes: the Missileer board was
