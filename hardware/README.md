@@ -53,7 +53,7 @@ and as a printable PDF, [`docs/Blipscope-Build-Guide.pdf`](../docs/Blipscope-Bui
 
 1. Print both plates. Let the bezel cool on the bed before removing it so it stays flat.
 2. Peel the plastic backing off the four stick-on weights and press them into the pockets in the bottom housing.
-3. Plug the antenna's U.FL plug into the board's antenna socket first: it is very hard to reach once the board is in the case.
+3. Plug the antenna's U.FL plug into the board's antenna socket first: it is very hard to reach once the board is in the case. It takes a firm, straight push; press on top of the plug with something flat and hard (a coin, a small flat screwdriver tip) until it clicks.
 4. Feed the antenna, sticker first, through the front housing's round display opening from the front, then set the board into the opening, display out. The bezel holds it: four M2.2 × 10 screws through the bezel. There are no board screws.
 5. Lower the front housing into the bottom housing's lip and drive two M2.2 × 10 screws up through the base, at its back corners.
 6. Seat the two M2 nuts in the back-small port block first. The pockets are a deliberate press fit; to pull a nut in, set it on its pocket, run a pan-head screw through the block from the other side into it and tighten, then back the screw out (or use a vise or press). Then fit the USB-C panel mount and the port block to the inside of the back plate: two pan-head screws from outside, through the plate and the block, into the nuts.

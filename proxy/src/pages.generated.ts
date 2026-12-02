@@ -659,8 +659,10 @@ export const supportHtml = `<!DOCTYPE html>
                alt="Bottom housing with the four steel weights in their pockets"><figcaption>Four weights in the base</figcaption></figure></li>
       <li>Plug the <b>antenna</b> into the board now, before the board goes in: once it's
           in the case, the socket is very hard to reach. Press the antenna's small round
-          plug onto the round socket on the back of the board until it clicks. Leave the
-          antenna sticker loose for now.
+          plug straight down onto the round socket on the back of the board until it
+          clicks. It takes a firm push, and it's hard to do with a fingertip: press on top
+          of the plug with something flat and hard, like a coin or the flat tip of a small
+          screwdriver. Leave the antenna sticker loose for now.
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/02-antenna-plug.png" width="1200" height="430" loading="lazy"
                alt="The back of the board with the antenna plugged into its small round socket; the antenna sticker hangs loose on its lead"><figcaption>Antenna plugged into the board first</figcaption></figure></li>
       <li>Feed the antenna, sticker first, through the round display opening in the front
