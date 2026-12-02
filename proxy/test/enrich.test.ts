@@ -1,5 +1,6 @@
 import { env, fetchMock } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { routeCacheKey } from "../src/enrich";
 import { __resetBreakersForTests } from "../src/upstreams/types";
 import { apiRequest, call, hexBody, makeAc } from "./helpers";
 
@@ -304,13 +305,16 @@ describe("/v1/enrich/{hex}", () => {
       );
 
     // The route fallback is OFF by default (docs/adsbdb-off-by-default.md): this row tests its mechanism, so it opts in.
-    const res = await call(apiRequest("/v1/enrich/dddd04?cs=ABC4&lat=47&lon=8"), { ROUTE_ADSBDB_ENABLED: "true" });
+    // Both taps send a direction of travel (trk): O2 caches a runtime route only under the BUCKETED key, never under the
+    // mirror's bare rt:<cs>, so "the repeat needs no interceptors" is a property of the direction-sending path. The
+    // no-direction path re-asks the upstream: test/route-runtime-put.test.ts, RP3 (O2 Amendment 1, 2026-12-02).
+    const res = await call(apiRequest("/v1/enrich/dddd04?cs=ABC4&lat=47&lon=8&trk=290"), { ROUTE_ADSBDB_ENABLED: "true" });
     const body = (await res.json()) as { o: string; d: string };
     expect(body.o).toBe("ZRH");
     expect(body.d).toBe("JFK");
 
     // Definitive adsbdb answer was cached: the repeat needs no interceptors.
-    const res2 = await call(apiRequest("/v1/enrich/dddd04?cs=ABC4&lat=47&lon=8"), { ROUTE_ADSBDB_ENABLED: "true" });
+    const res2 = await call(apiRequest("/v1/enrich/dddd04?cs=ABC4&lat=47&lon=8&trk=290"), { ROUTE_ADSBDB_ENABLED: "true" });
     const body2 = (await res2.json()) as { o: string; d: string };
     expect(body2.o).toBe("ZRH");
   });
@@ -324,11 +328,18 @@ describe("/v1/enrich/{hex}", () => {
       .reply(404, JSON.stringify({ response: "unknown callsign" }));
 
     // The route fallback is OFF by default (docs/adsbdb-off-by-default.md): this row tests its mechanism, so it opts in.
-    const res = await call(apiRequest("/v1/enrich/dddd05?cs=ABC5"), { ROUTE_ADSBDB_ENABLED: "true" });
+    // Both taps send a direction of travel (trk), as for ABC4 above (O2 Amendment 1).
+    const res = await call(apiRequest("/v1/enrich/dddd05?cs=ABC5&trk=290"), { ROUTE_ADSBDB_ENABLED: "true" });
     expect(((await res.json()) as { o: string }).o).toBe("");
 
-    // Negative cached: repeat resolves from KV with no interceptors left.
-    const res2 = await call(apiRequest("/v1/enrich/dddd05?cs=ABC5"), { ROUTE_ADSBDB_ENABLED: "true" });
+    // Negative cached, read where it is written: the status of the repeat alone cannot tell a cached negative from a
+    // failed upstream fetch (both answer 200), so the claim is checked on the bucketed key, the code's own function.
+    const cached = await env.ENRICH_KV.get(routeCacheKey("ABC5", 290));
+    expect(cached).not.toBeNull();
+    expect((JSON.parse(cached as string) as { o: string; d: string }).o).toBe("");
+
+    // Repeat resolves from KV with no interceptors left.
+    const res2 = await call(apiRequest("/v1/enrich/dddd05?cs=ABC5&trk=290"), { ROUTE_ADSBDB_ENABLED: "true" });
     expect(res2.status).toBe(200);
   });
 
