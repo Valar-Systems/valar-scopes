@@ -639,7 +639,7 @@ export const supportHtml = `<!DOCTYPE html>
       <li>Flashed board with the round display</li>
       <li>FPC antenna (the thin flat sticker on a wire)</li>
       <li>USB-C panel-mount cable, 10 cm</li>
-      <li>10 M2 × 10 mm thread-forming screws for the case</li>
+      <li>10 M2.2 × 10 mm thread-forming screws for the case</li>
       <li>2 M2 pan-head screws and 2 M2 nuts for the USB port</li>
       <li>4 stick-on steel weights and 4 non-slip pads</li>
     </ul>
@@ -649,7 +649,7 @@ export const supportHtml = `<!DOCTYPE html>
 
     <h3>3. Put it together</h3>
     <p>In the pictures, blue is the part that goes on in that step, red marks the
-       screws and orange the nuts. The ten M2 × 10 case screws cut their own thread:
+       screws and orange the nuts. The ten M2.2 × 10 case screws cut their own thread:
        drive them snug, not tight, because overdriving strips it.</p>
     <ol>
       <li>The four <b>steel weights</b> are stick-on wheel-balancing weights. Peel the
@@ -658,13 +658,13 @@ export const supportHtml = `<!DOCTYPE html>
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/01-weights.png" width="1000" height="744" loading="lazy"
                alt="Bottom housing with the four steel weights in their pockets"><figcaption>Four weights in the base</figcaption></figure></li>
       <li>Set the <b>board</b> into the round opening in the front housing, display
-          facing out. Put the <b>bezel</b> over the glass and drive four M2 × 10
+          facing out. Put the <b>bezel</b> over the glass and drive four M2.2 × 10
           screws through it. The bezel is what holds the board; there are no screws
           on the board itself.
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/02-board-bezel.png" width="1400" height="738" loading="lazy"
                alt="Left: the board in the front housing, seen from behind. Right: the bezel over the display with four screws"><figcaption>The bezel and its four screws hold the board</figcaption></figure></li>
       <li>Lower the front housing into the <b>bottom housing</b>, so its edge drops
-          into the lip around the base. Turn it over and drive four M2 × 10 screws up
+          into the lip around the base. Turn it over and drive four M2.2 × 10 screws up
           through the base. The front two sit in the pad recesses, where the pads will
           cover them.
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/03-front-on-base.png" width="1400" height="651" loading="lazy"
@@ -684,7 +684,7 @@ export const supportHtml = `<!DOCTYPE html>
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/06-plug-in.png" width="1200" height="558" loading="lazy"
                alt="The open back of the case: the antenna lead plugged into the small round socket at the top of the board, the USB lead into the USB-C socket at the bottom"><figcaption>Two leads into the board</figcaption></figure></li>
       <li>Slide the <b>back plate</b> in against the back of the front housing and
-          drive the last two M2 × 10 screws at its top corners.
+          drive the last two M2.2 × 10 screws at its top corners.
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/07-back-plate.png" width="823" height="779" loading="lazy"
                alt="The back plate in place, with two screws at its top corners"><figcaption>Back plate on, two screws at the top</figcaption></figure></li>
       <li>Stick the four <b>pads</b> into the round recesses underneath.
