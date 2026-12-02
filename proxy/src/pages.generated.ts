@@ -641,7 +641,7 @@ export const supportHtml = `<!DOCTYPE html>
       <li>USB-C panel-mount cable, 10 cm</li>
       <li>10 M2 × 10 mm thread-forming screws for the case</li>
       <li>2 M2 pan-head screws and 2 M2 nuts for the USB port</li>
-      <li>4 steel weights and 4 non-slip pads</li>
+      <li>4 stick-on steel weights and 4 non-slip pads</li>
     </ul>
     <p>You'll also need a <b>T6 Torx driver</b> for the screws. If your kit didn't
        include one, any T6 bit or precision screwdriver works, or email us and we'll
@@ -652,8 +652,9 @@ export const supportHtml = `<!DOCTYPE html>
        screws and orange the nuts. The ten M2 × 10 case screws cut their own thread:
        drive them snug, not tight, because overdriving strips it.</p>
     <ol>
-      <li>Drop the four <b>steel weights</b> into the pockets in the bottom housing.
-          A dot of super glue stops them rattling.
+      <li>The four <b>steel weights</b> are stick-on wheel-balancing weights. Peel the
+          plastic backing off each one to expose the sticky side, then press it into its
+          pocket in the bottom housing.
           <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/01-weights.png" width="1000" height="744" loading="lazy"
                alt="Bottom housing with the four steel weights in their pockets"><figcaption>Four weights in the base</figcaption></figure></li>
       <li>Set the <b>board</b> into the round opening in the front housing, display
