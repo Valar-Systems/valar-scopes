@@ -65,5 +65,5 @@ changes after the proxy Worker is deployed.
   keeps the screws it doesn't highlight out of sight (see the comments in `v5_steps.py`).
 - The camera needs `viewExtents` set as well as eye and target: left at this document's
   stale 0.4 cm, Fusion put the eye metres away. `stage.py` sets it.
-- The model still has the two front bottom screws (`...Screws for Plastic:10` and `:11`),
-  which the build doesn't use; no step shows them (`UNUSED_SCREWS` in `v5_steps.py`).
+- The base used to take four screws; the front pair (`...Screws for Plastic:10` and `:11`,
+  under the front pads) was dropped from the design and the model on 2026-12-02.
