@@ -397,10 +397,19 @@ BM_LAYERS="water,rivers,roads,peaks,places,terrain"
 BM_LEVELS="24743664:246,49487328:246,98974656:246"
 BM_TMP="$(mktemp)"
 BM_HDR="$(mktemp)"
+# A place nobody has asked for answers 202 "building, come back after Retry-After" on its first ask, so the smoke rides
+# it the way a device does: basemap_poll (basemap-verdict.sh) asks at most 12 times, waiting each 202's Retry-After
+# (a cold place adds at most 11 x 15 s), prints every ask, and grades the FINAL answer. One ask read a correct 202 as
+# FAIL on D4's first run (2026-11-30). The fetch writes BM_TMP and BM_HDR afresh on every ask.
+_bm_fetch() {
 BM_STATUS="$(curl -s --max-time 30 -o "$BM_TMP" -D "$BM_HDR" -w '%{http_code}' "${AUTH[@]}" \
   "$BASE/api/v1/blipscope/basemap?lat=$LAT&lon=$LON&r=$BM_R&eps=$BM_EPS&layers=$BM_LAYERS&levels=$BM_LEVELS")"
-printf 'HTTP %s, %s bytes\n' "$BM_STATUS" "$(wc -c < "$BM_TMP" | tr -d ' ')"
-BM_VERDICT="$(basemap_verdict "$BM_STATUS" "$BM_TMP" "$BM_HDR")"
+printf '%s' "$BM_STATUS"
+}
+BM_OUT="$(BASEMAP_FETCH=_bm_fetch basemap_poll "$BM_TMP" "$BM_HDR")"
+printf '%s\n' "$BM_OUT" | sed '$d'
+printf '%s bytes in the final answer\n' "$(wc -c < "$BM_TMP" | tr -d ' ')"
+BM_VERDICT="$(printf '%s\n' "$BM_OUT" | tail -1)"
 printf 'RESULT: %s\n' "$BM_VERDICT"
 case "$BM_VERDICT" in PASS*) pass=$((pass+1)) ;; *) fail=$((fail+1)) ;; esac
 rm -f "$BM_TMP" "$BM_HDR"
