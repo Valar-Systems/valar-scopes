@@ -58,6 +58,25 @@ int main()
         for (int x = W - 1; x > 0; --x) planted[(size_t)y * W + x] = planted[(size_t)y * W + x - 1];
     check(Mismatches(planted, src, w, k, true) > 0, "CONTROL: a one-pixel shift is caught");
 
+    // REG-U ADDENDUM 1: the on-device self-check (4096 samples, seed 12345), red first.
+    const int n = 4096;
+    const int clean = upscale::SelfCheck(src.data(), w, w, k, true, dst.data(), W, n);
+    printf("SELFCHECK: clean: bad=%d of %d\n", clean, n);
+    check(clean == 0, "self-check: the clean expansion reads bad=0");
+    int fx = 0, fy = 0;
+    upscale::SamplePos(0, W, W, 12345u, fx, fy);
+    std::vector<uint16_t> one = dst;
+    one[(size_t)fy * W + fx] ^= 0x0001;   // one wrong pixel, exactly where the first sample looks
+    const int b1 = upscale::SelfCheck(src.data(), w, w, k, true, one.data(), W, n);
+    printf("SELFCHECK: one planted pixel at the first sample (%d, %d): bad=%d\n", fx, fy, b1);
+    check(b1 >= 1, "self-check RED FIRST: a wrong pixel at a sampled position reads bad>=1");
+    const int b2 = upscale::SelfCheck(src.data(), w, w, k, true, dst3.data(), W, n);   // dst3 = the unswapped copy
+    printf("SELFCHECK: no swap: bad=%d of %d\n", b2, n);
+    check(b2 > n / 2, "self-check RED FIRST: a missing swap reads bad>n/2");
+    const int b3 = upscale::SelfCheck(src.data(), w, w, k, true, planted.data(), W, n);
+    printf("SELFCHECK: one-pixel shift: bad=%d of %d\n", b3, n);
+    check(b3 > 0, "self-check RED FIRST: a one-pixel shift reads bad>0");
+
     if (fails) printf("UPSCALE: %d check(s) failed\n", fails);
     else printf("UPSCALE: all checks passed\n");
     return fails ? 1 : 0;

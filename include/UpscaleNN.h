@@ -29,4 +29,38 @@ inline void NearestRows(const uint16_t* src, int w, int y0, int rows, int k, boo
     }
 }
 
+// REG-U ADDENDUM 1: the self-check's sample positions, from a fixed LCG (x, then y), over a W x H destination region.
+// SamplePos(i) is the i-th position, so a host test can plant a fault exactly where the check looks.
+inline void SamplePos(int i, int W, int H, uint32_t seed, int& x, int& y)
+{
+    uint32_t s = seed;
+    for (int j = 0; j <= i; ++j) {
+        s = s * 1664525u + 1013904223u;
+        x = (int)((s >> 8) % (uint32_t)W);
+        s = s * 1664525u + 1013904223u;
+        y = (int)((s >> 8) % (uint32_t)H);
+    }
+}
+
+// How many of n sampled destination pixels differ from their source pixel (x/k, y/k), swapped if asked. The source is
+// rows x w; the region checked is (w*k) x (rows*k) at the destination's top. Catches systematic faults (swap, shift,
+// stride, scale); an isolated wrong pixel only if a sample lands on it (about n / (w*k * rows*k)).
+inline int SelfCheck(const uint16_t* src, int w, int rows, int k, bool swapBytes, const uint16_t* dst, int dstStride,
+                     int n, uint32_t seed = 12345u)
+{
+    const int W = w * k, H = rows * k;
+    uint32_t s = seed;
+    int bad = 0;
+    for (int i = 0; i < n; ++i) {
+        s = s * 1664525u + 1013904223u;
+        const int x = (int)((s >> 8) % (uint32_t)W);
+        s = s * 1664525u + 1013904223u;
+        const int y = (int)((s >> 8) % (uint32_t)H);
+        uint16_t want = src[(size_t)(y / k) * w + (size_t)(x / k)];
+        if (swapBytes) want = Swap16(want);
+        if (dst[(size_t)y * dstStride + x] != want) ++bad;
+    }
+    return bad;
+}
+
 }  // namespace upscale

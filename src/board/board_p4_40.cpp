@@ -113,6 +113,16 @@ void board::Present(LGFX& tft, LGFX_Sprite& frame, int bandY)
     const uintptr_t b = a + (size_t)frame.height() * variant::UI_SCALE * variant::PANEL_SIZE * sizeof(uint16_t);
     const uintptr_t start = a & ~(uintptr_t)127u, end = (b + 127u) & ~(uintptr_t)127u;
     esp_cache_msync((void*)start, end - start, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+    // REG-U ADDENDUM 1: once per boot, after the first present of band 0, the self-check line the rehearsal grades
+    // (4096 samples; the CPU's view of the framebuffer, not the panel's scan-out).
+    static bool reported = false;
+    if (!reported && bandY == 0) {
+        reported = true;
+        const int bad = upscale::SelfCheck(src, frame.width(), frame.height(), variant::UI_SCALE, true, fb,
+                                           variant::PANEL_SIZE, 4096);
+        Serial.printf("[u] present %dx%d -> %dx%d x%d; selfcheck n=4096 bad=%d\n", (int)frame.width(),
+                      (int)frame.height(), variant::PANEL_SIZE, variant::PANEL_SIZE, variant::UI_SCALE, bad);
+    }
 }
 
 #endif // BLIPSCOPE_VARIANT_P4_40
