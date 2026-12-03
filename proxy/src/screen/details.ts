@@ -40,7 +40,7 @@ export type SiteFeedAnswer = Awaited<ReturnType<InstanceType<typeof SiteFeed>["s
 type Available = Extract<SiteFeedAnswer, { available: true }>;
 type SiteAircraft = Available["aircraft"][number];
 
-export type Model = "s3-128" | "s3-146" | "s3-21";
+export type Model = "s3-128" | "s3-146" | "s3-21" | "p4-40";
 export interface Place { lat: number; lon: number; r: number }
 export interface CoreRequest { method: "snapshot" | "enrich"; caller: Caller; model: Model; hex?: string; place?: Place }
 export type Details = Record<string, unknown>;
