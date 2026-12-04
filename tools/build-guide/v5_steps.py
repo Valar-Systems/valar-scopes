@@ -12,7 +12,7 @@ BACK_PLATE = C + 'back-housing:1+back-plate:1'
 PORT_BLOCK = C + 'back-housing:1+back-small:1'
 BOARD = 'ESP32S3_SPI_GC9A01:1'
 BEZEL = 'Bezel:1'
-USB = 'USB-connector:1'
+USB = 'usb-cable:1'                     # tools/fusion/v5_usb_cable.py (the old 'USB-connector:1' is hidden)
 ANTENNA = 'FPC antenna 42x12 (U.FL):1'
 WEIGHTS = ['Weight:1', 'Weight:5', 'Weight:6', 'Weight:7']
 CASE_SCREW = '95893A395_Flat Head Thread-Forming Screws for Plastic:%d'
@@ -22,6 +22,9 @@ BACK_SCREWS = [CASE_SCREW % i for i in (13, 14)]
 PAN_SCREWS = ['90362A138_18-8 Stainless Steel Pan Head Torx Screws:%d' % i for i in (1, 2)]
 NUTS = ['90591A111_Zinc-Plated Steel Hex Nut:%d' % i for i in (1, 2)]
 PADS = 'pads:1'
+# the cable's plug end and ribbon, hidden in the back-plate views: there the plug sits in the board, off to
+# one side, and the ribbon would cover the port block; only the panel mount and its heat-shrink stay
+CABLE_REST = [(USB, n) for n in ('wire 1', 'wire 2', 'wire 3', 'wire 4', 'wire 5', 'plug shell', 'plug overmold', 'heat-shrink plug end')]
 
 
 def roles(**groups):
@@ -62,10 +65,13 @@ STEPS = {
     '05b-bottom-screws': {'show': roles(gray=BOTTOM, new=FRONT, natural=[BOARD, BEZEL] + BEZEL_SCREWS, screw=BOTTOM_SCREWS),
                           'dir': (0.2, 0.3, -1.0), 'up': (0, 1, 0), 'focus': [BOTTOM], 'zoom': 0.85},
     '06a-usb-inside': {'show': roles(ctx=BACK_PLATE, new=PORT_BLOCK, natural=USB, screw=PAN_SCREWS, nut=NUTS),
-                       'dir': (0.55, -1.0, 0.45), 'up': (0, 0, 1), 'focus': [PORT_BLOCK, USB], 'zoom': 1.7},
+                       'hide_bodies': CABLE_REST,
+                       'dir': (0.55, -1.0, 0.45), 'up': (0, 0, 1), 'focus': [PORT_BLOCK], 'zoom': 2.2},
     '06b-usb-outside': {'show': roles(ctx=BACK_PLATE, new=PORT_BLOCK, natural=USB, screw=PAN_SCREWS, nut=NUTS),
-                        'dir': (0.45, 1.0, 0.35), 'up': (0, 0, 1), 'focus': [PORT_BLOCK, USB], 'zoom': 1.7},
+                        'hide_bodies': CABLE_REST,
+                        'dir': (0.45, 1.0, 0.35), 'up': (0, 0, 1), 'focus': [PORT_BLOCK], 'zoom': 2.2},
     '07-antenna-sticker': {'show': roles(ctx=[BACK_PLATE, PORT_BLOCK] + PAN_SCREWS + NUTS, natural=USB, new=ANTENNA),
+                           'hide_bodies': CABLE_REST,
                            'dir': (0.45, -1.0, 0.35), 'up': (0, 0, 1), 'focus': [BACK_PLATE], 'zoom': 0.95},
     '08-back-plate': {'show': roles(ctx=BASE_UNIT + FRONT_UNIT + BOTTOM_SCREWS, new=[BACK_PLATE, PORT_BLOCK], natural=[USB] + PAN_SCREWS,
                                     screw=BACK_SCREWS),
@@ -98,7 +104,7 @@ IMAGES = {
                         'post': {'tool': 'label', 'spec': {'size': 27, 'labels': [
                             {'text': 'Antenna lead: plugged', 'at': [80, 230], 'to': [[720, 330]]},
                             {'text': 'in at step 2', 'at': [80, 266], 'to': []},
-                            {'text': 'USB lead: into the USB-C', 'at': [1140, 500], 'to': [[757, 540]]},
+                            {'text': 'USB lead: into the USB-C', 'at': [1140, 500], 'to': [[738, 584]]},
                             {'text': 'socket, before the base', 'at': [1140, 536], 'to': []}]}}},
     '05-front-on-base.png': {'steps': ['05a-front-in-lip', '05b-bottom-screws'], 'screenshot': SHOT,
                              'post': {'tool': 'pair', 'captions': ["Front housing drops into the base's lip", '2 screws from underneath']}},
