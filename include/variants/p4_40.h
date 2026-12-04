@@ -72,6 +72,9 @@ namespace variant {
     constexpr bool HAS_AUDIO     = false; // ES8311 codec + amp exist on-board; no driver here
     constexpr bool HAS_IMU       = false; // the board has none (BSP_CAPS_IMU 0)
     constexpr bool TOUCH_WATCHDOG = false;      // the supervisor exists for the CST816; this is a GT911
+    // The radio is a C6 behind ESP-Hosted: the core stores its station config in RAM only and the C6 is reset at
+    // every P4 boot, so the saved network is gone after each restart. The P4 keeps its own copy (HostWifiCopy.h).
+    constexpr bool WIFI_CREDS_ON_HOST = true;
 
     // OTA + identity. No release publishes firmware-p4-40.bin, so an OTA check finds nothing to install.
     constexpr char SLUG[] = "p4-40";

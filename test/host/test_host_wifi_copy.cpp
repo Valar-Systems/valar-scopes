@@ -1,0 +1,201 @@
+// Host test for HostWifiCopy (REG-WIFI-HOST): the 4-inch keeps its Wi-Fi across a restart.
+//
+// The fake RADIO is the observed C6: its station config lives in RAM and is
+// cleared whenever the P4 boots (RAM-only storage + a slave reset at every host
+// boot -- see HostWifiCopy.h). The fake STORE is the P4's own NVS: it survives
+// and counts its writes. A boot is: the C6 resets, the seed runs (when the fix
+// is on), then the radio either holds a network (JOIN) or does not (PORTAL).
+//
+// The checks are named after REG-WIFI-HOST's predictions P1..P11. P1 and P6 are
+// CONTROLS: P1 proves the model reproduces today's failure (without it every
+// other check could pass against a radio that never forgot anything), and P6
+// proves the /erase intercept (D5) is load-bearing, by showing the hazard the
+// core alone would leave.
+//
+// Every value is documentation-only ("ExampleNet-Doc", "Example-Doc-Pass").
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include "../../include/HostWifiCopy.h"
+
+using namespace hostwifi;
+
+static int failures = 0, checks = 0;
+static void check(bool ok, const char* what)
+{
+    ++checks;
+    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++failures;
+}
+
+struct FakeRadio
+{
+    Pair cfg;
+    bool keepsAcrossRestart = false;  // true = an S3-shaped radio
+    bool unreadable = false;
+    int writes = 0;
+    void Restart() { if (!keepsAcrossRestart) cfg = Pair{}; }
+    static bool Read(void* c, Pair& out)
+    {
+        auto* r = static_cast<FakeRadio*>(c);
+        if (r->unreadable) return false;
+        out = r->cfg;
+        return true;
+    }
+    static bool Write(void* c, const Pair& in) { auto* r = static_cast<FakeRadio*>(c); r->cfg = in; ++r->writes; return true; }
+    Radio As() { return Radio{this, &FakeRadio::Read, &FakeRadio::Write}; }
+};
+
+struct FakeStore
+{
+    bool has = false;
+    Pair copy;
+    int saves = 0;
+    void Forget() { has = false; copy = Pair{}; }
+    static bool Load(void* c, Pair& out) { auto* s = static_cast<FakeStore*>(c); if (!s->has) return false; out = s->copy; return true; }
+    static bool Save(void* c, const Pair& in) { auto* s = static_cast<FakeStore*>(c); s->copy = in; s->has = true; ++s->saves; return true; }
+    Store As() { return Store{this, &FakeStore::Load, &FakeStore::Save}; }
+};
+
+enum class Outcome { Join, Portal };
+
+struct Board
+{
+    FakeRadio radio;
+    FakeStore store;
+    bool fix = true;
+    Seed lastSeed = Seed::NoCopy;
+
+    // The portal join: the customer's pair reaches the radio and the join succeeds. With the fix, the
+    // confirmed join is kept (main.cpp: before the PortalProvisioned restart).
+    void PortalJoin(const char* ssid, const char* pass)
+    {
+        Pair p;
+        FromStrings(ssid, pass, p);
+        radio.cfg = p;
+        if (fix) KeepAfterJoin(radio.As(), store.As());
+    }
+
+    // A restart or a power-up: the C6 is reset, then the seed (fix), then join or portal.
+    Outcome Boot()
+    {
+        radio.Restart();
+#ifndef HOSTWIFI_SABOTAGE_NO_SEED   // the red-first build: the fix boards skip the seed (REG-WIFI-HOST AMENDMENT 1)
+        if (fix) lastSeed = SeedRadio(radio.As(), store.As());
+#endif
+        Pair have;
+        if (!FakeRadio::Read(&radio, have) || have.Empty()) return Outcome::Portal;
+        if (fix) KeepAfterJoin(radio.As(), store.As());
+        return Outcome::Join;
+    }
+};
+
+static const char* SSID = "ExampleNet-Doc";
+static const char* PASS = "Example-Doc-Pass";
+
+int main()
+{
+    std::printf("host wifi copy (REG-WIFI-HOST)\n");
+
+    {   // P1 CONTROL / RED FIRST: today's code -- nothing seeds -- loses the network at the restart.
+        Board b; b.fix = false;
+        b.PortalJoin(SSID, PASS);
+        check(b.Boot() == Outcome::Portal,
+              "P1 CONTROL (red first): today's code does NOT rejoin after the post-join restart");
+    }
+    {   // P2, P3: the fix rejoins, and keeps rejoining, for one NVS write.
+        Board b;
+        b.PortalJoin(SSID, PASS);
+        check(b.Boot() == Outcome::Join && b.lastSeed == Seed::Seeded,
+              "P2 the fix rejoins on its own after the post-join restart (seeded the radio)");
+        const bool all = b.Boot() == Outcome::Join && b.Boot() == Outcome::Join && b.Boot() == Outcome::Join;
+        check(all, "P3 three more restarts / power-ups all rejoin");
+        check(b.store.saves == 1, "P3 ... for exactly 1 NVS write in total (an ordinary boot writes nothing)");
+    }
+    {   // P4: a new network given at the portal replaces the copy, and the next boot uses it.
+        Board b;
+        b.PortalJoin(SSID, PASS);
+        b.Boot();
+        b.PortalJoin("ExampleNet-Doc-2", "Example-Doc-Pass-2");
+        check(b.store.saves == 2, "P4 a new network at the portal replaces the copy (2 writes)");
+        const bool joined = b.Boot() == Outcome::Join;
+        check(joined && std::strcmp(b.radio.cfg.ssid, "ExampleNet-Doc-2") == 0 &&
+                  std::strcmp(b.radio.cfg.pass, "Example-Doc-Pass-2") == 0,
+              "P4 ... and the next boot seeds the NEW pair");
+    }
+    {   // P5: the Perform-shaped forget (D4) clears the radio AND the copy -> setup.
+        Board b;
+        b.PortalJoin(SSID, PASS);
+        b.Boot();
+        b.radio.cfg = Pair{};
+        b.store.Forget();
+        check(b.Boot() == Outcome::Portal && b.lastSeed == Seed::NoCopy,
+              "P5 a forget through factoryreset::Perform -> next boot is the setup portal (no copy)");
+    }
+    {   // P6 HAZARD CONTROL: WiFiManager's /erase clears the radio only. Without D5 the copy survives and the
+        // next boot puts the erased network straight back.
+        Board b;
+        b.PortalJoin(SSID, PASS);
+        b.Boot();
+        b.radio.cfg = Pair{};   // the portal's "Erase WiFi config", radio only
+        check(b.Boot() == Outcome::Join,
+              "P6 HAZARD CONTROL: a radio-only erase is UNDONE by the next seed -- D5 must route /erase through Perform");
+    }
+    {   // P7: an S3-shaped radio keeps its config; the seed leaves it alone.
+        Board b;
+        b.radio.keepsAcrossRestart = true;
+        b.PortalJoin(SSID, PASS);
+        check(b.Boot() == Outcome::Join && b.lastSeed == Seed::NotNeeded && b.radio.writes == 0,
+              "P7 a radio that keeps its network: seed reads 'not needed', 0 radio writes");
+    }
+    {   // P8: unreadable at boot -> no seed, setup portal (cannot prove credentials -> behave as none).
+        Board b;
+        b.PortalJoin(SSID, PASS);
+        b.radio.unreadable = true;
+        check(b.Boot() == Outcome::Portal && b.lastSeed == Seed::RadioUnreadable && b.radio.writes == 0,
+              "P8 radio unreadable at boot -> no seed, setup portal");
+    }
+    {   // P9: an empty radio after a "join" never overwrites a good copy.
+        Board b;
+        b.PortalJoin(SSID, PASS);
+        b.radio.cfg = Pair{};
+        const Keep k = KeepAfterJoin(b.radio.As(), b.store.As());
+        check(k == Keep::RadioEmpty && b.store.saves == 1 && std::strcmp(b.store.copy.ssid, SSID) == 0,
+              "P9 radio empty after a join -> no write, the good copy unchanged");
+    }
+    {   // P10: the radio's limits are kept exactly; one byte over is REFUSED, not truncated.
+        const std::string s32(32, 's'), p64(64, 'p'), s33(33, 's'), p65(65, 'p');
+        Board b;
+        b.PortalJoin(s32.c_str(), p64.c_str());
+        const bool joined = b.Boot() == Outcome::Join;
+        check(joined && b.radio.cfg.ssid == s32 && b.radio.cfg.pass == p64,
+              "P10 a 32-byte name and a 64-byte password round-trip exactly");
+        Pair out;
+        check(!FromStrings(s33.c_str(), "x", out) && out.Empty(), "P10 a 33-byte name is REFUSED, not truncated");
+        check(!FromStrings("x", p65.c_str(), out) && out.Empty(), "P10 a 65-byte password is REFUSED, not truncated");
+        uint8_t rawS[32], rawP[64] = {};
+        std::memset(rawS, 'n', sizeof rawS);   // a full-length name: no NUL in the radio's array
+        FromRaw(rawS, sizeof rawS, rawP, sizeof rawP, out);
+        check(std::strlen(out.ssid) == 32, "P10 a full 32-byte radio name (no NUL) is read as exactly 32 bytes");
+    }
+    {   // P11: no log token can carry a value; and (CONTROL) every token says something.
+        bool clean = true, said = true;
+        const Seed seeds[] = {Seed::NotNeeded, Seed::NoCopy, Seed::Seeded, Seed::RadioUnreadable, Seed::WriteFailed};
+        const Keep keeps[] = {Keep::Saved, Keep::Unchanged, Keep::RadioEmpty, Keep::RadioUnreadable, Keep::SaveFailed};
+        for (Seed s : seeds) {
+            const char* t = Name(s);
+            if (std::strstr(t, SSID) || std::strstr(t, PASS) || std::strstr(t, "Example")) clean = false;
+            if (!t[0] || std::strcmp(t, "?") == 0) said = false;
+        }
+        for (Keep k : keeps) {
+            const char* t = Name(k);
+            if (std::strstr(t, SSID) || std::strstr(t, PASS) || std::strstr(t, "Example")) clean = false;
+            if (!t[0] || std::strcmp(t, "?") == 0) said = false;
+        }
+        check(clean, "P11 no log token contains the planted name or password");
+        check(said, "P11 CONTROL: every token is a real, non-empty word");
+    }
+
+    std::printf("host wifi copy: %d checks, %d failed\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

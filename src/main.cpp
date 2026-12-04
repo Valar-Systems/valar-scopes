@@ -23,6 +23,7 @@
 #include "TlsAllocator.h"
 #include "HeapHealth.h"
 #include "WiFiManagerHelpers.h"
+#include "HostWifiCopyEsp.h"  // REG-WIFI-HOST: the P4 keeps its Wi-Fi across a restart
 #include "ConfigurationWebServer.h"
 #include "HttpRequestManager.h"
 #include "OpenSkyAuthTokenHandler.h"
@@ -528,6 +529,11 @@ void setup()
     }
   });
 
+  // REG-WIFI-HOST D2. On a P4 the radio forgets its network at every boot (HostWifiCopy.h says why). Put the P4's
+  // own copy back into it HERE, before ConfigureWiFiManager asks whether credentials exist: from this line the
+  // portal timeout, TryFastJoin and autoConnect all see what an S3 sees. Empty on every S3.
+  hostwifi::SeedAtBoot();
+
   WiFiManagerHelpers::ConfigureWiFiManager(wm, tft, backbuffer);
 
   // Touch-to-forget, checked BEFORE any join attempt so it works even when the
@@ -626,6 +632,11 @@ void setup()
   //
   // That is the FIRST-RUN path for every customer -- a factory-fresh unit has no
   // saved credentials, so it always arrives here. See PortalProvisioned().
+  //
+  // REG-WIFI-HOST D3, first: keep a CONFIRMED join in the P4's own NVS before that restart, because on a P4 the
+  // restart is exactly what loses it. After a join, never at the portal's save callback, which fires before the
+  // join is tried. Writes only when the pair changed. Empty on every S3.
+  if (connected) hostwifi::KeepIfJoined();
   if (WiFiManagerHelpers::PortalProvisioned()) {
     Serial.println("[WiFi] provisioned via the portal -- restarting so the config server can bind :80");
     DrawSplash(tft, backbuffer, "Wi-Fi saved", "Starting up...");

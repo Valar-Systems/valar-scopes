@@ -91,6 +91,7 @@ namespace variant {
                                                 // builds MaintainNoSleep, and this batch keeps
                                                 // 0xFE=1 across resets, so the incoming gate is
                                                 // the protection (INCOMING-INSPECTION.md, sec. 3).
+    constexpr bool WIFI_CREDS_ON_HOST = false;  // on-chip radio: the SDK's own store keeps the credentials (HostWifiCopy.h)
 
     // OTA + identity. SLUG names the per-SKU release asset (firmware-<SLUG>.bin / version-<SLUG>.txt).
     constexpr char SLUG[] = "s3-128";

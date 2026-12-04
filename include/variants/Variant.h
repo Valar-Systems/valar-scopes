@@ -10,7 +10,7 @@
 //   - display/touch/backlight CONFIG MACROS consumed by LGFX.h (pins, driver selection
 //     via BLIPSCOPE_PANEL_* / BLIPSCOPE_TOUCH_*, SPI/I2C params)
 //   - typed values in `namespace variant` consumed by the app logic:
-//       SCREEN_SIZE, BANDED_RENDER, HAS_AUDIO, HAS_IMU, TOUCH_WATCHDOG, SLUG, NAME
+//       SCREEN_SIZE, BANDED_RENDER, HAS_AUDIO, HAS_IMU, TOUCH_WATCHDOG, WIFI_CREDS_ON_HOST, SLUG, NAME
 //
 // Every SKU here is a dual-core S3 with PSRAM. The single-core ESP32-C3 Kit was
 // retired 2026-08-09 and its variant deleted. Two capability flags went with it:

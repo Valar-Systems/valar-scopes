@@ -205,6 +205,18 @@ if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_portal_timeout_policy.cpp"   
   cat "$OUT/build.log"
   exit 2
 fi
+# --- the 4-inch keeps its Wi-Fi across a restart (REG-WIFI-HOST, 2026-12-04) ---
+#
+# On a P4 the radio is a C6 that forgets its network at every boot (RAM-only
+# storage + a slave reset at every host boot). The P4 keeps its own copy and
+# seeds it back. P1 proves the model reproduces the failure; P6 proves the
+# portal /erase must go through factoryreset::Perform.
+echo
+if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_host_wifi_copy.cpp"       -o "$OUT/test_host_wifi_copy.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the host Wi-Fi copy test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
 # --- why a join failed, said on the glass (2026-09-14) ----------------------
 #
 # A customer typed the wrong Wi-Fi password; the device diagnosed it correctly
@@ -581,6 +593,14 @@ fi
 [ "$rc" -ne 0 ] && fail=1
 
 "$OUT/test_portal_timeout_policy.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+
+"$OUT/test_host_wifi_copy.exe"
 rc=$?
 if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
