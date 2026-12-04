@@ -577,6 +577,13 @@ export const supportHtml = `<!DOCTYPE html>
   section.builder .lede{font-family:'JetBrains Mono',monospace;font-size:11px;
        letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3);margin-bottom:9px}
 
+  /* DIY Kit step pictures: CAD renders on white, so each sits in its own light card.
+     Blue is the part added in that step, red the screws, orange the nuts. */
+  figure.step{margin:10px 0 16px;background:#fff;border:1px solid var(--edge);
+              border-radius:6px;overflow:hidden}
+  figure.step img{display:block;width:100%;height:auto;max-height:420px;object-fit:contain}
+  figure.step figcaption{font-size:12.5px;color:var(--ink-3);background:var(--panel);
+              padding:7px 12px;border-top:1px solid var(--edge)}
   footer{border-top:1px solid var(--edge);padding:22px 0 46px;text-align:center;
          font-size:13px;color:var(--ink-3);margin-top:34px}
   footer a{color:var(--ink-3);border-bottom-color:rgba(111,118,128,.35)}
@@ -609,6 +616,8 @@ export const supportHtml = `<!DOCTYPE html>
     <p>Bought the <b>DIY Kit</b>? The board comes flashed and ready; you print the
        case and screw it together. It takes about 20 minutes once the parts are
        printed. Bought an assembled Blipscope? Skip to <a href="#setup">Setting it up</a>.</p>
+    <p>Would rather build from paper? There's a
+       <a href="https://github.com/Valar-Systems/valar-scopes/blob/main/docs/Blipscope-Build-Guide.pdf">printable build guide (PDF)</a> with the same steps and pictures.</p>
 
     <h3>1. Print the case</h3>
     <p>The case files are free on
@@ -630,35 +639,78 @@ export const supportHtml = `<!DOCTYPE html>
       <li>Flashed board with the round display</li>
       <li>FPC antenna (the thin flat sticker on a wire)</li>
       <li>USB-C panel-mount cable, 10 cm</li>
-      <li>4 small M2 screws for the board</li>
-      <li>10 M2 × 10 mm thread-forming screws for the case</li>
+      <li>8 M2.2 × 10 mm flat-head thread-forming screws for the case (T6 Torx)</li>
       <li>2 M2 pan-head screws and 2 M2 nuts for the USB port</li>
-      <li>4 steel weights and 4 non-slip pads</li>
+      <li>4 stick-on steel weights and 4 non-slip pads</li>
     </ul>
     <p>You'll also need a <b>T6 Torx driver</b> for the screws. If your kit didn't
        include one, any T6 bit or precision screwdriver works, or email us and we'll
        send one.</p>
 
     <h3>3. Put it together</h3>
+    <p>In the pictures, blue is the part that goes on in that step, red marks the
+       screws and orange the nuts. The eight M2.2 × 10 case screws cut their own thread:
+       drive them snug, not tight, because overdriving strips it.</p>
     <ol>
-      <li>Drop the four <b>steel weights</b> into the pockets in the bottom housing.
-          A dot of super glue stops them rattling.</li>
-      <li>Fit the <b>USB-C panel-mount</b> into the small port block with the two
-          pan-head screws and nuts.</li>
-      <li>Mount the <b>board</b> in the front housing with the four small board
-          screws. Peel the backing off the <b>antenna</b> and stick it to the inside
-          wall of the housing, away from the board.</li>
-      <li>Plug the panel-mount cable into the board.</li>
-      <li>Fit the <b>back plate</b> with six of the M2 × 10 screws. Snug, not
-          tight: they cut their own thread, and overdriving strips it.</li>
-      <li>Set the <b>bezel</b> over the glass and drive the last four M2 × 10 screws.</li>
-      <li>Fit the front housing onto the bottom housing and stick the four
-          <b>pads</b> underneath.</li>
+      <li>The four <b>steel weights</b> are stick-on wheel-balancing weights. Peel the
+          plastic backing off each one to expose the sticky side, then press it into its
+          pocket in the bottom housing.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/01-weights.png" width="1000" height="744" loading="lazy"
+               alt="Bottom housing with the four steel weights in their pockets"><figcaption>Four weights in the base</figcaption></figure></li>
+      <li>Plug the <b>antenna</b> into the board now, before the board goes in: once it's
+          in the case, the socket is very hard to reach. Press the antenna's small round
+          plug straight down onto the round socket on the back of the board until it
+          clicks. It takes a firm push, and it's hard to do with a fingertip: press on top
+          of the plug with something flat and hard, like a coin or the flat tip of a small
+          screwdriver. Leave the antenna sticker loose for now.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/02-antenna-plug.png" width="1200" height="430" loading="lazy"
+               alt="The back of the board with the antenna plugged into its small round socket; the antenna sticker hangs loose on its lead"><figcaption>Antenna plugged into the board first</figcaption></figure></li>
+      <li>Feed the antenna, sticker first, through the round display opening in the front
+          housing from the front, so it hangs out the back. Then set the <b>board</b> into
+          the opening, display facing out. Put the <b>bezel</b> over the glass and drive
+          four M2.2 × 10 screws through it. The bezel is what holds the board; there are no
+          screws on the board itself.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/03-board-bezel.png" width="1400" height="738" loading="lazy"
+               alt="Left: the board in the front housing, seen from behind, with the antenna lead attached. Right: the bezel over the display with four screws"><figcaption>The bezel and its four screws hold the board</figcaption></figure></li>
+      <li>Plug the <b>USB lead</b> (the panel-mount cable) into the board's USB-C socket
+          now, before the front housing goes onto the base: afterwards the socket is very
+          hard to reach. Leave its other end loose; it goes onto the back plate in step 6.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/04-usb-lead.png" width="1200" height="554" loading="lazy"
+               alt="The back of the front housing with the board in place: the USB lead plugged into the board's USB-C socket, its panel-mount end hanging loose"><figcaption>USB lead into the board, before the base</figcaption></figure></li>
+      <li>Lower the front housing into the <b>bottom housing</b>, so its edge drops
+          into the lip around the base. Turn it over and drive two M2.2 × 10 screws up
+          through the base, at its back corners.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/05-front-on-base.png" width="1400" height="651" loading="lazy"
+               alt="Left: the front housing seated in the base. Right: the underside, with two screws through the base at the back corners"><figcaption>Front housing into the base, two screws from underneath</figcaption></figure></li>
+      <li>First seat the two <b>nuts</b> in the small <b>port block</b>. Their pockets
+          are a tight fit on purpose, so the plastic holds them, which also makes them
+          hard to push in by hand. The easy way: set a nut on its pocket, push one of
+          the pan-head screws through the block from the other side and turn it into the
+          nut. Tightening the screw pulls the nut into the pocket. Then unscrew it and do
+          the other one. (A vise or a press works too.)
+          <br>Then fit the <b>USB-C panel mount</b> (the loose end of the USB lead) and the
+          port block to the inside of the back plate. The two pan-head screws go in from
+          the outside, either side of the port, through the plate and the block, into the
+          two nuts.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/06-usb-port.png" width="1400" height="641" loading="lazy"
+               alt="Left: inside of the back plate, port block and two nuts. Right: outside, two screws beside the USB port"><figcaption>USB-C port: two screws through the plate and the block</figcaption></figure></li>
+      <li>Peel the backing off the <b>antenna</b> sticker and stick it in the recess marked
+          <b>ANTENNA</b> on the inside of the back plate. Its lead stays plugged into the
+          board.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/07-antenna-sticker.png" width="765" height="739" loading="lazy"
+               alt="Inside of the back plate with the antenna stuck in the ANTENNA recess"><figcaption>Antenna in the ANTENNA recess</figcaption></figure></li>
+      <li>Slide the <b>back plate</b> in against the back of the front housing, tucking the
+          two leads inside, and drive the last two M2.2 × 10 screws at its top corners.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/08-back-plate.png" width="823" height="779" loading="lazy"
+               alt="The back plate in place, with two screws at its top corners"><figcaption>Back plate on, two screws at the top</figcaption></figure></li>
+      <li>Stick the four <b>pads</b> into the round recesses underneath.
+          <figure class="step"><img src="https://raw.githubusercontent.com/Valar-Systems/valar-scopes/main/docs/images/build-guide-v5/09-pads.png" width="916" height="755" loading="lazy"
+               alt="Underside of the base with the four pads in their recesses"><figcaption>Pads in the four recesses</figcaption></figure></li>
     </ol>
     <div class="note">
-      <p>Plug the board in once before you close the case (step 4 is a good moment).
+      <p>Plug it in once before the back plate goes on (right after step 7 is a good moment).
          If the screen lights up, everything inside is working, and it's much easier
-         to check now than after the bezel is on.</p>
+         to check now than after the case is closed.</p>
     </div>
     <p>That's it. Plug it in and carry on with setup below. Stuck on a step? Email
        <a href="mailto:support@valarsystems.com">support@valarsystems.com</a> with a
