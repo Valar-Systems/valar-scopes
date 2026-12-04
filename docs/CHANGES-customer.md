@@ -51,6 +51,7 @@ the airline. Before, those cards showed little more than the callsign.
 ### Screen speed
 A new Screen speed setting. Automatic, the default, runs the screen at its faster speed. Standard is the speed Blipscope
 used before. Changing it restarts Blipscope once.
+If the picture ever looks damaged after this update, choose Standard.
 
 ### Smaller changes
 - The sweep's afterglow is a little shorter.
