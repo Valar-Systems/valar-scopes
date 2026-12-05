@@ -15,6 +15,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <WiFiManager.h>
 #include <esp_wifi.h>
 #include <cstring>
 
@@ -90,6 +91,23 @@ namespace hostwifi
         if constexpr (variant::WIFI_CREDS_ON_HOST) {
             const Keep k = KeepAfterJoin(esp::TheRadio(), esp::TheStore());
             Serial.printf("[WiFi] host copy after the join: %s\n", Name(k));
+        }
+    }
+
+    /// REG-P4-STALIST fix (a) -- main.cpp, right before wm.autoConnect(). autoConnect
+    /// re-initialises the Wi-Fi driver, which on a P4 wipes the radio's RAM-only
+    /// config, seed included. A pair in WiFiManager's own memory survives it:
+    /// autoConnect joins with connectWifi(_defaultssid, _defaultpass)
+    /// (WiFiManager.cpp:350). PRIVACY: in WiFiManager 2.0.17 the preloaded pair is
+    /// read only by that connect, never by a page (REG-P4-STALIST's gate).
+    inline void PreloadInto(WiFiManager& wm)
+    {
+        if constexpr (variant::WIFI_CREDS_ON_HOST) {
+            Pair p;
+            const Preload r = PreloadPair(esp::TheStore(), p);
+            if (r == Preload::Handed) wm.preloadWiFi(String(p.ssid), String(p.pass));
+            std::memset(&p, 0, sizeof p);   // this copy of the password does not outlive the call
+            Serial.printf("[WiFi] host copy for the join: %s\n", Name(r));
         }
     }
 

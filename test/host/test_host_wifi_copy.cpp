@@ -1,12 +1,18 @@
-// Host test for HostWifiCopy (REG-WIFI-HOST): the 4-inch keeps its Wi-Fi across a restart.
+// Host test for HostWifiCopy (REG-WIFI-HOST, corrected by REG-P4-STALIST): the 4-inch keeps its Wi-Fi across a
+// restart.
 //
 // The fake RADIO is the observed C6: its station config lives in RAM and is
 // cleared whenever the P4 boots (RAM-only storage + a slave reset at every host
-// boot -- see HostWifiCopy.h). The fake STORE is the P4's own NVS: it survives
-// and counts its writes. A boot is: the C6 resets, the seed runs (when the fix
-// is on), then the radio either holds a network (JOIN) or does not (PORTAL).
+// boot -- see HostWifiCopy.h) AND whenever the Wi-Fi driver is re-initialised,
+// which WiFiManager's autoConnect does (reh4b, 2026-12-05). The first version of
+// this file modelled the restart only -- the failure as imagined -- and passed
+// 17/0 while the board lost the network a second after the seed. The fake STORE is
+// the P4's own NVS: it survives and counts its writes.
+// A boot is: the C6 resets, the seed (fix), the copy handed to WiFiManager (fix),
+// autoConnect's driver re-init, then the join -- with the handed-over pair if any,
+// else whatever the radio still holds -- or the setup PORTAL.
 //
-// The checks are named after REG-WIFI-HOST's predictions P1..P11. P1 and P6 are
+// The checks are named after the predictions P1..P14. P1 and P6 are
 // CONTROLS: P1 proves the model reproduces today's failure (without it every
 // other check could pass against a radio that never forgot anything), and P6
 // proves the /erase intercept (D5) is load-bearing, by showing the hazard the
@@ -17,6 +23,7 @@
 #include <cstring>
 #include <string>
 #include "../../include/HostWifiCopy.h"
+#include "../../include/ApStationCount.h"
 
 using namespace hostwifi;
 
@@ -35,6 +42,8 @@ struct FakeRadio
     bool unreadable = false;
     int writes = 0;
     void Restart() { if (!keepsAcrossRestart) cfg = Pair{}; }
+    // WiFiManager's autoConnect re-initialises the driver: a RAM-only radio forgets here too.
+    void Reinit() { if (!keepsAcrossRestart) cfg = Pair{}; }
     static bool Read(void* c, Pair& out)
     {
         auto* r = static_cast<FakeRadio*>(c);
@@ -76,15 +85,28 @@ struct Board
         if (fix) KeepAfterJoin(radio.As(), store.As());
     }
 
-    // A restart or a power-up: the C6 is reset, then the seed (fix), then join or portal.
+    Pair preloaded;   // WiFiManager's own memory (_defaultssid/_defaultpass): the re-init does not touch it
+
+    // A restart or a power-up. The red-first builds (REG-P4-STALIST AMENDMENT 1):
+    //   -DHOSTWIFI_SABOTAGE_NO_PRELOAD = f23d6c89's behaviour, the seed alone;
+    //   -DHOSTWIFI_SABOTAGE_NO_FIX     = neither the seed nor the hand-over.
     Outcome Boot()
     {
         radio.Restart();
-#ifndef HOSTWIFI_SABOTAGE_NO_SEED   // the red-first build: the fix boards skip the seed (REG-WIFI-HOST AMENDMENT 1)
+#ifndef HOSTWIFI_SABOTAGE_NO_FIX
         if (fix) lastSeed = SeedRadio(radio.As(), store.As());
 #endif
-        Pair have;
-        if (!FakeRadio::Read(&radio, have) || have.Empty()) return Outcome::Portal;
+        preloaded = Pair{};
+#if !defined(HOSTWIFI_SABOTAGE_NO_PRELOAD) && !defined(HOSTWIFI_SABOTAGE_NO_FIX)
+        if (fix) PreloadPair(store.As(), preloaded);
+#endif
+        radio.Reinit();   // inside WiFiManager's autoConnect
+        if (!preloaded.Empty()) {
+            radio.cfg = preloaded;   // connectWifi(_defaultssid, _defaultpass) -> WiFi.begin(ssid, pass)
+        } else {
+            Pair have;
+            if (!FakeRadio::Read(&radio, have) || have.Empty()) return Outcome::Portal;
+        }
         if (fix) KeepAfterJoin(radio.As(), store.As());
         return Outcome::Join;
     }
@@ -148,12 +170,13 @@ int main()
         check(b.Boot() == Outcome::Join && b.lastSeed == Seed::NotNeeded && b.radio.writes == 0,
               "P7 a radio that keeps its network: seed reads 'not needed', 0 radio writes");
     }
-    {   // P8: unreadable at boot -> no seed, setup portal (cannot prove credentials -> behave as none).
+    {   // P8 (RESTATED, REG-P4-STALIST AMENDMENT 1): unreadable at boot -> no seed and no radio write, but the
+        // handed-over pair still joins -- the hand-over does not need the radio to read anything back.
         Board b;
         b.PortalJoin(SSID, PASS);
         b.radio.unreadable = true;
-        check(b.Boot() == Outcome::Portal && b.lastSeed == Seed::RadioUnreadable && b.radio.writes == 0,
-              "P8 radio unreadable at boot -> no seed, setup portal");
+        check(b.Boot() == Outcome::Join && b.lastSeed == Seed::RadioUnreadable && b.radio.writes == 0,
+              "P8 radio unreadable at boot -> no seed, 0 radio writes, and the handed-over pair still joins");
     }
     {   // P9: an empty radio after a "join" never overwrites a good copy.
         Board b;
@@ -192,8 +215,28 @@ int main()
             if (std::strstr(t, SSID) || std::strstr(t, PASS) || std::strstr(t, "Example")) clean = false;
             if (!t[0] || std::strcmp(t, "?") == 0) said = false;
         }
+        const Preload preloads[] = {Preload::Handed, Preload::NoCopy};
+        for (Preload p : preloads) {
+            const char* t = Name(p);
+            if (std::strstr(t, SSID) || std::strstr(t, PASS) || std::strstr(t, "Example")) clean = false;
+            if (!t[0] || std::strcmp(t, "?") == 0) said = false;
+        }
         check(clean, "P11 no log token contains the planted name or password");
         check(said, "P11 CONTROL: every token is a real, non-empty word");
+    }
+    {   // P12-P14: the setup network's station count, from the radio's events (REG-P4-STALIST fix b3).
+        apsta::Counter c;
+        c.Connected();
+        c.Connected();
+        check(c.Count() == 2, "P12 two connect events -> 2 phones");
+        c.Disconnected();
+        c.Disconnected();
+        c.Disconnected();
+        check(c.Count() == 0, "P13 three disconnects after two connects -> 0, never negative");
+        c.Connected();
+        c.Connected();
+        c.Reset();
+        check(c.Count() == 0, "P14 a portal start resets the count to 0, whatever came before");
     }
 
     std::printf("host wifi copy: %d checks, %d failed\n", checks, failures);

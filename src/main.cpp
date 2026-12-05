@@ -24,6 +24,7 @@
 #include "HeapHealth.h"
 #include "WiFiManagerHelpers.h"
 #include "HostWifiCopyEsp.h"  // REG-WIFI-HOST: the P4 keeps its Wi-Fi across a restart
+#include "ApStaListWrap.h"    // REG-P4-STALIST: the P4's station count from events, not an RPC
 #include "ConfigurationWebServer.h"
 #include "HttpRequestManager.h"
 #include "OpenSkyAuthTokenHandler.h"
@@ -533,6 +534,9 @@ void setup()
   // own copy back into it HERE, before ConfigureWiFiManager asks whether credentials exist: from this line the
   // portal timeout, TryFastJoin and autoConnect all see what an S3 sees. Empty on every S3.
   hostwifi::SeedAtBoot();
+  // REG-P4-STALIST fix (b3): on the P4 the setup network's station count comes from the radio's events, not an RPC
+  // that crashes when the C6 does not answer. Installed before any portal can start. Nothing on every other env.
+  apsta::Install();
 
   WiFiManagerHelpers::ConfigureWiFiManager(wm, tft, backbuffer);
 
@@ -569,6 +573,9 @@ void setup()
   // device, that node gone). See WiFiManagerHelpers for the full rationale.
   bool connected = WiFiManagerHelpers::TryFastJoin();
   if (!connected) {
+    // REG-P4-STALIST fix (a): autoConnect re-initialises the driver, which on a P4 wipes the seed; hand WiFiManager
+    // the copy itself so its join does not depend on the radio keeping anything. Nothing on every other env.
+    hostwifi::PreloadInto(wm);
     connected = wm.autoConnect(WiFiManagerHelpers::WiFiManagerName().c_str());
     // The portal is over: stop the setup screen's watcher BEFORE anything else draws.
     WiFiManagerHelpers::StopSetupWatcher();

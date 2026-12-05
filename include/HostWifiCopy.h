@@ -23,6 +23,15 @@
 // that line a P4 is indistinguishable from an S3 to all four. Patching each
 // reader instead would be four fixes with a fifth missed.
 //
+// AND THE SEED IS NOT ENOUGH ON ITS OWN (REG-P4-STALIST, found on the board in
+// reh4b, 2026-12-05). WiFiManager's autoConnect re-initialises the Wi-Fi driver,
+// and on a P4 ANY driver re-init wipes the C6's RAM-only config -- a restart is
+// not the only thing that forgets. The seed arms the portal timeout correctly and
+// is then gone before the join. So the copy is also handed to WiFiManager itself
+// (PreloadPair -> wm.preloadWiFi), whose autoConnect joins with a pair held in its
+// own memory after its re-init. The host test's fake radio forgets on a re-init
+// too; it modelled a restart only before, and passed while the board failed.
+//
 // ---------------------------------------------------------------------------
 // THIS FILE IS THE PURE CORE: no Arduino, no ESP-IDF. The radio and the store
 // are injected, so test/host/test_host_wifi_copy.cpp can model a radio that
@@ -132,7 +141,28 @@ namespace hostwifi
         return store.save(store.ctx, joined) ? Keep::Saved : Keep::SaveFailed;
     }
 
+    enum class Preload : uint8_t { Handed, NoCopy };
+
+    /// The pair for WiFiManager's preloadWiFi(), read from the STORE, never from
+    /// the radio: by the time autoConnect joins, its own driver re-init has wiped
+    /// whatever the radio held.
+    inline Preload PreloadPair(const Store& store, Pair& out)
+    {
+        out = Pair{};
+        if (!store.load(store.ctx, out) || out.Empty()) { out = Pair{}; return Preload::NoCopy; }
+        return Preload::Handed;
+    }
+
     /// Constant log tokens. Never a value.
+    inline const char* Name(Preload p)
+    {
+        switch (p) {
+            case Preload::Handed: return "handed to WiFiManager";
+            case Preload::NoCopy: return "no copy to hand over";
+        }
+        return "?";
+    }
+
     inline const char* Name(Seed s)
     {
         switch (s) {
