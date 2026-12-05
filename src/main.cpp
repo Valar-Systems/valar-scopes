@@ -16,6 +16,7 @@
 #include "SplashScreen.h"
 #include "Board.h"
 #include "BuildIdentity.h"
+#include "DsiCount.h"   // REG-P4-FLICKER: an empty inline unless -DBLIPSCOPE_DSI_COUNT on the P4
 #include "DeviceIdentity.h"
 #include "FactoryReset.h"
 #include "ConfigMigration.h"
@@ -411,6 +412,9 @@ void setup()
   Serial.printf("[disp] tft.init=%d %dx%d  backbuffer %s; psram_free=%u heap_free=%u\n",
                 panelOk, (int)tft.width(), (int)tft.height(), spriteBuf ? "ok" : "ALLOC FAILED",
                 (unsigned)ESP.getFreePsram(), (unsigned)ESP.getFreeHeap());
+#if defined(BLIPSCOPE_DSI_COUNT)
+  dsicount::Start();   // REG-P4-FLICKER: the DSI underrun counter, bench image dsicount only
+#endif
 
 #ifdef BLIPSCOPE_BRINGUP_DIAG
   // Bring-up only (behind a per-env flag): cycle full-screen colours straight to the panel so we
