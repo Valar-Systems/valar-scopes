@@ -12,7 +12,7 @@
 // autoConnect's driver re-init, then the join -- with the handed-over pair if any,
 // else whatever the radio still holds -- or the setup PORTAL.
 //
-// The checks are named after the predictions P1..P14. P1 and P6 are
+// The checks are named after the predictions P1..P17 (P15-P17: REG-P4-NETWD X1, the radio-reset rung). P1 and P6 are
 // CONTROLS: P1 proves the model reproduces today's failure (without it every
 // other check could pass against a radio that never forgot anything), and P6
 // proves the /erase intercept (D5) is load-bearing, by showing the hazard the
@@ -109,6 +109,21 @@ struct Board
         }
         if (fix) KeepAfterJoin(radio.As(), store.As());
         return Outcome::Join;
+    }
+
+    Seed lastReseed = Seed::NoCopy;   // the same default convention as lastSeed
+
+    // REG-P4-NETWD X1: the net watchdog's radio-reset rung (NetWatchdog.cpp, ActRadioReset). Its driver re-init empties
+    // the RAM-only radio; the fix hands the copy back before WiFi.begin(), which joins with whatever the radio holds.
+    // Red first: -DHOSTWIFI_SABOTAGE_NO_RESEED is the rung as at C1. Deliberately NOT gated by the other two sabotages.
+    bool RadioReset()
+    {
+        radio.Reinit();
+#ifndef HOSTWIFI_SABOTAGE_NO_RESEED
+        if (fix) lastReseed = SeedRadio(radio.As(), store.As());
+#endif
+        Pair have;
+        return FakeRadio::Read(&radio, have) && !have.Empty();
     }
 };
 
@@ -237,6 +252,24 @@ int main()
         c.Connected();
         c.Reset();
         check(c.Count() == 0, "P14 a portal start resets the count to 0, whatever came before");
+    }
+    {   // P15 (REG-P4-NETWD X1): a joined board, then the watchdog's radio reset: the copy goes back before begin().
+        Board b;
+        b.PortalJoin(SSID, PASS);
+        const bool joined = b.RadioReset();
+        check(joined && b.lastReseed == Seed::Seeded && std::strcmp(b.radio.cfg.ssid, SSID) == 0,
+              "P15 after a radio reset the board rejoins with the copy (seeded the radio)");
+    }
+    {   // P16: no copy was kept -> the reseed says so, writes nothing, and there is nothing to join.
+        Board b;
+        FromStrings(SSID, PASS, b.radio.cfg);   // joined, but no copy in the store
+        const bool joined = b.RadioReset();
+        check(!joined && b.lastReseed == Seed::NoCopy && b.radio.writes == 0,
+              "P16 radio reset with no copy: 'no copy', 0 radio writes, no join");
+    }
+    {   // P17: the token the hardware proof (N1) keys on.
+        check(std::strcmp(Name(Seed::Seeded), "seeded the radio") == 0,
+              "P17 the reseed's success token is 'seeded the radio'");
     }
 
     std::printf("host wifi copy: %d checks, %d failed\n", checks, failures);

@@ -217,6 +217,18 @@ if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_host_wifi_copy.cpp"       -o 
   cat "$OUT/build.log"
   exit 2
 fi
+# --- the reachability ladder on a documentation base (REG-P4-NETWD X2) -----------
+#
+# The 4-inch bench envs build CLOUD_FEED_BASE = TEST-NET-1, so the ladder would
+# escalate against an outage nobody can fix, and on a P4 its radio-reset wipes the
+# C6's config. netwatch holds the ladder when IsDocumentationBase(CLOUD_FEED_BASE)
+# is true at compile time. The FALSE cases matter most: a wrong TRUE on a real base
+# would switch the ladder off for the fleet.
+if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_doc_base.cpp"             -o "$OUT/test_doc_base.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the documentation-base test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
 # --- why a join failed, said on the glass (2026-09-14) ----------------------
 #
 # A customer typed the wrong Wi-Fi password; the device diagnosed it correctly
@@ -601,6 +613,14 @@ fi
 [ "$rc" -ne 0 ] && fail=1
 
 "$OUT/test_host_wifi_copy.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+
+"$OUT/test_doc_base.exe"
 rc=$?
 if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."

@@ -84,6 +84,19 @@ namespace hostwifi
         }
     }
 
+    /// X1 (REG-P4-NETWD) -- NetWatchdog's radio-reset rung, between WiFi.mode(WIFI_STA)
+    /// and WiFi.begin(). The rung re-initialises the driver, and on a P4 that empties
+    /// the C6's RAM-only config exactly as a restart does: on 2026-12-05 its begin()
+    /// failed "ESP_ERR_WIFI_SSID" and the board stayed offline. The same core as the
+    /// boot seed, so a radio that kept its network is left alone.
+    inline void ReseedAfterReinit()
+    {
+        if constexpr (variant::WIFI_CREDS_ON_HOST) {
+            const Seed s = SeedRadio(esp::TheRadio(), esp::TheStore());
+            Serial.printf("[WiFi] host copy after a radio reset: %s\n", Name(s));
+        }
+    }
+
     /// D3 -- main.cpp, once `connected` is true and BEFORE the provisioning
     /// restart: on a P4 that restart is exactly what loses the credentials.
     inline void KeepIfJoined()
