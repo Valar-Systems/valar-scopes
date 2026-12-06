@@ -30,7 +30,9 @@
 
 // ---- DPI video timing (BSP bsp_display_new_with_handles) ----
 // 80 MHz over (720+20+20+40) x (720+12+4+24) = 800 x 760 is a ~132 Hz scan-out.
+#ifndef BLIPSCOPE_DPI_FREQ_MHZ   // REG-P4-FLICKER F1: a bench build may set it (-DBLIPSCOPE_DPI_FREQ_MHZ=40); 80 otherwise
 #define BLIPSCOPE_DPI_FREQ_MHZ    80
+#endif
 #define BLIPSCOPE_DPI_HSYNC_BACK  20
 #define BLIPSCOPE_DPI_HSYNC_PULSE 20
 #define BLIPSCOPE_DPI_HSYNC_FRONT 40

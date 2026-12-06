@@ -13,7 +13,12 @@
 
 #include <Arduino.h>
 #include "soc/mipi_dsi_bridge_struct.h"
+#include "variants/Variant.h"
 #include "DsiCount.h"
+#if defined(BLIPSCOPE_DSI_STORM)
+#include <esp_heap_caps.h>
+#include <string.h>
+#endif
 
 namespace {
 
@@ -50,6 +55,38 @@ void PollTask(void*)
     }
 }
 
+#if defined(BLIPSCOPE_DSI_STORM)
+// REG-P4-FLICKER CONTROL (AMENDMENT 3, T2), bench image only: proves the board's underrun detector CAN fire. At uptime
+// 90 s, 3 s of memcpy between two 4 MB PSRAM buffers on this core, to starve the DPI's scan-out of PSRAM bandwidth.
+void StormTask(void* arg)
+{
+    const int core = (int)(intptr_t)arg;
+    constexpr size_t kBytes = 4u * 1024u * 1024u;
+    uint8_t* src = static_cast<uint8_t*>(heap_caps_malloc(kBytes, MALLOC_CAP_SPIRAM));
+    uint8_t* dst = static_cast<uint8_t*>(heap_caps_malloc(kBytes, MALLOC_CAP_SPIRAM));
+    if (src == nullptr || dst == nullptr) {
+        Serial.printf("[dsi] storm: alloc failed on core %d\n", core);
+        heap_caps_free(src);
+        heap_caps_free(dst);
+        vTaskDelete(nullptr);
+        return;
+    }
+    memset(src, 0x5A, kBytes);
+    while (millis() < 90000) vTaskDelay(pdMS_TO_TICKS(100));
+    Serial.printf("[dsi] storm start core=%d\n", core);
+    const uint32_t t0 = millis();
+    uint32_t copies = 0;
+    while (millis() - t0 < 3000) {
+        memcpy(dst, src, kBytes);
+        ++copies;
+    }
+    Serial.printf("[dsi] storm end core=%d copies=%lu\n", core, (unsigned long)copies);
+    heap_caps_free(src);
+    heap_caps_free(dst);
+    vTaskDelete(nullptr);
+}
+#endif
+
 }  // namespace
 
 void dsicount::Start()
@@ -61,6 +98,12 @@ void dsicount::Start()
     const uint32_t ours = ~g_ena & (kUnderrun | kVsync);
     if (ours) MIPI_DSI_BRIDGE.int_clr.val = ours;
     xTaskCreate(PollTask, "dsicount", 3072, nullptr, 1, nullptr);
+    // AMENDMENT 3 (c): the image states its own pixel clock, so F1's 40 MHz is read off the board, not assumed.
+    Serial.printf("[dsi] dpi_clock_mhz=%d\n", (int)BLIPSCOPE_DPI_FREQ_MHZ);
+#if defined(BLIPSCOPE_DSI_STORM)
+    xTaskCreatePinnedToCore(StormTask, "dsistorm0", 3072, (void*)0, 1, nullptr, 0);
+    xTaskCreatePinnedToCore(StormTask, "dsistorm1", 3072, (void*)1, 1, nullptr, 1);
+#endif
 }
 
 #endif  // BLIPSCOPE_VARIANT_P4_40 && BLIPSCOPE_DSI_COUNT
