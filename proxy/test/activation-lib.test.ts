@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  chunk, coverage, errorCode, parseImport, parseRecords, planSeed, seedWith, sumAdd, summarize, summarizeSeed,
-  summarizeSweep, sweepCounts, failureText,
+  chunk, CONTROL_ID, coverage, coverageControl, coverageVerdict, errorCode, fwSeenSince, parseImport, parseRecords,
+  planSeed, seedWith, sumAdd, summarize, summarizeSeed, summarizeSweep, sweepCounts, failureText,
   type SeedStore,
 } from "../scripts/activation-lib";
 
@@ -221,5 +221,81 @@ describe("F1: a failed wrangler call names its cause and never an id (G-1, ruled
     expect(text).not.toContain("unsafe");
     expect(text).not.toContain("Processing wrangler.toml");
     expect(failureText("", "")).toBe("(wrangler printed nothing)");
+  });
+});
+
+/* ===========================================================================
+ * C1 (gate-fix/c1-registration.md, Addendum 1; fe's ruling 2026-12-06): an fw:
+ * row that cannot be read is COUNTED as unreadable, never taken as "not seen",
+ * and a live control proves the comparison sees a miss. The fake set is passed
+ * in empty (or with one id), so the allowlisted test ids count as real here.
+ * ======================================================================== */
+
+describe("C1: an unreadable fw: row is counted, and a live control proves a miss is seen", () => {
+  const NOW = 1_800_000_000_000;
+  const DAY = 86_400_000;
+  const SINCE = NOW - 30 * DAY;
+  const D = "beefbeefbeefbeef";
+  const row = (lastSeen: unknown) => JSON.stringify({ fw: "20", model: "s3-128", firstSeen: 0, lastSeen, changes: [] });
+  const NONE: ReadonlySet<string> = new Set();
+
+  it("C1-1 a readable row is seen inside the window, inclusive at the bound, and not outside it", () => {
+    const rows = { [`fw:${A}`]: row(NOW - DAY), [`fw:${B}`]: row(NOW - 31 * DAY), [`fw:${C}`]: row(SINCE) };
+    const w = fwSeenSince([A, B, C], rows, SINCE, NONE);
+    expect([...w.seen].sort()).toEqual([C, A].sort());
+    expect(w.unreadable).toBe(0);
+  });
+
+  it("C1-2 not JSON, no lastSeen, a non-number lastSeen, or absent is UNREADABLE (4), never 'not seen'", () => {
+    const rows = { [`fw:${A}`]: "{not json", [`fw:${B}`]: JSON.stringify({ fw: "20" }), [`fw:${C}`]: row("abc"), [`fw:${D}`]: null };
+    const w = fwSeenSince([A, B, C, D], rows, SINCE, NONE);
+    expect(w.unreadable).toBe(4);
+    expect(w.seen.size).toBe(0);
+  });
+
+  it("C1-3 an allowlisted fake is skipped before it is read", () => {
+    const w = fwSeenSince([A], { [`fw:${A}`]: "{not json" }, SINCE, new Set([A]));
+    expect(w.unreadable).toBe(0);
+    expect(w.seen.size).toBe(0);
+  });
+
+  it("C1-4 a non-finite lastSeen (1e400 parses to Infinity) is unreadable, not seen", () => {
+    const w = fwSeenSince([A], { [`fw:${A}`]: '{"lastSeen":1e400}' }, SINCE, NONE);
+    expect(w.unreadable).toBe(1);
+    expect(w.seen.size).toBe(0);
+  });
+
+  it("C1-5 the live control: one synthetic seen id reads missing +1", () => {
+    const k = coverageControl(new Set([A, B]), new Set([A]), new Set(), null);
+    expect(k.plain.missing).toBe(1);
+    expect(k.withControl.missing).toBe(2);
+    expect(k.withControl.union).toBe(3);
+    expect(k.seesAMiss).toBe(true);
+    expect(CONTROL_ID).toBe("0000000000000000");
+  });
+
+  it("C1-6 the control refuses when its id already has an act: row", () => {
+    const k = coverageControl(new Set([A, B]), new Set([A, CONTROL_ID]), new Set(), null);
+    expect(k.seesAMiss).toBe(false);
+  });
+
+  it("C1-7 the control refuses when its id is already seen", () => {
+    const k = coverageControl(new Set([A, CONTROL_ID]), new Set([A]), new Set(), null);
+    expect(k.seesAMiss).toBe(false);
+  });
+
+  it("C1-8 unreadable rows keep exit 1 even with none missing", () => {
+    const c = coverage(new Set([A]), new Set([A]), new Set(), null);
+    const v = coverageVerdict(c, 2);
+    expect(v.exit).toBe(1);
+    expect(v.line).toBe("VERDICT: 2 UNREADABLE fw: row(s) -- cannot say every device has a row");
+    expect(v.line).not.toMatch(HEX16);
+  });
+
+  it("C1-9 none missing and none unreadable is exit 0, with the existing words", () => {
+    const ok = coverageVerdict(coverage(new Set([A]), new Set([A]), new Set(), null), 0);
+    expect(ok).toEqual({ exit: 0, line: "VERDICT: every authenticated device has a row" });
+    const miss = coverageVerdict(coverage(new Set([A, B]), new Set([A]), new Set(), null), 0);
+    expect(miss).toEqual({ exit: 1, line: "VERDICT: MISSING ROWS -- the deploy stops" });
   });
 });

@@ -3,7 +3,7 @@
  * deploy"): every device that has authenticated in production in the last 30 days must have an `act:` row, or the
  * deploy stops. Any device without one would be refused the next time it activated.
  *
- *   npx tsx scripts/activation-coverage.ts [--env production|staging] [--days 30]
+ *   npx tsx scripts/activation-coverage.ts [--env production|staging] [--days 30] [--control]
  *
  * READ-ONLY. Its credentials are the kv-read and analytics-read lines of the token file (token-file.ts). Nothing is
  * written anywhere.
@@ -15,13 +15,23 @@
  *   - fw: rows (src/fleet.ts) whose lastSeen is inside the window.
  * Ids on the repo's fake-id allowlist are excluded: production refuses them at the gate.
  *
- * PRINTS NO ID: counts and one boolean. Exit 0 none missing, 1 some missing, 2 cannot see (an anchor failed:
- * a source returned nothing, or the KV read cannot see cfg:fleet). "Cannot see" is never a pass.
+ * AN UNREADABLE fw: ROW IS COUNTED, NEVER TAKEN AS "NOT SEEN" (2026-12-06). A row that is not JSON, is absent, or has
+ * no finite lastSeen could belong to a device that authenticated yesterday. Until then it silently fell out of the
+ * union, which is the coercion CLAUDE.md warns about ("a dropped row is a gap; a truncated row is a lie"). Now it is
+ * printed as a count, and it keeps the exit at 1 even when nothing is missing.
+ *
+ * --control, THE LIVE MISS CONTROL: the same sets are counted again with one synthetic seen id added IN MEMORY (the
+ * allowlisted fake 0000000000000000). It must read missing +1, or the comparison is not seeing misses and the run is
+ * CANNOT SEE. Nothing is written.
+ *
+ * PRINTS NO ID: counts and one boolean. Exit 0 none missing and none unreadable, 1 some missing or unreadable, 2 cannot
+ * see (an anchor failed: a source returned nothing, the KV read cannot see cfg:fleet, or --control did not read +1).
+ * "Cannot see" is never a pass.
  */
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FAKE_DEVICE_IDS } from "../src/fakeids.generated";
-import { coverage } from "./activation-lib";
+import { coverage, coverageControl, coverageVerdict, fwSeenSince } from "./activation-lib";
 import { bulkGet, kvTargetFromWranglerToml, listKeys, readControls } from "./kv-rest";
 import { readTokenFile, TokenFileError } from "./token-file";
 
@@ -42,8 +52,9 @@ const opt = (name: string, dflt: string) => {
 };
 const env = opt("--env", "production");
 const days = Number(opt("--days", "30"));
+const control = argv.includes("--control");
 if (!DATASET[env] || !Number.isInteger(days) || days < 1 || days > 90) {
-  console.error("usage: activation-coverage.ts [--env production|staging] [--days 1-90]");
+  console.error("usage: activation-coverage.ts [--env production|staging] [--days 1-90] [--control]");
   process.exit(2);
 }
 
@@ -91,15 +102,8 @@ async function main(): Promise<void> {
   const fwIds = [...(await listKeys(t, "fw:"))].map((k) => k.slice(3)).filter((id) => ID16.test(id));
   const fwRows = await bulkGet(t, fwIds.map((id) => `fw:${id}`));
   const since = Date.now() - days * 86400000;
-  const fw = new Set<string>();
-  for (const id of fwIds) {
-    try {
-      const rec = JSON.parse(fwRows[`fw:${id}`] ?? "null") as { lastSeen?: number } | null;
-      if (rec && typeof rec.lastSeen === "number" && rec.lastSeen >= since && !FAKE_DEVICE_IDS.has(id)) fw.add(id);
-    } catch {
-      // an unreadable row is not evidence either way; it is not counted as seen
-    }
-  }
+  // An unreadable row is COUNTED, never taken as "not seen" (the header; activation-lib's fwSeenSince).
+  const { seen: fw, unreadable } = fwSeenSince(fwIds, fwRows, since, FAKE_DEVICE_IDS);
   if (ae.size === 0) cannotSee(`Analytics Engine returned no device ids for ${days} days`);
   if (fw.size === 0) cannotSee(`no fw: row has a lastSeen inside ${days} days`);
 
@@ -107,15 +111,23 @@ async function main(): Promise<void> {
   const listed = new Set([...(await listKeys(t, "act:"))].map((k) => k.slice(4)));
   const ledger = new Set([...(await listKeys(t, "enr:dev:"))].map((k) => k.slice(8)));
   const c = coverage(seen, listed, ledger, testDevice);
+  // THE LIVE MISS CONTROL (--control): the same sets, one synthetic seen id added in memory, must read missing +1.
+  const k = control ? coverageControl(seen, listed, ledger, testDevice) : null;
+  if (k && !k.seesAMiss) {
+    cannotSee(`the live miss control did not read missing +1 (missing ${k.plain.missing} -> ${k.withControl.missing})`);
+  }
+  const v = coverageVerdict(c, unreadable);
 
   console.log(`activation coverage (${env}, last ${days} days)`);
   console.log(`  authenticated: Analytics Engine ${ae.size}, fw: ${fw.size}, union ${c.union}`);
+  console.log(`  fw: rows unreadable (counted, never taken as not seen): ${unreadable}`);
   console.log(`  with an act: row ${c.listed}, MISSING ${c.missing}`);
   console.log(`    missing with an enrolment-ledger row (self-enrolled): ${c.missingWithLedgerRow}`);
   console.log(`    missing without one: ${c.missingWithoutLedgerRow}`);
   console.log(`    the test identity among the missing: ${c.testIdentityMissing === null ? "unknown (no test-device line)" : c.testIdentityMissing}`);
-  console.log(c.missing === 0 ? "VERDICT: every authenticated device has a row" : "VERDICT: MISSING ROWS -- the deploy stops");
-  process.exit(c.missing === 0 ? 0 : 1);
+  console.log(`  live miss control: ${k ? "one synthetic seen id read missing +1 (true)" : "not run (no --control)"}`);
+  console.log(v.line);
+  process.exit(v.exit);
 }
 
 main().catch((e) => cannotSee(String(e instanceof Error ? e.message : e).replace(/[0-9a-f]{16}/gi, "<id>").slice(0, 300)));
