@@ -29,9 +29,12 @@
 #define BLIPSCOPE_DSI_LDO_MV      2500
 
 // ---- DPI video timing (BSP bsp_display_new_with_handles) ----
-// 80 MHz over (720+20+20+40) x (720+12+4+24) = 800 x 760 is a ~132 Hz scan-out.
-#ifndef BLIPSCOPE_DPI_FREQ_MHZ   // REG-P4-FLICKER F1: a bench build may set it (-DBLIPSCOPE_DPI_FREQ_MHZ=40); 80 otherwise
-#define BLIPSCOPE_DPI_FREQ_MHZ    80
+// 40 MHz over (720+20+20+40) x (720+12+4+24) = 800 x 760 is a ~66 Hz scan-out (REG-P4-DPI40, the owner's ruling of
+// 2026-12-06). The BSP's 80 MHz gave ~132 Hz, and at that rate this panel showed a full-screen blue flash every 2-3 s;
+// at 40 MHz it did not (REG-P4-FLICKER F1). The app draws ~60 frames a second, so 66 Hz still shows every frame, at half
+// the scan-out's PSRAM traffic. A bench build may still set it (-DBLIPSCOPE_DPI_FREQ_MHZ=80 for the A/B/A).
+#ifndef BLIPSCOPE_DPI_FREQ_MHZ
+#define BLIPSCOPE_DPI_FREQ_MHZ    40
 #endif
 #define BLIPSCOPE_DPI_HSYNC_BACK  20
 #define BLIPSCOPE_DPI_HSYNC_PULSE 20
