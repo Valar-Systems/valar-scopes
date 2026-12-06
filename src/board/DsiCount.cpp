@@ -24,12 +24,74 @@
 #include <esp_async_memcpy.h>
 #include <esp_heap_caps.h>
 #endif
+#if defined(BLIPSCOPE_DSI_LINK)
+#include "soc/mipi_dsi_host_struct.h"
+#endif
+#if defined(BLIPSCOPE_RADIO_PAUSE)
+#include <WiFi.h>
+#include "HostWifiCopyEsp.h"
+#endif
 
 namespace {
 
 constexpr uint32_t kUnderrun = 1u << 0;
 constexpr uint32_t kVsync = 1u << 1;
 uint32_t g_ena = 0;   // int_ena at Start(): the bits IDF owns
+
+#if defined(BLIPSCOPE_DSI_LINK)
+// REG-P4-LINK (4727054f052c + AMENDMENT 1), bench image only: the DSI host's own error status and PHY state. int_st0/1
+// clear on read, so a once-a-second read gives "set since the last second". phy_status is sampled in the 1-ms poll.
+constexpr uint32_t kPhyLock = 1u << 0;
+constexpr uint32_t kPhyStopClk = 1u << 2;
+constexpr uint32_t kPhyStopData = (1u << 4) | (1u << 7);
+constexpr uint32_t kForceDpiPldWrErr = 1u << 7;   // int_force1 / int_st1 bit 7
+struct LinkCounts { uint32_t clkchg = 0, datchg = 0, lockloss = 0; };
+
+void LinkSample(uint32_t& prev, LinkCounts& c)
+{
+    const uint32_t phy = MIPI_DSI_HOST.phy_status.val;
+    const uint32_t diff = phy ^ prev;
+    if (diff & kPhyStopClk) ++c.clkchg;
+    if (diff & kPhyStopData) ++c.datchg;
+    if ((prev & kPhyLock) && !(phy & kPhyLock)) ++c.lockloss;
+    prev = phy;
+}
+
+void LinkSecond(uint32_t sec, LinkCounts& c)
+{
+    const uint32_t st0 = MIPI_DSI_HOST.int_st0.val;   // clear-on-read
+    const uint32_t st1 = MIPI_DSI_HOST.int_st1.val;
+    Serial.printf("[dsi] link s=%lu st0=0x%08lx st1=0x%08lx clkchg=%lu datchg=%lu lockloss=%lu\n", (unsigned long)sec,
+                  (unsigned long)st0, (unsigned long)st1, (unsigned long)c.clkchg, (unsigned long)c.datchg,
+                  (unsigned long)c.lockloss);
+    c = LinkCounts{};
+    // CONTROL C-L: once, at uptime 60 s, a synthetic dpi_pld_wr_err; the next second's st1 must show bit 7, once.
+    static bool forced = false;
+    if (!forced && sec >= 60) {
+        forced = true;
+        MIPI_DSI_HOST.int_force1.val = kForceDpiPldWrErr;
+        MIPI_DSI_HOST.int_force1.val = 0;
+        Serial.println("[dsi] link control: forced dpi_pld_wr_err");
+    }
+}
+#endif
+
+#if defined(BLIPSCOPE_RADIO_PAUSE)
+// REG-P4-LINK R-RF, bench image only: the Wi-Fi off for 60 s at uptime 180 s, then the rejoin through X1's reseed.
+void RadioPauseTask(void*)
+{
+    while (millis() < 180000) vTaskDelay(pdMS_TO_TICKS(200));
+    Serial.println("[dsi] radio off");
+    WiFi.mode(WIFI_OFF);
+    vTaskDelay(pdMS_TO_TICKS(60000));
+    Serial.println("[dsi] radio on");
+    WiFi.mode(WIFI_STA);
+    vTaskDelay(pdMS_TO_TICKS(100));
+    hostwifi::ReseedAfterReinit();
+    WiFi.begin();
+    vTaskDelete(nullptr);
+}
+#endif
 
 void PollTask(void*)
 {
@@ -38,7 +100,14 @@ void PollTask(void*)
     const bool vsyncOurs = (g_ena & kVsync) == 0;
     uint32_t under = 0, vsync = 0, polls = 0;
     uint32_t secStart = millis();
+#if defined(BLIPSCOPE_DSI_LINK)
+    uint32_t phyPrev = MIPI_DSI_HOST.phy_status.val;
+    LinkCounts link;
+#endif
     for (;;) {
+#if defined(BLIPSCOPE_DSI_LINK)
+        LinkSample(phyPrev, link);
+#endif
         const uint32_t raw = MIPI_DSI_BRIDGE.int_raw.val;
         uint32_t clr = 0;
         if (raw & kUnderrun) { ++under; if (underOurs) clr |= kUnderrun; }
@@ -53,6 +122,9 @@ void PollTask(void*)
             else
                 Serial.printf("[dsi] s=%lu underrun_ms=%lu vsync=owned polls=%lu\n", (unsigned long)(now / 1000),
                               (unsigned long)under, (unsigned long)polls);
+#if defined(BLIPSCOPE_DSI_LINK)
+            LinkSecond(now / 1000, link);
+#endif
             secStart = now;
             under = vsync = polls = 0;
         }
@@ -166,6 +238,12 @@ void dsicount::Start()
     // Start from clean bits, but only the ones IDF does not own.
     const uint32_t ours = ~g_ena & (kUnderrun | kVsync);
     if (ours) MIPI_DSI_BRIDGE.int_clr.val = ours;
+#if defined(BLIPSCOPE_DSI_LINK)
+    Serial.printf("[dsi] link msk0=0x%08lx msk1=0x%08lx phy=0x%lx\n", (unsigned long)MIPI_DSI_HOST.int_msk0.val,
+                  (unsigned long)MIPI_DSI_HOST.int_msk1.val, (unsigned long)MIPI_DSI_HOST.phy_status.val);
+    (void)MIPI_DSI_HOST.int_st0.val;   // clear-on-read: start the first second from clean
+    (void)MIPI_DSI_HOST.int_st1.val;
+#endif
     xTaskCreate(PollTask, "dsicount", 3072, nullptr, 1, nullptr);
     // AMENDMENT 3 (c): the image states its own pixel clock, so F1's 40 MHz is read off the board, not assumed.
     Serial.printf("[dsi] dpi_clock_mhz=%d\n", (int)BLIPSCOPE_DPI_FREQ_MHZ);
@@ -175,6 +253,9 @@ void dsicount::Start()
 #endif
 #if defined(BLIPSCOPE_DSI_DMASTORM)
     xTaskCreate(DmaStormTask, "dsidma", 4096, nullptr, 1, nullptr);
+#endif
+#if defined(BLIPSCOPE_RADIO_PAUSE)
+    xTaskCreate(RadioPauseTask, "radiopause", 4096, nullptr, 1, nullptr);
 #endif
 }
 
