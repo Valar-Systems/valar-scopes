@@ -19,6 +19,11 @@
 #include <esp_heap_caps.h>
 #include <string.h>
 #endif
+#if defined(BLIPSCOPE_DSI_DMASTORM)
+#include <atomic>
+#include <esp_async_memcpy.h>
+#include <esp_heap_caps.h>
+#endif
 
 namespace {
 
@@ -87,6 +92,70 @@ void StormTask(void* arg)
 }
 #endif
 
+#if defined(BLIPSCOPE_DSI_DMASTORM)
+// REG-P4-FLICKER AMENDMENT 4, bench image only: a storm the CPU cannot limit. The AXI GDMA copies PSRAM to PSRAM in 1 MB
+// chunks, back to back (backlog 8), in two 3-s windows at uptime 90 s and 120 s; the board prints its own copy rate, so a
+// storm too weak to mean anything (under 150 MB/s) shows as such.
+std::atomic<uint32_t> g_dmaDone{0};
+
+bool IRAM_ATTR DmaDone(async_memcpy_handle_t, async_memcpy_event_t*, void*)
+{
+    g_dmaDone.fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
+
+void DmaStormTask(void*)
+{
+    constexpr size_t kBytes = 4u * 1024u * 1024u;
+    constexpr size_t kChunk = 1024u * 1024u;
+    async_memcpy_config_t cfg = {};
+    cfg.backlog = 8;
+    cfg.dma_burst_size = 64;
+    async_memcpy_handle_t h = nullptr;
+    uint8_t* src = static_cast<uint8_t*>(heap_caps_aligned_alloc(128, kBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA));
+    uint8_t* dst = static_cast<uint8_t*>(heap_caps_aligned_alloc(128, kBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA));
+    const esp_err_t inst = esp_async_memcpy_install_gdma_axi(&cfg, &h);
+    if (src == nullptr || dst == nullptr || inst != ESP_OK) {
+        Serial.printf("[dsi] dmastorm: setup failed (alloc %d, install %s)\n", (src && dst) ? 1 : 0, esp_err_to_name(inst));
+        heap_caps_free(src);
+        heap_caps_free(dst);
+        if (inst == ESP_OK) esp_async_memcpy_uninstall(h);
+        vTaskDelete(nullptr);
+        return;
+    }
+    const uint32_t windows[] = {90000u, 120000u};
+    for (uint32_t at : windows) {
+        while (millis() < at) vTaskDelay(pdMS_TO_TICKS(50));
+        Serial.println("[dsi] dmastorm start");
+        const uint32_t done0 = g_dmaDone.load(std::memory_order_relaxed);
+        uint32_t issued = 0;
+        size_t off = 0;
+        esp_err_t last = ESP_OK;
+        const uint32_t t0 = millis();
+        while (millis() - t0 < 3000) {
+            const esp_err_t e = esp_async_memcpy(h, dst + off, src + off, kChunk, DmaDone, nullptr);
+            if (e == ESP_OK) {
+                ++issued;
+                off = (off + kChunk) % kBytes;
+            } else {
+                last = e;
+                vTaskDelay(1);   // the backlog is full (or the call failed): a tick, then try again
+            }
+        }
+        const uint32_t tEnd = millis();
+        while (g_dmaDone.load(std::memory_order_relaxed) - done0 < issued && millis() - tEnd < 500) vTaskDelay(1);
+        const uint32_t copies = g_dmaDone.load(std::memory_order_relaxed) - done0;
+        Serial.printf("[dsi] dmastorm end copies=%lu bytes=%lu ms=%lu issued=%lu lasterr=%s\n", (unsigned long)copies,
+                      (unsigned long)(copies * kChunk), (unsigned long)(millis() - t0), (unsigned long)issued,
+                      esp_err_to_name(last));
+    }
+    esp_async_memcpy_uninstall(h);
+    heap_caps_free(src);
+    heap_caps_free(dst);
+    vTaskDelete(nullptr);
+}
+#endif
+
 }  // namespace
 
 void dsicount::Start()
@@ -103,6 +172,9 @@ void dsicount::Start()
 #if defined(BLIPSCOPE_DSI_STORM)
     xTaskCreatePinnedToCore(StormTask, "dsistorm0", 3072, (void*)0, 1, nullptr, 0);
     xTaskCreatePinnedToCore(StormTask, "dsistorm1", 3072, (void*)1, 1, nullptr, 1);
+#endif
+#if defined(BLIPSCOPE_DSI_DMASTORM)
+    xTaskCreate(DmaStormTask, "dsidma", 4096, nullptr, 1, nullptr);
 #endif
 }
 
