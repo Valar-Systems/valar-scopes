@@ -52,6 +52,12 @@ declare module "virtual:opera-fixture-py" {
 }
 
 // Santa's other sides as their exact text (vitest.config.mts `santaSources`; the Santa registration, section 7).
+// Santa's picture files, base64 by file name (vitest.config.mts `santaPictureFiles`; the Santa registration, correction 8).
+declare module "virtual:santa-picture-files" {
+  const files: Record<string, string>;
+  export default files;
+}
+
 declare module "virtual:santa-sources" {
   const s: {
     airportsH: string;

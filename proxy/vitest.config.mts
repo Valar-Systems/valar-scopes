@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,8 +110,28 @@ const santaSources = {
   },
 };
 
+// Santa's picture files as base64 by file name, `import files from "virtual:santa-picture-files"` (the Santa
+// registration, section 5 and correction 8: P00-P03). Read from santa-picture/ here, independently of the generated
+// modules, so a byte-exact check compares what is served with the source and not with a copy of itself. None before
+// the picture lands. Tests only.
+const santaPictureFiles = {
+  name: "santa-picture-files",
+  resolveId(source: string) {
+    return source === "virtual:santa-picture-files" ? "\0virtual:santa-picture-files" : null;
+  },
+  load(id: string) {
+    if (id !== "\0virtual:santa-picture-files") return null;
+    const dir = fileURLToPath(new URL("./santa-picture/", import.meta.url));
+    const out: Record<string, string> = {};
+    if (existsSync(dir)) {
+      for (const f of readdirSync(dir).filter((n) => /\.jpe?g$/i.test(n)).sort()) out[f] = readFileSync(join(dir, f)).toString("base64");
+    }
+    return `export default ${JSON.stringify(out)};\n`;
+  },
+};
+
 export default defineWorkersConfig({
-  plugins: [bmpkBytes, committedCredits, wxIngestTomls, operaFixturePy, santaSources],
+  plugins: [bmpkBytes, committedCredits, wxIngestTomls, operaFixturePy, santaSources, santaPictureFiles],
   test: {
     poolOptions: {
       workers: {

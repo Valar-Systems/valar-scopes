@@ -34,6 +34,7 @@ import { handleWeatherscope, weatherscopeHealth } from "./weatherscope/handler";
 import { routesHealth } from "./routeshealth";
 import { sitefeedHealth } from "./sitefeed/bend";
 import { santaHealth } from "./santa/santa";
+import { santaPhoto } from "./santa/picture";
 
 // Authenticate a request. Per-device keys are now the ONLY way in: an
 // HMAC-derived key that is only valid when presented with the X-Blip-Device id
@@ -437,7 +438,8 @@ async function route(
   const enrichMatch = api.suffix.match(/^enrich\/([^/]+)$/);
   if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta);
   const photoMatch = api.suffix.match(/^photo\/([^/]+)$/);
-  if (photoMatch) return handlePhoto(env, photoMatch[1] as string);
+  // Santa's picture first, from the bundle (src/santa/picture.ts: his keys only, no KV read); every other key unchanged.
+  if (photoMatch) return santaPhoto(photoMatch[1] as string) ?? handlePhoto(env, photoMatch[1] as string);
   // Weather under the planes: one WXC1 crop of the newest frame of <product> (docs/wx-server.md).
   const wxMatch = api.suffix.match(/^wx\/([^/]+)$/);
   if (wxMatch) return handleWx(request, env, wxMatch[1] as string);

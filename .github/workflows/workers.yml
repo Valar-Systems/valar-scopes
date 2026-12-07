@@ -321,6 +321,12 @@ jobs:
         if: matrix.worker == 'proxy'
         run: node scripts/embed-fonts.mjs --check
 
+      # Santa's picture (his registration, section 5 and correction 8): the two generated modules match
+      # proxy/santa-picture/ -- all four files or none, each a baseline JPEG of its size. Empty until the picture lands.
+      - name: Santa's picture embed is current
+        if: matrix.worker == 'proxy'
+        run: npx tsx scripts/embed-santa-picture.ts --check
+
       # The device Worker's fake-id guard reads an EMBEDDED copy of
       # scripts/device-id-allowlist.txt. Adding an id to the allowlist without
       # regenerating would let it into the repo while production still served it.

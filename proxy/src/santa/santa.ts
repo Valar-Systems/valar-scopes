@@ -12,7 +12,9 @@
 import type { Env } from "../types";
 import type { RequestMetric } from "../metrics";
 import { SCHEMA_V } from "../schema";
+import { squareSizeFor } from "../photos";
 import { jsonResponse } from "../util";
+import { SANTA_PICTURE_KEYS } from "./picture-keys.generated";
 import { STOP_ROWS } from "./stops.generated";
 
 export const SANTA = {
@@ -253,7 +255,7 @@ export async function addSanta(body: string, env: Env, lat: number, lon: number,
  * the normal path unchanged (a real aircraft that ever holds one of these addresses keeps its card: a wrong exclusion
  * blanks something real, a normal lookup costs one request). Reads no KV key but cfg:santa and calls no upstream.
  */
-export async function santaEnrich(env: Env, hex: string, cs: string, meta: RequestMetric, _request: Request): Promise<Response | null> {
+export async function santaEnrich(env: Env, hex: string, cs: string, meta: RequestMetric, request: Request): Promise<Response | null> {
   if (!inSantaBlock(hex)) return null;
   if (cs !== SANTA.CS) return null;
   meta.cache = "SANTA";
@@ -263,7 +265,14 @@ export async function santaEnrich(env: Env, hex: string, cs: string, meta: Reque
   if (!card) return jsonResponse({ v: SCHEMA_V, r: "", t: "", tn: "", op: "", o: "", d: "" });
   const stop = (STOPS[which.stop] as Stop).code;
   const [o, d] = which.d === 0 ? [SANTA.NPOL, stop] : [stop, SANTA.NPOL];
-  return jsonResponse({ v: SCHEMA_V, r: "", t: "", tn: SANTA.TN, op: "", o, d });
+  // His picture (section 5; correction 8): the file for this board's size, chosen by squareSizeFor() exactly as for any
+  // library photo, so a full-bleed board gets its square or nothing, never the rectangle. pk "hex": it IS him, shown
+  // uncaptioned. The key comes from the bundle, never KV. No key (before the picture is embedded): no `p`, the card
+  // the addendum described.
+  const square = squareSizeFor(request.headers.get("X-Blip-FW"), request.headers.get("X-Blip-Model"));
+  const key = SANTA_PICTURE_KEYS[square === null ? "legacy" : String(square)];
+  if (!key) return jsonResponse({ v: SCHEMA_V, r: "", t: "", tn: SANTA.TN, op: "", o, d });
+  return jsonResponse({ v: SCHEMA_V, r: "", t: "", tn: SANTA.TN, op: "", o, d, p: `/api/v1/blipscope/photo/${key}`, pk: "hex" });
 }
 
 // ---- /healthz -----------------------------------------------------------------------------------------------------------
