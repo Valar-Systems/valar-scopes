@@ -431,6 +431,11 @@ export function trackBucket(trk: number | undefined): string {
  * no-track caller should MISS the cache and take the upstream's positional
  * answer, which is the one path that cannot serve somebody else's leg.
  *
+ * TAKEN FOR THE WRITE, 2026-12-01 (O2, the TTL'd rt: puts decision): resolveRoute
+ * no longer PUTS a no-track answer, because that key is the CC0 mirror's own
+ * `rt:<cs>`. A TTL'd put landing just after a weekly run added the key overwrote
+ * the mirror row, which then expired 24 h later -- a hole no weekly run puts back.
+ *
  * Read the listing, not this comment. scripts/reconcile-fleet.py prints the fw:
  * table on every run, so the condition is visible to anyone asking anything
  * about the fleet rather than only to whoever remembers this paragraph exists --
@@ -552,7 +557,7 @@ async function resolveRoute(
   // across legs): an implausible route is worse than none on the card.
   const usable = lat !== undefined && lon !== undefined ? r.plausible : true;
   const route = usable ? { o: r.o, d: r.d } : { o: "", d: "" };
-  if (r.definitive) {
+  if (r.definitive && rtKey !== mirrorKey) {
     await env.ENRICH_KV.put(rtKey, JSON.stringify(route), { expirationTtl: RT_TTL_S });
   }
   return route;
