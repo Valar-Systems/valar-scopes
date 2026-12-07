@@ -11,9 +11,11 @@ The radar on round touch screens, the big ones seen at arm's length:
 | screen | panel | diameter | px per mm | mm per px | how it runs | status |
 |---|---|---|---|---|---|---|
 | 1.28" Kit S3 | 240 | 32.5 mm | 7.38 | 0.135 | device | shipping; **its output does not change** |
-| 2.1" Waveshare (`blipscope-pro-s3-21`) | 480 | **53.48 mm, measured** | 8.98 | 0.111 | device | to be sold (the owner, 17:26Z); bench bring-up first; shipping in skus.yml is its own decision, aimed at v21 |
-| P4 4.0" | 720 | 101.52 mm | 7.09 | 0.141 | device | bench (docs/p4-40-bringup.md) |
+| 2.1" Waveshare 2.1B (`blipscope-pro-s3-21`) | 480 | **54.08 mm** | 8.88 | 0.113 | device | to be sold (the owner, 17:26Z); bench bring-up first; shipping in skus.yml is its own decision, aimed at v21 |
+| 2.8" Waveshare 2.8C | 480 | **70.64 mm** | 6.80 | 0.147 | device | to be sold, January (the owner, 2026-12-07); bench bring-up from Tue 8 Dec (the 2.1/2.8 session) |
+| P4 4.0" | 720 | **102.12 mm** | 7.05 | 0.142 | device | bench (docs/p4-40-bringup.md) |
 | 7" | 1080 | 172.8 mm | 6.25 | 0.160 | web build | the owner, 17:06Z |
+| 8.2" | 1080 | **208.60 mm** | 5.18 | 0.193 | to be decided | **not here yet** (the owner, 2026-12-07) |
 | 15.7" | 960 | ~399 mm | 2.41 | 0.416 | kiosk app / app.valarscopes.com WebAssembly | venue screen |
 | 23.6" | 1280 | ~599 mm | 2.14 | 0.468 | kiosk app / app.valarscopes.com WebAssembly | venue screen |
 
@@ -24,6 +26,7 @@ Sources:
 - **P4:** Waveshare's display area for the 4-inch module (bench row B1 measures it).
 - **7":** 1080 px at 0.16 mm per pixel (the owner).
 - **15.7" and 23.6":** docs/web-kiosk-card.md. They agree with the owner's pixel sizes (0.42 and 0.47 mm) to within 1%.
+- **2026-12-07, the owner's final sizes:** 2.1B 54.08 mm, 2.8 70.64 mm, 4.0 102.12 mm, 8.2 208.60 mm. The rows above carry them; every figure they move is in the section "The owner's final screen sizes" at the end.
 
 ## 2. The design rules (the owner, 17:26Z)
 
@@ -348,3 +351,33 @@ What that brings into this plan:
 - **5c going beyond the 160 km bucket.**
 - **The any-location licence**, which R3 waits on.
 - **Club screens use nautical miles** (the orchestrator). R1 and R2 are not p4's.
+
+## The owner's final screen sizes, 2026-12-07
+
+His words (17:00Z, relayed by the orchestrator): "Screen sizes, final. These are accurate; use them as they are. 2.1B =
+54.08 mm, 2.8 = 70.64 mm, 4 = 102.12 mm, 8.2 = 208.60 mm. The 2.8 and 8.2 get their own rows in the big-screens table.
+The table's figures for the 1.28, 7 and 15.7 stand. The 8.2 is not here yet. No more measuring is needed from me."
+
+Section 1's rows now carry them. Every figure elsewhere in this file that they move, old beside new (the rules
+themselves, section 2, are unchanged; only their inputs move):
+
+| where | was | now |
+|---|---|---|
+| section 1, 2.1" row | 53.48 mm, 8.98 px/mm, 0.111 mm/px | 54.08 mm, 8.88 px/mm, 0.113 mm/px |
+| section 1, 4.0" row | 101.52 mm, 7.09 px/mm, 0.141 mm/px | 102.12 mm, 7.05 px/mm, 0.142 mm/px |
+| section 2, rule 1's table, the 720 column | 21.9 px, 3.09 mm (share) | 21.9 px, 3.11 mm (share; the 3.8 mm target would be 26.8 px) |
+| section 2, rule 1's table, the 480 column (2.1") | 14.6 px (share) | 14.6 px, 1.64 mm (share; the target would be 33.7 px) |
+| rule 5 and section 6: the 2.1"'s margin under 60 mm | 53.48 mm, 10.8% under | 54.08 mm, 9.9% under: still exactly 2x |
+| section 4, the 2x test row | (480 px, 53.48 mm, measured) | (480 px, 54.08 mm): every row still equal |
+
+**The 2.8" (480 px, 70.64 mm), its own row.** Text 14.6 px, 2.15 mm (share; the target would be 25.8 px). Lines 2 px.
+It is over 60 mm, so touch is no longer exactly 2x: **tap = 7 mm = 47.6 px** (2x would give 56 px = 8.24 mm) and
+**swipe = 10 mm = 68.0 px** (2x would give 80 px = 11.77 mm). On the 2x shortcut, the 2.8"'s objects still sized in
+pixels are therefore tap and swipe; drawing at 2x with touch taken in mm meets every rule (the 2.1/2.8 session's third
+option, listed for the owner, not decided).
+
+**The 8.2" (1080 px, 208.60 mm), its own row; not here yet.** Text 19.7 px, 3.8 mm (the target; the share would be
+32.9 px, the floor 12.7 px). Lines 2.6 px (0.5 mm). Tap 7 mm = 36.2 px; swipe 10 mm = 51.8 px. How it runs (a device or
+the web build) is to be decided.
+
+The 1.28", 7" and 15.7" stand as this file has them.
