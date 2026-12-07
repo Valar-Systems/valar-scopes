@@ -383,5 +383,15 @@ const clone = (m: Map<string, Set<string>>) => new Map([...m].map(([k, v]) => [k
   row("RO1", iDel >= 0 && iJ > iDel && iMeta > iJ, `restoreMain: the data delete at ${iDel}, the journal's own kvChunks at ${iJ}, meta at ${iMeta} (want delete < journal < meta)`);
 }
 
+// ---- N6p, N6p-ctl (N6, Amendment 1): the data plan's PFX1 counts every planned key outside the mirror's shape -------
+// A FUNCTION-level row, as ruled: the writer can meet a meta key in its plan only through the journal, which JN2 refuses
+// at read, so no writer path reaches this check; the function is graded directly.
+{
+  const m = G.planOutside(["rt:ABC1", "meta:routes"]), p = G.planOutside(["rt:ABC1", "meta:routes-pending"]);
+  row("N6p", m === 1 && p === 1, `planOutside counts meta:routes ${m} and meta:routes-pending ${p} (want 1 and 1)`);
+  const c = G.planOutside(["rt:ABC1", "rt:ZZ1234AS"]);
+  row("N6p-ctl", c === 0, `(control) a mirror key and a sentinel count ${c} (want 0)`);
+}
+
 console.log(off ? `SELFTEST: ${off} row(s) off` : "SELFTEST PASSED");
 process.exit(off ? 1 : 0);

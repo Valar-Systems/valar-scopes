@@ -570,6 +570,10 @@ function readPending(env: string, metaRaw: string): Pending {
   if (j.v !== 1 || typeof j.since !== "string" || !Array.isArray(j.keys) || !j.keys.every((k) => typeof k === "string")) {
     refuse(1, `REFUSING (JN2): ${META_PENDING_KEY} is not a v1 journal. Nothing written.`);
   }
+  // N6 (docs/route-weekly-code.md 4b): a journal is a list of MIRROR keys, so any other key in it is a corrupt journal --
+  // refused here, at read, rather than left for G6's shape test to stop as a candidate delete. A count, never the key.
+  const outside = (j.keys as string[]).filter((k) => !G.MIRROR_KEY.test(k)).length;
+  if (outside > 0) refuse(1, `REFUSING (JN2): ${META_PENDING_KEY} names ${outside} key(s) outside the mirror's shape. Nothing written.`);
   return j.since === sha256Text(metaRaw) ? { kind: "current", keys: j.keys as string[], raw } : { kind: "stale", raw };
 }
 const ISO_SECONDS = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
@@ -1003,7 +1007,9 @@ async function keyLevelMain(args: Args) {
   // touch, so a dry run predicts the refusal a real run would meet. The live check before the first write stays: it
   // also covers the sentinel, which does not exist yet.
   const plannedKeys = [...writes.map(([k]) => k), ...(deletesAllowed ? deletes : [])];
-  const pfxPlanned = plannedKeys.filter((k) => !pfxOk(k)).length;
+  // N6: the plan is route writes and deletes only, so it is judged against the mirror's own shape (planOutside), not
+  // pfxOk, which also admits the two meta keys the seal and the journal legitimately write.
+  const pfxPlanned = G.planOutside(plannedKeys);
   console.log(`plan: write ${writes.length}; ${deletesAllowed ? `delete ${deletes.length}` : `delete NONE (refused), so the run would NOT seal`}; seal: never in-run (--seal-only after a verify PASS); PFX1: ${pfxPlanned} outside`);
   if (pfxPlanned > 0) refuse(1, `REFUSING (PFX1): ${pfxPlanned} planned key(s) outside the route prefix. Nothing written or deleted.`);
   if (args.dryRun) {

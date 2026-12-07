@@ -61,7 +61,7 @@ const GRADERS = {
   // signal loop, which names them in [["SG1", "SIGINT", 130], ...] tuples
   guards: { declared: () => { const s = src("scripts/routes-guards.selftest.mts"); return union(all(/\brow\("([A-Za-z0-9-]+)"/g, s), all(/\["(GR7[a-z])", "rt:/g, s), all(/\["(SG\d)", "SIG/g, s)); },
     read: () => passFail(run(NODE, [TSX, "scripts/routes-guards.selftest.mts"])) },
-  writer: { declared: () => { const s = src("scripts/routes-writer.selftest.sh"); return union(all(/\b(?:ok|bad) ([A-Z][A-Za-z0-9-]*)\b/g, s), all(/^gr9 (GR9[a-z])\b/gm, s), all(/^un (UN\d)\b/gm, s)); },
+  writer: { declared: () => { const s = src("scripts/routes-writer.selftest.sh"); return union(all(/\b(?:ok|bad) ([A-Z][A-Za-z0-9-]*)\b/g, s), all(/^gr9 (GR9[a-z])\b/gm, s), all(/^un (UN\d)\b/gm, s), all(/^n6 (N6[a-z])\b/gm, s)); },
     read: () => passFail(run("bash", ["scripts/routes-writer.selftest.sh"])) },
   freeze: { declared: () => all(/\b(?:ok|bad) (FZC\d)\b/g, src("scripts/routes-freeze.selftest.sh")),
     read: () => passFail(run("bash", ["scripts/routes-freeze.selftest.sh"])) },
@@ -110,7 +110,7 @@ const PLANTS = [
   { id: "S-RC6", file: "../scripts/reconcile-fleet.py", a: 'key.strip() in ("test-device", "ci-test-device")', b: 'key.strip() in ("test-device",)', grade: "reconcile", want: ["RC6"] },
   // D1 and J7 (docs/route-weekly-code.md 2n, re-registered 09:09Z before any run): the diff ignores the journal, under
   // both graders; and the seal's journal comparison disabled
-  { id: "S-JN-W", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "writer", want: ["J1", "J2", "J3", "J7", "J7w-ctl", "UNDO2", "N1a", "N1-ctl"] },   // 2r: J7w-ctl, UNDO2 DERIVED, NOT RUN; N1 Amendment 1: N1a, N1-ctl DERIVED (the pending line prints pendingKeys.size)
+  { id: "S-JN-W", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "writer", want: ["J1", "J2", "J3", "J7", "J7w-ctl", "UNDO2", "N1a", "N1-ctl", "N6-ctl"] },   // 2r: J7w-ctl, UNDO2 DERIVED, NOT RUN; N1 Amendment 1: N1a, N1-ctl DERIVED (the pending line prints pendingKeys.size); N6 Amendment 1: N6-ctl DERIVED (the pending line prints pendingKeys.size)
   { id: "S-JN-R", file: "scripts/ingest-routes.ts", a: '  const pendingKeys = new Set(pend.kind === "current" ? pend.keys : []);', b: "  const pendingKeys = new Set<string>();", grade: "runs", want: ["RR6"] },
   { id: "S-J7", file: "scripts/ingest-routes.ts", a: '  if (saw !== nowJournal) refuse(1, "REFUSING (J7)', b: '  if (false && saw !== nowJournal) refuse(1, "REFUSING (J7)', grade: "writer", want: ["J7", "J7w-ctl"] },   // 2r: J7w-ctl DERIVED, NOT RUN
   // O3(a) (the TTL'd rt: puts decision, 2026-12-01; its registration with Amendment 1): the TTL parse drops `expiration`.
@@ -133,6 +133,9 @@ const PLANTS = [
   // NOT RUN line removed (an empty change silent again)
   { id: "S-N5", file: "scripts/ingest-routes.ts", a: '  const chainPrev = pv.commit === nw.commit && typeof sealedPrev === "string" && /^[0-9a-f]{40}$/.test(sealedPrev) ? sealedPrev : pv.commit;', b: "  const chainPrev = pv.commit;", grade: "runs", want: ["N5a"] },
   { id: "S-N5v", file: "scripts/verify-routes.ts", a: '      console.log("CONTROL (GR10m): NOT RUN -- the change wrote no key, so there is nothing to compare");', b: "      void 0;", grade: "writer", want: ["N5b"] },
+  // N6 (its registration, Amendment 1): the journal-read shape check removed; and planOutside admitting the meta keys
+  { id: "S-N6", file: "scripts/ingest-routes.ts", a: "  if (outside > 0) refuse(1, `REFUSING (JN2): ${META_PENDING_KEY} names ${outside} key(s)", b: "  if (false && outside > 0) refuse(1, `REFUSING (JN2): ${META_PENDING_KEY} names ${outside} key(s)", grade: "writer", want: ["N6a", "N6b"] },
+  { id: "S-N6p", file: "scripts/routes-guards.ts", a: "  return keys.filter((k) => !MIRROR_KEY.test(k)).length;", b: '  return keys.filter((k) => !MIRROR_KEY.test(k) && k !== "meta:routes" && k !== "meta:routes-pending").length;', grade: "guards", want: ["N6p"] },
 ];
 
 // --only <id>: one plant, still after the full baseline (the reviewer's order: S-SW alone, then the whole driver).
