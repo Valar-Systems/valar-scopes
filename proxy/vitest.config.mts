@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,8 +74,44 @@ const operaFixturePy = {
   },
 };
 
+// Santa's other sides, as their exact text, `import s from "virtual:santa-sources"` (the Santa registration, section 7:
+// each identity test reads the other side's source, never a restated copy). The firmware's baked airports, military and
+// non-ICAO tables, country table and overhead test; wrangler.toml; and every file under src/screen/ and src/sitefeed/
+// (W13). Tests only. Every text is handed over as LF: the checkout here is CRLF (core.autocrlf), CI's is LF, and a
+// test that looked for "\n}\n" in a CRLF file once measured most of AircraftManager.cpp instead of one function.
+const SANTA_FILES: Record<string, string> = {
+  airportsH: "../include/Airports.h",
+  specialCpp: "../src/SpecialAircraft.cpp",
+  countryCpp: "../src/IcaoCountry.cpp",
+  aircraftManagerCpp: "../src/AircraftManager.cpp",
+  wranglerToml: "./wrangler.toml",
+};
+const SANTA_GUARDED_DIRS = ["./src/screen", "./src/sitefeed"];
+function filesUnder(dir: string): string[] {
+  const root = fileURLToPath(new URL(dir, import.meta.url));
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith(".ts"))
+    .map((e) => join(e.parentPath ?? (e as unknown as { path: string }).path, e.name));
+}
+const lf = (t: string) => t.replace(/\r\n/g, "\n");
+const santaSources = {
+  name: "santa-sources",
+  resolveId(source: string) {
+    return source === "virtual:santa-sources" ? "\0virtual:santa-sources" : null;
+  },
+  load(id: string) {
+    if (id !== "\0virtual:santa-sources") return null;
+    const out: Record<string, unknown> = {};
+    for (const [k, rel] of Object.entries(SANTA_FILES)) out[k] = lf(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8"));
+    const guarded: Record<string, string> = {};
+    for (const d of SANTA_GUARDED_DIRS) for (const f of filesUnder(d)) guarded[f.replace(/\\/g, "/")] = lf(readFileSync(f, "utf8"));
+    out.guarded = guarded;
+    return `export default ${JSON.stringify(out)};\n`;
+  },
+};
+
 export default defineWorkersConfig({
-  plugins: [bmpkBytes, committedCredits, wxIngestTomls, operaFixturePy],
+  plugins: [bmpkBytes, committedCredits, wxIngestTomls, operaFixturePy, santaSources],
   test: {
     poolOptions: {
       workers: {

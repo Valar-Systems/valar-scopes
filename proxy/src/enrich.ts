@@ -7,6 +7,7 @@ import { canonicalOperator, militaryCallsignOperator, militaryOperator } from ".
 import { TYPE_NAMES } from "./typenames";
 import { resolvePhoto, squareSizeFor } from "./photos";
 import { errorResponse, intEnv, jsonResponse } from "./util";
+import { santaEnrich } from "./santa/santa";
 
 // Cold-lookup serve deadline, same philosophy as the blips one: under a 429
 // storm the upstream chain can burn many seconds in retries, and the firmware's
@@ -589,6 +590,12 @@ export async function handleEnrich(
   const url = new URL(request.url);
   const csRaw = (url.searchParams.get("cs") ?? "").trim().toUpperCase();
   const cs = /^[A-Z0-9]{2,8}$/.test(csRaw) ? csRaw : "";
+
+  // Santa (src/santa/santa.ts): his card, or the empty body, for a SANTA request on a hex in his reserved block; it
+  // reads no KV key but cfg:santa and calls no upstream. Anything else -- every other callsign on those hexes
+  // included -- takes the normal path below, unchanged.
+  const santa = await santaEnrich(env, hex, cs, meta, request);
+  if (santa) return santa;
   // Optional live position: feeds the route plausibility check.
   const lat = maybeFloat(url.searchParams.get("lat"));
   const lon = maybeFloat(url.searchParams.get("lon"));

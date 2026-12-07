@@ -50,3 +50,16 @@ declare module "virtual:opera-fixture-py" {
   const text: string;
   export default text;
 }
+
+// Santa's other sides as their exact text (vitest.config.mts `santaSources`; the Santa registration, section 7).
+declare module "virtual:santa-sources" {
+  const s: {
+    airportsH: string;
+    specialCpp: string;
+    countryCpp: string;
+    aircraftManagerCpp: string;
+    wranglerToml: string;
+    guarded: Record<string, string>;
+  };
+  export default s;
+}

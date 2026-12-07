@@ -33,6 +33,7 @@ import { PRODUCTS, ROUTED } from "./wx/products";
 import { handleWeatherscope, weatherscopeHealth } from "./weatherscope/handler";
 import { routesHealth } from "./routeshealth";
 import { sitefeedHealth } from "./sitefeed/bend";
+import { santaHealth } from "./santa/santa";
 
 // Authenticate a request. Per-device keys are now the ONLY way in: an
 // HMAC-derived key that is only valid when presented with the X-Blip-Device id
@@ -106,7 +107,9 @@ async function handleHealth(env: Env): Promise<Response> {
   // two readers; never throws (a failed read is `read_error`). Printed by smoke-prod.sh (sitefeed-line.sh) and by
   // scripts/reconcile-fleet.py, which are where a person already looks.
   return jsonResponse({ ok: true, commit: BUILD_COMMIT, upstreams: feedHealth(env), wx: await wxHealth(env, PRODUCTS, ROUTED), basemap: basemapHealth(env),
-                        weatherscope: weatherscopeHealth(), routes: await routesHealth(env), sitefeed: await sitefeedHealth(env) });
+                        weatherscope: weatherscopeHealth(), routes: await routesHealth(env), sitefeed: await sitefeedHealth(env),
+                        // Santa (src/santa/santa.ts): {state, kill, offsetS}; read by smoke-prod.sh (santa-line.sh).
+                        santa: await santaHealth(env) });
 }
 
 // ---- edition-namespaced URLs (see docs/web-url-convention.md) ---------------

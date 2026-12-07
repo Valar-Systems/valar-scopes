@@ -181,6 +181,13 @@ jobs:
         if: matrix.worker == 'proxy'
         run: bash scripts/sitefeed-line.selftest.sh
 
+      # smoke-prod.sh's Santa line (his registration, section 8): whole output lines and return codes for a production
+      # body in each state (rc 0), a non-zero clock offset either sign (FAIL, rc 1), an unreadable field (FAIL, rc 1)
+      # and no field or an empty body (WARN, rc 0).
+      - name: smoke's Santa line (selftest)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/santa-line.selftest.sh
+
       # smoke-prod.sh's /basemap verdict (docs/basemap-deploy.md, Q5): seven canned answers, the whole verdict list
       # compared, and a sabotage (the validate() call skipped) that must turn exactly the kCrc case.
       - name: smoke's /basemap verdict (selftest)
