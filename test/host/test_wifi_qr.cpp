@@ -156,21 +156,29 @@ int main(int argc, char** argv)
         for (std::sregex_iterator it(src.begin(), src.end(), re), end; it != end; ++it)
             products.push_back((*it)[1]);
     }
+    // The UI sizes to sweep: each header's SCREEN_SIZE. Two headers can agree (the 2.1 draws the 1.28's 240 UI and
+    // shows it 2x, REG-S3-21-2X), so the control below counts the headers PARSED, not the distinct sizes.
     std::set<int> sizes;
-    for (const char* v : { "s3_128", "s3_146", "s3_175_amoled", "s3_21" }) {
+    const char* const panelHeaders[] = { "s3_128", "s3_146", "s3_175_amoled", "s3_21" };
+    size_t panelsParsed = 0;
+    for (const char* v : panelHeaders) {
         const std::string src = slurp(root + "/include/variants/" + v + ".h");
         std::smatch m;
-        if (std::regex_search(src, m, std::regex("SCREEN_SIZE[ \t]*=[ \t]*([0-9]+)")))
+        if (std::regex_search(src, m, std::regex("SCREEN_SIZE[ \t]*=[ \t]*([0-9]+)"))) {
             sizes.insert(std::stoi(m[1]));
+            ++panelsParsed;
+        }
     }
     const bool fontsOk = LoadGfx(fontDir + "/FreeSansBold12pt7b.h", gfx[setupqr::NameStyle::SansBold12]) &&
                          LoadGfx(fontDir + "/FreeSansBold9pt7b.h",  gfx[setupqr::NameStyle::SansBold9]) &&
                          LoadGfx(fontDir + "/FreeSans9pt7b.h",      gfx[setupqr::NameStyle::Sans9]);
     // CONTROL: the parse saw what it sweeps. An empty sweep passes everything.
-    if (products.size() < 8 || sizes.size() < 4 || !fontsOk ||
+    const size_t panelHeaderCount = sizeof panelHeaders / sizeof panelHeaders[0];
+    if (products.size() < 8 || panelsParsed != panelHeaderCount || sizes.empty() || !fontsOk ||
         std::find(products.begin(), products.end(), "Blipscope") == products.end()) {
-        std::printf("  BLIND: parsed %zu product names, %zu panel sizes, fonts %s (%s)\n",
-                    products.size(), sizes.size(), fontsOk ? "ok" : "MISSING", fontDir.c_str());
+        std::printf("  BLIND: parsed %zu product names, %zu of %zu panel headers (%zu sizes), fonts %s (%s)\n",
+                    products.size(), panelsParsed, panelHeaderCount, sizes.size(), fontsOk ? "ok" : "MISSING",
+                    fontDir.c_str());
         return 2;
     }
     std::printf("  swept %zu editions x %zu panels\n", products.size(), sizes.size());
