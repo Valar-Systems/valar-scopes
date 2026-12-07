@@ -52,7 +52,8 @@ const PLANTS = {
     edits: [['import type { Outcome } from "./metrics";\n', 'import type { Outcome } from "./metrics";\nimport "../santa/santa"; // X9 plant\n']] },
   X10: { file: "src/santa/santa.ts", red: ["S07", "W02"], why: "P = 1199 s instead of 1200",
     edits: [["const periodS = tPassS <= 900 ? 1200 : 1800;", "const periodS = tPassS <= 900 ? 1199 : 1800;"]] },
-  X11: { file: "src/santa/santa.ts", red: ["S13"], why: "every pass is an alert pass",
+  // Correction 5: S17 too -- with no offset pass nothing crosses the antimeridian, so its exercise check cannot be met.
+  X11: { file: "src/santa/santa.ts", red: ["S13", "S17"], why: "every pass is an alert pass",
     edits: [["const alert = ((k % 4) + 4) % 4 === 0;", "const alert = true;"]] },
 };
 
