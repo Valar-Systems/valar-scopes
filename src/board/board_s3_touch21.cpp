@@ -24,6 +24,7 @@
 
 #include "Board.h"
 #include "LGFX.h"
+#include "UpscaleNN.h"
 #include "variants/Variant.h"
 
 namespace {
@@ -157,6 +158,63 @@ void board::DisplayFlush(LGFX& tft)
     // The custom esp_lcd panel's display() writes the framebuffer back from cache so the LCD DMA
     // scans the freshly-drawn frame; tft.display() routes straight to it.
     tft.display();
+}
+
+// REG-S3-21-2X C4': the UI frame (240) into the ST7701's 480x480 back buffer, each pixel a UI_SCALE x UI_SCALE block,
+// in the framebuffer's byte order (rgb565_nonswapped; the sprite is swap565), then the whole frame marked drawn so the
+// next display() (board::DisplayFlush) presents it. No cache write-back: the bounce fill reads the framebuffer through
+// the cache (Panel_ST7701_esplcd.cpp's header).
+#if defined(BLIPSCOPE_ROWS_PATTERN)
+// C7' (bench only, never a CI row): for 30 s from the first Present (the splash included), the wrap check's test card
+// replaces the frame: 24 bands of 10 UI px, alternating colours, each band's number at the centre column, 0 at the top.
+// Read down the centre: 0..23 in order, none repeated, none cut at the top, or the panel wraps.
+static const uint16_t* RowsCard(int w, int h)
+{
+    static LGFX_Sprite card;
+    static uint32_t t0 = 0;
+    if (w != 240 || h != 240) return nullptr;
+    if (t0 == 0) {
+        t0 = millis() | 1u;
+        card.setPsram(true);
+        card.setColorDepth(16);
+        if (card.createSprite(240, 240) == nullptr) return nullptr;
+        card.setTextDatum(textdatum_t::middle_center);
+        card.setTextSize(1);
+        for (int b = 0; b < 24; ++b) {
+            card.fillRect(0, b * 10, 240, 10, (uint16_t)((b & 1) ? 0x000F : 0x03E0)   /* navy, dark green (RGB565) */);
+            card.setTextColor(TFT_WHITE);
+            card.drawNumber(b, 120, b * 10 + 5);
+        }
+        Serial.println("[u] rows card: 24 bands x 10 UI px, 30 s");
+    }
+    if (millis() - t0 >= 30000u) return nullptr;
+    return static_cast<const uint16_t*>(card.getBuffer());
+}
+#endif
+
+void board::Present(LGFX& tft, LGFX_Sprite& frame, int bandY)
+{
+    auto* panel = static_cast<Panel_ST7701_esplcd*>(tft.getPanel());
+    uint16_t* fb = panel->BackBuffer();
+    const uint16_t* src = static_cast<const uint16_t*>(frame.getBuffer());
+    if (fb == nullptr || src == nullptr) { frame.pushSprite(0, bandY); return; }
+#if defined(BLIPSCOPE_ROWS_PATTERN)
+    if (bandY == 0) {
+        if (const uint16_t* c = RowsCard(frame.width(), frame.height())) src = c;
+    }
+#endif
+    upscale::NearestRows(src, frame.width(), bandY, frame.height(), variant::UI_SCALE, true, fb, variant::PANEL_SIZE);
+    panel->MarkWholeFrame();
+    // Once per boot, after the first present of band 0: the self-check line, as the 4-inch prints it (4096 samples;
+    // the CPU's view of the framebuffer, not the panel's scan-out).
+    static bool reported = false;
+    if (!reported && bandY == 0) {
+        reported = true;
+        const int bad = upscale::SelfCheck(src, frame.width(), frame.height(), variant::UI_SCALE, true, fb,
+                                           variant::PANEL_SIZE, 4096);
+        Serial.printf("[u] present %dx%d -> %dx%d x%d; selfcheck n=4096 bad=%d\n", (int)frame.width(),
+                      (int)frame.height(), variant::PANEL_SIZE, variant::PANEL_SIZE, variant::UI_SCALE, bad);
+    }
 }
 
 #endif // BLIPSCOPE_VARIANT_S3_21

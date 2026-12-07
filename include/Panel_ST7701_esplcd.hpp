@@ -44,6 +44,18 @@ public:
   // Presents the back buffer and swings drawing to the other framebuffer (see above).
   void display(uint_fast16_t x, uint_fast16_t y, uint_fast16_t w, uint_fast16_t h) override;
 
+  // REG-S3-21-2X C4': board::Present (board_s3_touch21.cpp) writes the 2x frame straight into the buffer the
+  // next display() presents, then marks the whole panel drawn: display() skips a frame whose dirty range is
+  // empty, and a write that bypasses LovyanGFX's draw ops never touches that range.
+  uint16_t* BackBuffer() const { return reinterpret_cast<uint16_t*>(_fbs[_draw]); }
+  void MarkWholeFrame()
+  {
+    _range_mod.left = 0;
+    _range_mod.top = 0;
+    _range_mod.right = _cfg.panel_width - 1;
+    _range_mod.bottom = _cfg.panel_height - 1;
+  }
+
 private:
   esp_rgb_cfg_t          _ecfg{};
   esp_lcd_panel_handle_t _handle = nullptr;

@@ -77,6 +77,28 @@ int main()
     printf("SELFCHECK: one-pixel shift: bad=%d of %d\n", b3, n);
     check(b3 > 0, "self-check RED FIRST: a one-pixel shift reads bad>0");
 
+    // REG-S3-21-2X C6: the 2.1's 2x (240 -> 480), as its board::Present calls it. Every 480-pixel (x, y) must equal
+    // the 240-pixel (x/2, y/2), byte-swapped: 230,400 of 230,400.
+    {
+        const int k2 = 2, W2 = w * k2;
+        std::vector<uint16_t> d2((size_t)W2 * W2, 0xDEAD);
+#if defined(UPSCALE_SABOTAGE_K2_NOSWAP)
+        upscale::NearestRows(src.data(), w, 0, w, k2, false, d2.data(), W2);   // SABOTAGE: the swap a wrong Present drops
+#else
+        upscale::NearestRows(src.data(), w, 0, w, k2, true, d2.data(), W2);
+#endif
+        const long bad2 = Mismatches(d2, src, w, k2, true);
+        printf("P-K2: %ld of %d destination pixels differ from src(x/2, y/2), byte-swapped\n", bad2, W2 * W2);
+        check(bad2 == 0, "the 240 -> 480 x2 expansion is exact (230,400 of 230,400)");
+        const int c2 = upscale::SelfCheck(src.data(), w, w, k2, true, d2.data(), W2, n);
+        printf("SELFCHECK k=2: clean: bad=%d of %d\n", c2, n);
+        check(c2 == 0, "self-check at x2: the clean expansion reads bad=0");
+        std::vector<uint16_t> p2 = d2;   // CONTROL, red first: a one-pixel shift of the x2 frame must be seen
+        for (int y = 0; y < W2; ++y)
+            for (int x = W2 - 1; x > 0; --x) p2[(size_t)y * W2 + x] = p2[(size_t)y * W2 + x - 1];
+        check(Mismatches(p2, src, w, k2, true) > 0, "CONTROL: a one-pixel shift at x2 is caught");
+    }
+
     if (fails) printf("UPSCALE: %d check(s) failed\n", fails);
     else printf("UPSCALE: all checks passed\n");
     return fails ? 1 : 0;

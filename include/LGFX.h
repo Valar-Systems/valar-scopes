@@ -86,12 +86,12 @@ public:
         }
 #elif defined(BLIPSCOPE_PANEL_ST7701)
         {
-            // ST7701 480x480 round panel. Geometry comes from the variant (square bounding box).
+            // ST7701 480x480 round panel: the PANEL's geometry (the UI is SCREEN_SIZE, shown UI_SCALE x).
             auto cfg = _panel.config();
-            cfg.memory_width  = variant::SCREEN_SIZE;
-            cfg.memory_height = variant::SCREEN_SIZE;
-            cfg.panel_width   = variant::SCREEN_SIZE;
-            cfg.panel_height  = variant::SCREEN_SIZE;
+            cfg.memory_width  = variant::PANEL_SIZE;
+            cfg.memory_height = variant::PANEL_SIZE;
+            cfg.panel_width   = variant::PANEL_SIZE;
+            cfg.panel_height  = variant::PANEL_SIZE;
             cfg.offset_x = 0;
             cfg.offset_y = 0;
             // cfg.rgb_order = true; // flip if red/blue come out swapped on first bring-up
@@ -271,9 +271,9 @@ public:
             // CST816 capacitive touch on its own I2C bus (not the display SPI).
             auto cfg = _touch.config();
             cfg.x_min = 0;
-            cfg.x_max = variant::SCREEN_SIZE - 1;
+            cfg.x_max = variant::PANEL_SIZE - 1;
             cfg.y_min = 0;
-            cfg.y_max = variant::SCREEN_SIZE - 1;
+            cfg.y_max = variant::PANEL_SIZE - 1;
             cfg.pin_int = BLIPSCOPE_TOUCH_PIN_INT;
             cfg.pin_rst = BLIPSCOPE_TOUCH_PIN_RST;
             cfg.bus_shared = false;

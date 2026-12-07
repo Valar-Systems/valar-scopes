@@ -34,8 +34,8 @@ namespace board {
     inline bool ImuRead(Imu&) { return false; }
     inline void DisplayFlush(LGFX&) {}
 #endif
-#if defined(BLIPSCOPE_VARIANT_P4_40)
-    // REG-U U2: the UI frame shown UI_SCALE times larger on the panel (src/board/board_p4_40.cpp).
+#if defined(BLIPSCOPE_VARIANT_P4_40) || defined(BLIPSCOPE_VARIANT_S3_21)
+    // REG-U U2: the UI frame shown UI_SCALE times larger on the panel (board_p4_40.cpp, board_s3_touch21.cpp).
     void Present(LGFX& tft, LGFX_Sprite& frame, int bandY);
 #else
     inline void Present(LGFX&, LGFX_Sprite& frame, int bandY) { frame.pushSprite(0, bandY); }

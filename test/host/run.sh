@@ -229,6 +229,13 @@ if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_doc_base.cpp"             -o 
   cat "$OUT/build.log"
   exit 2
 fi
+# --- the present stage's nearest-neighbour upscale (REG-U, REG-S3-21-2X C8) ----
+# The 4-inch shows the 240 UI 3x and the 2.1 2x through include/UpscaleNN.h. Until C8 nothing ran this test.
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_upscale_nn.cpp"   -o "$OUT/test_upscale_nn.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the upscale test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
 # --- why a join failed, said on the glass (2026-09-14) ----------------------
 #
 # A customer typed the wrong Wi-Fi password; the device diagnosed it correctly
@@ -621,6 +628,14 @@ fi
 [ "$rc" -ne 0 ] && fail=1
 
 "$OUT/test_doc_base.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+
+"$OUT/test_upscale_nn.exe"
 rc=$?
 if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
