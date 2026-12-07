@@ -94,8 +94,12 @@ inline void PrintProvenance(const char* label) {
   Serial.println("S3_128");
 #elif defined(BLIPSCOPE_VARIANT_S3_146)
   Serial.println("S3_146");
-#elif defined(BLIPSCOPE_VARIANT_PRO_S3_21)
-  Serial.println("PRO_S3_21");
+#elif defined(BLIPSCOPE_VARIANT_S3_21)   // was PRO_S3_21, which no env defines (REG-S3-21-2X C10)
+  Serial.println("S3_21");
+#elif defined(BLIPSCOPE_VARIANT_S3_175_AMOLED)
+  Serial.println("S3_175_AMOLED");
+#elif defined(BLIPSCOPE_VARIANT_P4_40)
+  Serial.println("P4_40");
 #else
   Serial.println("UNSET -- geometry and pins are unknown for this run");
 #endif
