@@ -241,6 +241,12 @@ from_written; rm -f "$T/r.json"; rc=$(vrun "$T/ttc.out" "${V[@]}" --receipt "$T/
 if [ "$rc" = 0 ] && [ -f "$T/r.json" ]; then ok TTc-b; else bad TTc-b "exit $rc, receipt $(receipt_yn "$T/r.json")"; fi
 if $CMP "$T/ttc.out" "ttl: mirror-shaped rt: keys with a TTL: 0 (in the corpus 0, outside it 0)"; then ok TTc-l; else bad TTc-l "the ttl line $(grep -c '^ttl:' "$T/ttc.out") time(s)"; fi
 
+# ---- N5b (N5): an EMPTY written set says so, instead of skipping GR10m silently ----------------------------------------
+from_written; node -e 'const fs=require("fs"),[W,O]=process.argv.slice(1); const w=JSON.parse(fs.readFileSync(W,"utf8")); w.written={}; fs.writeFileSync(O, JSON.stringify(w));' "$T/w.json" "$T/w-empty.json"
+rc=$(vrun "$T/n5b.out" --env staging --file "$F/new.tar.gz" --check-values "$T/w-empty.json")
+if [ "$rc" = 0 ] && line_is "$T/n5b.out" "CONTROL (GR10m): NOT RUN -- the change wrote no key, so there is nothing to compare"; then ok N5b
+else bad N5b "exit $rc; the GR10m line $(grep -c 'CONTROL (GR10m)' "$T/n5b.out") time(s)"; fi
+
 # ---- M1c: the comparator GR10 and GR11 use rejects a near miss (MISMATCH 10 where it wants MISMATCH 1) --------------
 printf 'values: checked 70, match 60, MISMATCH 10, ABSENT 0\n' > "$T/m1c.out"
 if ! $CMP "$T/m1c.out" "values: checked 70, match 69, MISMATCH 1, ABSENT 0" && ! $CMP "$T/m1c.out" "MISMATCH 1"; then ok M1c; else bad M1c "the comparator accepted MISMATCH 10 as MISMATCH 1"; fi

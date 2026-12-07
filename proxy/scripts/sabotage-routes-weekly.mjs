@@ -129,6 +129,10 @@ const PLANTS = [
   { id: "S-BK2n", file: "scripts/ingest-routes.ts", a: '  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);', b: '  void (() => writeBackup(args.backup as string, payload));\n  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);', grade: "guards", want: ["BK2s"] },
   // N1 (its registration): the journal read's bound set back to Node's 1 MiB default
   { id: "S-N1", file: "scripts/ingest-routes.ts", a: '    raw = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 512 * 1024 * 1024 });', b: '    raw = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024 });', grade: "writer", want: ["N1a"] },
+  // N5 (its registration): the conversion's carry-forward reverted (prev == source sealed again), and the verify's
+  // NOT RUN line removed (an empty change silent again)
+  { id: "S-N5", file: "scripts/ingest-routes.ts", a: '  const chainPrev = pv.commit === nw.commit && typeof sealedPrev === "string" && /^[0-9a-f]{40}$/.test(sealedPrev) ? sealedPrev : pv.commit;', b: "  const chainPrev = pv.commit;", grade: "runs", want: ["N5a"] },
+  { id: "S-N5v", file: "scripts/verify-routes.ts", a: '      console.log("CONTROL (GR10m): NOT RUN -- the change wrote no key, so there is nothing to compare");', b: "      void 0;", grade: "writer", want: ["N5b"] },
 ];
 
 // --only <id>: one plant, still after the full baseline (the reviewer's order: S-SW alone, then the whole driver).
