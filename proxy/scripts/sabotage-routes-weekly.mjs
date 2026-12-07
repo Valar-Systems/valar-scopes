@@ -67,6 +67,10 @@ const GRADERS = {
     read: () => passFail(run("bash", ["scripts/routes-freeze.selftest.sh"])) },
   runs: { declared: () => all(/\b(?:ok|bad) ([A-Z][A-Za-z0-9-]*)\b/g, src("scripts/routes-run.selftest.sh")),
     read: () => passFail(run("bash", ["scripts/routes-run.selftest.sh"])) },
+  // F1 (--repair-missing): the repair selftest's rows -- its ok/bad/refused calls, plus RM3's loop, which names its rows
+  // in "RM3-<case>:<key>" strings
+  repair: { declared: () => { const s = src("scripts/routes-repair.selftest.sh"); return union(all(/\b(?:ok|bad|refused) ((?:RM|VM)[A-Za-z0-9-]*)\b/g, s), all(/"(RM3-[a-z]+):/g, s)); },
+    read: () => passFail(run("bash", ["scripts/routes-repair.selftest.sh"])) },
   health: { declared: () => all(/\bit\("(RH\w+)\b/g, src("test/routes-health.test.ts")),
     read: () => vitest(run(NODE, [VITEST, "run", "test/routes-health.test.ts", "--reporter=verbose"])) },
   reconcile: { declared: () => new Set(["RC5-RC6"]),
@@ -113,6 +117,16 @@ const PLANTS = [
   // ONE registered red set, {TT1, TT2-l, TT-run}, read by the two graders its rows live in (as S-JN-W and S-JN-R).
   { id: "S-TT", file: "scripts/verify-routes.ts", a: '  const hasTtl = (k: Listed) => typeof k.expiration === "number" && k.expiration > 0;', b: '  const hasTtl = (k: Listed) => false && typeof k.expiration === "number" && k.expiration > 0;', grade: "writer", want: ["TT1", "TT2-l"] },
   { id: "S-TT-R", file: "scripts/verify-routes.ts", a: '  const hasTtl = (k: Listed) => typeof k.expiration === "number" && k.expiration > 0;', b: '  const hasTtl = (k: Listed) => false && typeof k.expiration === "number" && k.expiration > 0;', grade: "runs", want: ["TT-run"] },
+  // F1 (the repair-missing registration, Amendment 3): S-RMp, the repair's puts skipped -- a two-line anchor, because the
+  // put line alone also occurs in restoreMain; S-RMx, RM2's still-absent check skipped. (S-RM itself is a removed KEY in
+  // a runtime fixture store, so it lives in RM9, with its removal proved applied first.)
+  { id: "S-RMp", file: "scripts/ingest-routes.ts", a: '  const puts = keys.map((k) => ({ key: k, value: newVal.get(k) as string }));\n  kvChunks("put", puts, env, tmp);', b: '  const puts = keys.map((k) => ({ key: k, value: newVal.get(k) as string }));\n  void kvChunks;', grade: "repair", want: ["RM9", "RM10", "RM8-ctl", "RM1a-ctl"] },
+  { id: "S-RMx", file: "scripts/ingest-routes.ts", a: "  if (present > 0 || gone > 0) {", b: "  if (false && (present > 0 || gone > 0)) {", grade: "repair", want: ["RM2"] },
+  // Amendment 4 (BK2s pinned at two writeBackup( calls, each with 2 arguments): S-BK2s tests the argument half (the
+  // repair's call gains a third argument); S-BK2n tests the count half (a third call with 2 arguments, never executed,
+  // so only a source scan can see it).
+  { id: "S-BK2s", file: "scripts/ingest-routes.ts", a: "  try { digest = writeBackup(args.backup as string, payload); }", b: "  try { digest = writeBackup(args.backup as string, payload, {}); }", grade: "guards", want: ["BK2s"] },
+  { id: "S-BK2n", file: "scripts/ingest-routes.ts", a: '  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);', b: '  void (() => writeBackup(args.backup as string, payload));\n  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);', grade: "guards", want: ["BK2s"] },
 ];
 
 // --only <id>: one plant, still after the full baseline (the reviewer's order: S-SW alone, then the whole driver).
