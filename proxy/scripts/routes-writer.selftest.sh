@@ -328,6 +328,21 @@ if [ "$rc" = 0 ] && has "$T/j6.out" "pending: stale, ignored" && j6_cmp "$T/j6.o
 grep -E '^plan: write 70; delete 25' "$T/j6.out" | sed 's/delete 25/delete 250/' > "$T/j6x.out"
 if [ -s "$T/j6x.out" ] && ! j6_cmp "$T/j6x.out"; then ok J6x; else bad J6x "J6's comparator accepted a plan line reading delete 250 (or no plan line to plant)"; fi
 
+# ---- N1a, N1-ctl (N1; _handoffs/uk-data/n1-journal-buffer-registration-20261201.md): a journal over 1 MiB is READ -----
+# readPending's execSync had no maxBuffer, so Node's 1 MiB default applied: a bigger journal threw, JN2 refused, and
+# every later run of every kind refused with it. 100,000 keys of ~13 B each is ~1.3 MB.
+bigpending() { # bigpending <n>: a CURRENT journal of n mirror-shaped keys that are in neither source
+  node -e 'const fs=require("fs"),c=require("crypto"),[S,n]=process.argv.slice(1); const s=JSON.parse(fs.readFileSync(S,"utf8"));
+const keys=Array.from({length:Number(n)},(_,i)=>`rt:QZ${String(i).padStart(5,"0")}`);
+s.staging["meta:routes-pending"]=JSON.stringify({v:1, since:c.createHash("sha256").update(s.staging["meta:routes"]).digest("hex"), keys});
+fs.writeFileSync(S, JSON.stringify(s));' "$T/s.json" "$1"
+}
+fresh; bigpending 100000; rc=$(run "$T/n1a.out" "${KL[@]}" --file "$F/new.tar.gz" --dry-run)
+if [ "$rc" = 0 ] && line_is "$T/n1a.out" "pending: 100000 key(s) from unsealed runs (rewrite 0, delete 100000)"; then ok N1a
+else bad N1a "exit $rc; JN2 $(has "$T/n1a.out" "(JN2)" && echo refused || echo "not named")"; fi
+fresh; bigpending 10; rc=$(run "$T/n1c.out" "${KL[@]}" --file "$F/new.tar.gz" --dry-run)
+if [ "$rc" = 0 ] && line_is "$T/n1c.out" "pending: 10 key(s) from unsealed runs (rewrite 0, delete 10)"; then ok N1-ctl; else bad N1-ctl "exit $rc"; fi
+
 # ---- J7 (2n): an OLD receipt is refused after a newer unsealed run (meta unchanged, so GR9 cannot see it) ---------------
 fresh; run "$T/j7a.out" "${KL[@]}" --file "$F/new.tar.gz" --no-seal --readback off --out-written "$T/j7w.json" --out-deleted "$T/j7d.json" > /dev/null
 rm -f "$T/j7r.json"; v7=$(vrun "$T/j7v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/j7w.json" --expect-absent "$T/j7d.json" --receipt "$T/j7r.json")
