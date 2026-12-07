@@ -213,6 +213,34 @@ if [ "$rc" = 0 ] && $CMP "$T/sn1.out" "sentinels: 1 leftover rt:ZZ sentinel key(
 from_written; rc=$(vrun "$T/sn0.out" "${V[@]}")
 if [ "$rc" = 0 ] && $CMP "$T/sn0.out" "sentinels: 0 leftover rt:ZZ sentinel key(s)"; then ok SN1-ctl; else bad SN1-ctl "exit $rc; the count line $(grep -c '^sentinels:' "$T/sn0.out") time(s)"; fi
 
+# ---- TT1-TTc (O3(a); _handoffs/uk-data/o3a-verify-ttl-registration-20261201.md with Amendment 1) ----------------------
+# A mirror-shaped key in the corpus that carries a TTL is a doomed row: the Worker's runtime cache put it over the mirror
+# (enrich.ts, resolveRoute), and it expires 24 h later. The verify FAILs on it, before any receipt. A TTL'd key outside
+# the corpus, or a bucketed one, is counted and never fails. Each control has a BEHAVIOUR half (-b: the exit and the
+# receipt, unchanged by this change) and a LINE half (-l: the new count line, compared whole).
+ttlmark() { # ttlmark <changed|key> [value]: mark a key as carrying a TTL in the fake (with a value, also put it there)
+  node -e '
+const fs=require("fs"), [S,E,which,val]=process.argv.slice(1);
+const s=JSON.parse(fs.readFileSync(S,"utf8")), e=JSON.parse(fs.readFileSync(E,"utf8"));
+const k = which === "changed" ? e.changedKeys[0] : which;
+if (val) s.staging[k] = val;
+s.__ttl ??= {}; s.__ttl.staging ??= {}; s.__ttl.staging[k] = 4102444800; fs.writeFileSync(S, JSON.stringify(s));
+' "$T/s.json" "$F/expect.json" "$1" "${2:-}"
+}
+receipt_yn() { [ -f "$1" ] && echo yes || echo no; }
+from_written; ttlmark changed; rm -f "$T/r.json"; rc=$(vrun "$T/tt1.out" "${V[@]}" --receipt "$T/r.json")
+if [ "$rc" = 1 ] && $CMP "$T/tt1.out" "ttl: mirror-shaped rt: keys with a TTL: 1 (in the corpus 1, outside it 0)" && [ ! -f "$T/r.json" ]; then ok TT1
+else bad TT1 "exit $rc, receipt $(receipt_yn "$T/r.json"), the ttl line $(grep -c '^ttl:' "$T/tt1.out") time(s)"; fi
+from_written; ttlmark rt:QZ00002 '{"o":"QQA","d":"QQB"}'; rm -f "$T/r.json"; rc=$(vrun "$T/tt2.out" "${V[@]}" --receipt "$T/r.json")
+if [ "$rc" = 0 ] && [ -f "$T/r.json" ]; then ok TT2-b; else bad TT2-b "exit $rc, receipt $(receipt_yn "$T/r.json")"; fi
+if $CMP "$T/tt2.out" "ttl: mirror-shaped rt: keys with a TTL: 1 (in the corpus 0, outside it 1)"; then ok TT2-l; else bad TT2-l "the ttl line $(grep -c '^ttl:' "$T/tt2.out") time(s)"; fi
+from_written; ttlmark rt:QZ00002:2 '{"o":"QQA","d":"QQB"}'; rm -f "$T/r.json"; rc=$(vrun "$T/tt3.out" "${V[@]}" --receipt "$T/r.json")
+if [ "$rc" = 0 ] && [ -f "$T/r.json" ]; then ok TT3-b; else bad TT3-b "exit $rc, receipt $(receipt_yn "$T/r.json")"; fi
+if $CMP "$T/tt3.out" "ttl: mirror-shaped rt: keys with a TTL: 0 (in the corpus 0, outside it 0)"; then ok TT3-l; else bad TT3-l "the ttl line $(grep -c '^ttl:' "$T/tt3.out") time(s)"; fi
+from_written; rm -f "$T/r.json"; rc=$(vrun "$T/ttc.out" "${V[@]}" --receipt "$T/r.json")
+if [ "$rc" = 0 ] && [ -f "$T/r.json" ]; then ok TTc-b; else bad TTc-b "exit $rc, receipt $(receipt_yn "$T/r.json")"; fi
+if $CMP "$T/ttc.out" "ttl: mirror-shaped rt: keys with a TTL: 0 (in the corpus 0, outside it 0)"; then ok TTc-l; else bad TTc-l "the ttl line $(grep -c '^ttl:' "$T/ttc.out") time(s)"; fi
+
 # ---- N5b (N5): an EMPTY written set says so, instead of skipping GR10m silently ----------------------------------------
 from_written; node -e 'const fs=require("fs"),[W,O]=process.argv.slice(1); const w=JSON.parse(fs.readFileSync(W,"utf8")); w.written={}; fs.writeFileSync(O, JSON.stringify(w));' "$T/w.json" "$T/w-empty.json"
 rc=$(vrun "$T/n5b.out" --env staging --file "$F/new.tar.gz" --check-values "$T/w-empty.json")
@@ -305,6 +333,21 @@ j6_cmp() { line_is "$1" "plan: write 70; delete 25; seal: never in-run (--seal-o
 if [ "$rc" = 0 ] && has "$T/j6.out" "pending: stale, ignored" && j6_cmp "$T/j6.out"; then ok J6; else bad J6 "exit $rc; the stale line $(has "$T/j6.out" "pending: stale, ignored" && echo printed || echo absent)"; fi
 grep -E '^plan: write 70; delete 25' "$T/j6.out" | sed 's/delete 25/delete 250/' > "$T/j6x.out"
 if [ -s "$T/j6x.out" ] && ! j6_cmp "$T/j6x.out"; then ok J6x; else bad J6x "J6's comparator accepted a plan line reading delete 250 (or no plan line to plant)"; fi
+
+# ---- N1a, N1-ctl (N1; _handoffs/uk-data/n1-journal-buffer-registration-20261201.md): a journal over 1 MiB is READ -----
+# readPending's execSync had no maxBuffer, so Node's 1 MiB default applied: a bigger journal threw, JN2 refused, and
+# every later run of every kind refused with it. 100,000 keys of ~13 B each is ~1.3 MB.
+bigpending() { # bigpending <n>: a CURRENT journal of n mirror-shaped keys that are in neither source
+  node -e 'const fs=require("fs"),c=require("crypto"),[S,n]=process.argv.slice(1); const s=JSON.parse(fs.readFileSync(S,"utf8"));
+const keys=Array.from({length:Number(n)},(_,i)=>`rt:QZ${String(i).padStart(5,"0")}`);
+s.staging["meta:routes-pending"]=JSON.stringify({v:1, since:c.createHash("sha256").update(s.staging["meta:routes"]).digest("hex"), keys});
+fs.writeFileSync(S, JSON.stringify(s));' "$T/s.json" "$1"
+}
+fresh; bigpending 100000; rc=$(run "$T/n1a.out" "${KL[@]}" --file "$F/new.tar.gz" --dry-run)
+if [ "$rc" = 0 ] && line_is "$T/n1a.out" "pending: 100000 key(s) from unsealed runs (rewrite 0, delete 100000)"; then ok N1a
+else bad N1a "exit $rc; JN2 $(has "$T/n1a.out" "(JN2)" && echo refused || echo "not named")"; fi
+fresh; bigpending 10; rc=$(run "$T/n1c.out" "${KL[@]}" --file "$F/new.tar.gz" --dry-run)
+if [ "$rc" = 0 ] && line_is "$T/n1c.out" "pending: 10 key(s) from unsealed runs (rewrite 0, delete 10)"; then ok N1-ctl; else bad N1-ctl "exit $rc"; fi
 
 # ---- J7 (2n): an OLD receipt is refused after a newer unsealed run (meta unchanged, so GR9 cannot see it) ---------------
 fresh; run "$T/j7a.out" "${KL[@]}" --file "$F/new.tar.gz" --no-seal --readback off --out-written "$T/j7w.json" --out-deleted "$T/j7d.json" > /dev/null

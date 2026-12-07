@@ -9,7 +9,8 @@
 //   strong    gain 0.45, mid 154: THE DEFAULT ("P1", the owner's look of 2026-11-25: "terrain: P1"). Level ground stores
 //             shade 180, so flat land sits (180 - 154) x 0.45 = +11.7 per channel above the land colour: brighter at
 //             rest than mid 180 was, with the same relief gain
-//   xstrong   gain 0.45, mid 128
+//   xstrong   gain 0.70, mid 154 (F2's look; the owner, 2026-11-29: "extra strong can be F2"): Strong's own baseline,
+//             more relief. Was gain 0.45, mid 128 until v20
 //
 // EXACT LOWERCASE MATCH ONLY. Anything else -- unset, "", "STRONG", "subtle " with a space, "loud" -- reads as Strong,
 // the default the owner chose. No published image ever wrote this key (DO2's search), so every board reads it unset.
@@ -47,7 +48,7 @@ inline Shading Of(Level l)
     switch (l) {
     case Level::Off: return Shading{false, 0.075, 128};   // Subtle's inputs, the layer cleared (see Shading)
     case Level::Subtle: return Shading{true, 0.075, 128};
-    case Level::Xstrong: return Shading{true, 0.45, 128};
+    case Level::Xstrong: return Shading{true, 0.70, 154};
     case Level::Strong: break;
     }
     return Shading{true, 0.45, 154};

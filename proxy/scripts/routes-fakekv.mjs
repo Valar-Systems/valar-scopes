@@ -14,6 +14,10 @@
 // `kv key get`. ROUTES_FAKEKV_GET_FAIL=<key> fails it as a rate limit (exit 1, "429 Too Many Requests"),
 // ROUTES_FAKEKV_GET_ABSENT=<key> answers the fake's own not-found (exit 1, "Value not found"), and
 // ROUTES_FAKEKV_GET_WRONG=<key> returns the stored value plus "#planted". bulk get is untouched by all three.
+// A key can carry a TTL (O3(a), the TTL'd rt: puts decision, 2026-12-01): the store's optional
+// "__ttl": { "<env>": { "<key>": <epoch> } } marks it, `kv key list` reports the mark as `expiration` (the real field,
+// seen on wrangler 4.35.0's listings), and a bulk put or bulk delete of the key removes the mark, as in real KV a put
+// without an expiration has none. Store-based, never an environment hook, so a re-put can clear it.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const STORE = process.env.ROUTES_FAKEKV_STORE;
@@ -24,6 +28,8 @@ const env = flag("env") ?? "top";
 const pos = argv.filter((x) => !x.startsWith("--"));
 const db = existsSync(STORE) ? JSON.parse(readFileSync(STORE, "utf8")) : {};
 const ns = (db[env] ??= {});
+const ttl = db.__ttl?.[env] ?? {}; // the TTL marks for this env; written back only through db.__ttl
+const unmark = (k) => { if (db.__ttl?.[env] && k in db.__ttl[env]) delete db.__ttl[env][k]; };
 const save = () => writeFileSync(STORE, JSON.stringify(db));
 const unq = (s) => s.replace(/^'(.*)'$/, "$1").replace(/^"(.*)"$/, "$1");
 
@@ -38,15 +44,16 @@ if (a === "key" && b === "get") {
   process.stdout.write(ns[k] + planted + (process.env.ROUTES_FAKEKV_GET_SUFFIX === "newline" ? "\n" : ""));
 } else if (a === "key" && b === "list") {
   const p = flag("prefix") ?? "";
-  process.stdout.write(JSON.stringify(Object.keys(ns).filter((k) => k.startsWith(p)).map((name) => ({ name }))));
+  process.stdout.write(JSON.stringify(Object.keys(ns).filter((k) => k.startsWith(p))
+    .map((name) => (typeof ttl[name] === "number" ? { name, expiration: ttl[name] } : { name }))));
 } else if (a === "bulk" && b === "put") {
   const pairs = JSON.parse(readFileSync(unq(target), "utf8"));
   const drop = Number(process.env.ROUTES_FAKEKV_DROP ?? 0);
-  pairs.forEach((p, i) => { if (!(drop > 0 && (i + 1) % drop === 0)) ns[p.key] = p.value; });
+  pairs.forEach((p, i) => { if (!(drop > 0 && (i + 1) % drop === 0)) { ns[p.key] = p.value; unmark(p.key); } });
   save();
   console.log("Success!");
 } else if (a === "bulk" && b === "delete") {
-  for (const k of JSON.parse(readFileSync(unq(target), "utf8"))) delete ns[k];
+  for (const k of JSON.parse(readFileSync(unq(target), "utf8"))) { delete ns[k]; unmark(k); }
   save();
   console.log("Success!");
 } else if (a === "bulk" && b === "get") {

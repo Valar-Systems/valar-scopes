@@ -82,6 +82,20 @@ fs.writeFileSync(S, JSON.stringify(s));' "$T/s.json"
   else bad RR6 "exit $rc; replayed: $(has "$T/rr6.out" "replaying the last change" && echo yes || echo no); after: $left"; fi
 else bad RR6 "no sealed store (RR1 failed)"; fi
 
+# ---- TT-run (O3(a); _handoffs/uk-data/o3a-verify-ttl-registration-20261201.md, Amendment 1) ---------------------------
+# K2 of the TTL'd rt: puts decision: the Worker's runtime cache puts a TTL'd value over a key this run just wrote. A
+# ONE-SHOT plant (a flag file) marks changedKeys[0] with a TTL after the FIRST write only. The first verify must FAIL
+# on it, the one repair re-puts the key (a put clears the mark, as in real KV), and the second verify passes and seals.
+cp "$T/store-kl.json" "$T/s.json"; rm -f "$T/tt-once"
+PLANT1="node -e 'const fs=require(\"fs\"),S=process.argv[1],E=process.argv[2],O=process.argv[3];if(fs.existsSync(O))process.exit(0);const s=JSON.parse(fs.readFileSync(S,\"utf8\")),e=JSON.parse(fs.readFileSync(E,\"utf8\"));s.__ttl??={};s.__ttl.staging??={};s.__ttl.staging[e.changedKeys[0]]=4102444800;fs.writeFileSync(S,JSON.stringify(s));fs.writeFileSync(O,\"1\");' '$T/s.json' '$F/expect.json' '$T/tt-once'"
+rc=$(run "$T/ttrun.out" ROUTES_RUN_PLANT="$PLANT1")
+mark=$(node -e 'const fs=require("fs"); const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8")), e=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
+process.stdout.write(typeof s.__ttl?.staging?.[e.changedKeys[0]] === "number" ? "marked" : "clear")' "$T/s.json" "$F/expect.json")
+reps=$(grep -c "verify FAILED: one repair" "$T/ttrun.out")
+if [ "$rc" = 0 ] && [ "$reps" = 1 ] && has "$T/ttrun.out" "routes-refresh: sealed staging at source 222222222222" && [ "$mark" = clear ] \
+  && [ -f "$T/tt-once" ]; then ok TT-run
+else bad TT-run "exit $rc; repairs $reps; the mark $mark; the plant ran: $([ -f "$T/tt-once" ] && echo yes || echo no)"; fi
+
 # ---- N5a (N5; _handoffs/uk-data/n5-n6-registrations-20261201.md): after a conversion, prevSourceCommit stays the last
 # REAL change's, so the next unchanged-source run replays that change and its verify checks something (GR10m runs) -----
 if [ -f "$T/sealed.json" ]; then
