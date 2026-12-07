@@ -319,8 +319,10 @@ const clone = (m: Map<string, Set<string>>) => new Map([...m].map(([k, v]) => [k
   } finally {
     fs.rmSync(D, { recursive: true, force: true });
   }
-  // BK2s (the reviewer's condition): ingest-routes.ts calls writeBackup( exactly once, with exactly two arguments, so
-  // the hook -- a function parameter only -- is never reached from a flag or an environment variable.
+  // BK2s (the reviewer's condition): every writeBackup( call in ingest-routes.ts passes exactly two arguments, so the
+  // hook -- a function parameter only -- is never reached from a flag or an environment variable. There are exactly two
+  // callers: keyLevelMain's backup for a writing run (2q), and repairMain's RM6 backup (F1, --repair-missing). The count
+  // is pinned at TWO on purpose: a third caller must edit this row, visibly, and say why (Amendment 4, 2026-12-01).
   const src = fs.readFileSync("scripts/ingest-routes.ts", "utf8");
   const calls: string[] = [];
   for (let at = src.indexOf("writeBackup("); at >= 0; at = src.indexOf("writeBackup(", at + 1)) {
@@ -333,7 +335,7 @@ const clone = (m: Map<string, Set<string>>) => new Map([...m].map(([k, v]) => [k
     }
     calls.push(String(commas + 1));
   }
-  row("BK2s", calls.length === 1 && calls[0] === "2", `writeBackup( calls in ingest-routes.ts: ${calls.length}, argument counts [${calls.join(", ")}] (want exactly one call with 2)`);
+  row("BK2s", calls.length === 2 && calls.every((c) => c === "2"), `writeBackup( calls in ingest-routes.ts: ${calls.length}, argument counts [${calls.join(", ")}] (want exactly two calls, each with 2: the key-level write and the repair)`);
 }
 
 // ---- BK0g, BK0e, BK0n, BK0s, RO1 (2r items 5 and 2) ---------------------------------------------------------------

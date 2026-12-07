@@ -158,6 +158,12 @@ jobs:
       - name: the routes-refresh run, end to end (selftest, fake KV)
         if: matrix.worker == 'proxy'
         run: bash scripts/routes-run.selftest.sh
+      # F1 (the TTL'd rt: puts decision, 2026-12-01): the attended --repair-missing mode and the verify's --out-missing.
+      # The mode refuses inside GitHub Actions (RM7), so the selftest runs every child with GITHUB_ACTIONS and
+      # GITHUB_EVENT_NAME unset, and only RM7's own calls set them.
+      - name: the attended route repair and the verify's --out-missing (selftest, fake KV)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/routes-repair.selftest.sh
 
       # /healthz's build stamp, the TOP-LEVEL "commit" only (docs/healthz-commit-read.md), as confirm-deploy.sh,
       # smoke-prod.sh and tools/wx/r12_prod.sh read it through one helper: rows HC1-HC5, CD1-CD2, SM1-SM5, R12 and
