@@ -2496,6 +2496,28 @@ fi
 )
 note_block $? "BodyCap"
 
+# The screen-speed switch's pure part (include/DispSpeed.h; the owner, 2026-11-28: "switch: in v20", "default: auto"):
+# the key's value -> the boot clock (an unreadable value boots STANDARD, never fast), the save (a change reboots once;
+# the same value, and a never-saved board's first save of "auto", do not; a value outside the three is refused) and the
+# page's shown value (test_disp_speed.cpp, 18 named rows). Its plants: python -I test/host/sabotage_disp_speed.py
+echo
+echo "== DispSpeed =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_disp_speed.cpp" -o "$OUT/test_disp_speed.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the screen-speed switch test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_disp_speed.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the screen-speed switch test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "DispSpeed"
+
 # The Blipscope's map draw, step B (docs/blipscope-map-client-steps.md): check_map_draw.py holds CD4 (CB10's refusal is
 # present wherever a draw region is, and BLIPSCOPE_MAP_STEP_C is defined nowhere but step C's header); CD1-CD3 join it
 # with the draw files. Its sabotages: python -I test/host/sabotage_map_draw.py (run by the driver blocks below).

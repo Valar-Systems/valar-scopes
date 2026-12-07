@@ -161,6 +161,8 @@ interface Args {
   replay: boolean;
   backup?: string;    // 2q: the file a writing run saves every touched key's pre-run value to, before any write
   restore?: string;   // 2q: the undo, from such a file
+  repairMissing?: string;  // F1: the verify's --out-missing list, for the attended --repair-missing
+  maxRepairs?: number;     // F1, Q3: an override of the 1,000-key cap that must EQUAL the listed count
   seen: string[];     // 2r item 7a: every flag token passed, so --restore can refuse any it does not take
 }
 
@@ -230,6 +232,8 @@ function parseArgs(argv: string[]): Args {
     else if (argv[i] === "--replay") a.replay = true;
     else if (argv[i] === "--backup") a.backup = val("--backup");
     else if (argv[i] === "--restore") a.restore = val("--restore");
+    else if (argv[i] === "--repair-missing") a.repairMissing = val("--repair-missing");
+    else if (argv[i] === "--max-repairs") a.maxRepairs = countArg("--max-repairs", val("--max-repairs"));
     else {
       // N7 (the re-review, 2q): an argument the writer does not know is REFUSED, never ignored -- a hand-typed --dryrun
       // would otherwise run for real. Only a flag-shaped token is named; anything else could be a pasted value.
@@ -689,6 +693,118 @@ function restoreMain(args: Args) {
 }
 
 /**
+ * --repair-missing <file> (F1; _handoffs/uk-data/repair-missing-registration-20261201.md with its rulings and
+ * Amendment 1): re-put, from the SEALED snapshot, exactly the route keys a verify listed with --out-missing -- the
+ * missing ones, and the TTL'd corpus keys (Q1) -- and nothing else. A hole in a sealed mirror has no other way back: the
+ * weekly run's one repair re-runs the same write, which covers only the diff and the journal. Attended only, each use on
+ * the owner's word. It never deletes, and never touches meta:routes or the journal: the values it puts are the sealed
+ * meta's own claim. Every refusal leaves the store byte-identical, and the backup lets --restore undo a repair.
+ */
+const REPAIR_CAP = 1000;
+const REPAIR_MAX_AGE_MIN = 60;
+function repairMain(args: Args) {
+  const env = args.env as string;
+  // RM0: alone means alone -- only these flags, never one ignored
+  const allowed = new Set(["--key-level", "--env", "--file", "--repair-missing", "--backup", "--out-written", "--max-repairs"]);
+  const extra = args.seen.filter((f) => f.startsWith("--") && !allowed.has(f));
+  if (extra.length > 0) {
+    refuse(2, `REFUSING (RM0): --repair-missing runs with --key-level, --env, --file, --backup, --out-written and --max-repairs only; also given: ${[...new Set(extra)].join(" ")}. Nothing done.`);
+  }
+  // RM7: attended only. GitHub Actions sets these for every job, the routes-refresh job included; an attended shell does not.
+  if (process.env.GITHUB_ACTIONS === "true" || (process.env.GITHUB_EVENT_NAME ?? "") !== "") {
+    refuse(2, "REFUSING (RM7): --repair-missing is attended only, never inside GitHub Actions. Nothing done.");
+  }
+  // RM6: the backup is required, so a repair can be undone with --restore (BK0 has already checked its path)
+  if (args.backup === undefined) refuse(2, "REFUSING (RM6): --repair-missing needs --backup <file outside every git tree>. Nothing done.");
+  if (!args.file) refuse(2, "REFUSING (RM5): --repair-missing needs --file <the sealed source>. Nothing done.");
+  // RM1: the list is a v1 --out-missing file for this environment, and fresh (Q2: 60 minutes, the age named)
+  type RepairList = { v?: unknown; env?: unknown; sourceCommit?: unknown; metaSha256?: unknown; checkedAt?: unknown; missing?: unknown; ttl?: unknown };
+  const readList = (p: string): RepairList | null => {
+    try { return JSON.parse(readFileSync(p, "utf8")) as RepairList; } catch { return null; } // refused below
+  };
+  const j = readList(args.repairMissing as string);
+  const strs = (x: unknown): x is string[] => Array.isArray(x) && x.every((k) => typeof k === "string");
+  if (!j || j.v !== 1 || j.env !== env || typeof j.sourceCommit !== "string" || typeof j.metaSha256 !== "string"
+    || typeof j.checkedAt !== "string" || !Number.isFinite(Date.parse(j.checkedAt)) || !strs(j.missing) || !strs(j.ttl)) {
+    refuse(2, "REFUSING (RM1): the list is not a v1 --out-missing file for this environment. Nothing done.");
+  }
+  const list = j as { sourceCommit: string; metaSha256: string; checkedAt: string; missing: string[]; ttl: string[] };
+  const ageMin = Math.floor((Date.now() - Date.parse(list.checkedAt)) / 60000);
+  if (ageMin > REPAIR_MAX_AGE_MIN) {
+    refuse(2, `REFUSING (RM1): the list is ${ageMin} minute(s) old; a list older than ${REPAIR_MAX_AGE_MIN} minutes is refused. Make it again with the verify's --out-missing. Nothing done.`);
+  }
+  const keys = [...list.missing, ...list.ttl];
+  if (keys.length === 0) refuse(2, "REFUSING (RM1): the list names no key, so there is nothing to repair. Nothing done.");
+  // RM8 (Q3): the cap of 1,000, and an override that EQUALS the listed count -- the person names exactly how many keys
+  // they repair, never a bound
+  if (args.maxRepairs !== undefined && args.maxRepairs !== keys.length) {
+    refuse(2, `REFUSING (RM8): --max-repairs must equal the listed count (${keys.length}); it names exactly how many keys are repaired, never a bound. Nothing done.`);
+  }
+  if (keys.length > REPAIR_CAP && args.maxRepairs === undefined) {
+    refuse(2, `REFUSING (RM8): ${keys.length} listed key(s) is over the cap of ${REPAIR_CAP}; pass --max-repairs ${keys.length} to name the count. Nothing done.`);
+  }
+  if (args.maxRepairs !== undefined) console.log(`max-repairs: ${args.maxRepairs} (override, = listed)`);
+  // RM3: mirror route keys only, and never a sentinel
+  const badShape = keys.filter((k) => !G.MIRROR_KEY.test(k) || SENTINEL_KEY.test(k)).length;
+  if (badShape > 0) refuse(2, `REFUSING (RM3): ${badShape} listed key(s) are not mirror route keys. Nothing done.`);
+  // RM5: --file is the sealed snapshot: meta is key-level, its sourceCommit is --file's, and every shard hash is equal
+  const nw = parseSource(args.file as string, tmpDir("routes-rm-"), "new: ");
+  const m = readMeta(env);
+  if (m.kind === "absent") refuse(2, "REFUSING (RM5): no meta:routes, so nothing is sealed to repair from. Nothing done.");
+  const { meta, raw } = m as { kind: "ok"; meta: Meta; raw: string };
+  const names = new Set([...Object.keys(meta.shards), ...nw.shards.keys()]);
+  let eq = 0;
+  for (const n of names) if ((meta.shards[n] ?? "").split(":")[0] === nw.shards.get(n)?.hash) eq++;
+  if (meta.mode !== "key-level" || meta.sourceCommit !== nw.commit || eq !== names.size) {
+    refuse(2, `REFUSING (RM5): --file is not the source meta:routes was sealed from (${eq}/${names.size} shard hashes equal). Nothing done.`);
+  }
+  // RM11 (Amendment 1): no repair while an unsealed run's writes are pending -- the sealed snapshot is then not the
+  // store's whole claim. A STALE journal is ignored, as everywhere.
+  const pend = readPending(env, raw);
+  if (pend.kind === "current") {
+    refuse(2, `REFUSING (RM11): ${META_PENDING_KEY} holds ${pend.keys.length} key(s) from an unsealed run; seal it, or let the next run converge it, before any repair. Nothing done.`);
+  }
+  // RM1, the store half: the list was made against THIS meta, from the source it names
+  if (list.sourceCommit !== nw.commit || list.metaSha256 !== sha256Text(raw)) {
+    refuse(2, "REFUSING (RM1): the list was made against another meta:routes, so it does not describe this store. Nothing done.");
+  }
+  // RM4: every listed key is in the sealed corpus, so it has a value to put back
+  const newVal = new Map([...nw.shards.values()].flatMap((s) => s.pairs));
+  const notCorpus = keys.filter((k) => !newVal.has(k)).length;
+  if (notCorpus > 0) refuse(2, `REFUSING (RM4): ${notCorpus} listed key(s) are not in the sealed corpus. Nothing done.`);
+  // RM2: a "missing" key must still be absent, and a "ttl" key present -- read now, through the verify's own reader
+  const tmp = tmpDir("routes-rmw-");
+  let got = new Map<string, string | null>();
+  try { got = bulkGet([...keys, META_KEY, META_PENDING_KEY], env, tmp, KV_CLI); }
+  catch { refuse(1, "REFUSING (RM2): the read of the listed keys failed. Nothing done."); }
+  const present = list.missing.filter((k) => got.get(k) !== null).length;
+  const gone = list.ttl.filter((k) => typeof got.get(k) !== "string").length;
+  if (present > 0 || gone > 0) {
+    refuse(2, `REFUSING (RM2): ${present} "missing" key(s) are present and ${gone} "ttl" key(s) are absent now, so the list does not describe this store. Nothing done.`);
+  }
+  // PFX1 over every key; then the backup (2q's format, so --restore can undo this repair); then the puts
+  if (keys.some((k) => !pfxOk(k))) refuse(1, "REFUSING (PFX1): a listed key is outside the route prefix. Nothing done.");
+  const payload: BackupPayload = {
+    v: 1, env, runId: `repair-${randomBytes(6).toString("hex")}`, source: nw.commit,
+    prevSource: typeof meta.prevSourceCommit === "string" ? meta.prevSourceCommit : "", sentinel: null, meta: raw,
+    journal: got.get(META_PENDING_KEY) ?? null, keys: Object.fromEntries(keys.map((k) => [k, got.get(k) ?? null])),
+  };
+  let digest = "";
+  try { digest = writeBackup(args.backup as string, payload); }
+  catch (e) { refuse(1, e instanceof Error ? e.message : "REFUSING (BK2): the backup could not be written. Nothing written to KV."); }
+  console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);
+  const puts = keys.map((k) => ({ key: k, value: newVal.get(k) as string }));
+  kvChunks("put", puts, env, tmp);
+  const back = bulkGet(keys, env, tmp, KV_CLI);
+  const same = keys.filter((k) => back.get(k) === newVal.get(k)).length;
+  if (args.outWritten) {
+    writeFileSync(args.outWritten, JSON.stringify({ v: 1, env, mode: "repair", sourceCommit: nw.commit, written: Object.fromEntries(puts.map((p) => [p.key, p.value])) }));
+  }
+  console.log(`repair-missing: re-put ${keys.length} key(s) (missing ${list.missing.length}, ttl ${list.ttl.length}) from the sealed snapshot ${nw.commit.slice(0, 12)}; read back ${same}/${keys.length} byte-identical`);
+  if (same !== keys.length) refuse(1, `REFUSING (RM9): ${keys.length - same} repaired key(s) did not read back byte-identical. Verify, and do not repair again without a ruling.`);
+}
+
+/**
  * --seal-only: write meta:routes and nothing else, and only on a verify receipt for THIS source, THIS environment and
  * the meta the run was built against (GR9). The manifest comes from the source, so the next run can prove it.
  */
@@ -782,6 +898,11 @@ async function keyLevelMain(args: Args) {
     const why = backupPathRefusal(args.backup);
     if (why) refuse(2, `REFUSING (BK0): ${why}. A backup is private and is never written over. Nothing done.`);
   }
+  // F1: --max-repairs belongs to --repair-missing and is refused anywhere else, never ignored (RM0)
+  if (args.maxRepairs !== undefined && args.repairMissing === undefined) {
+    refuse(2, "REFUSING (RM0): --max-repairs belongs to --repair-missing. Nothing done.");
+  }
+  if (args.repairMissing !== undefined) return repairMain(args);
   if (args.restore !== undefined) return restoreMain(args);
   if (args.sealOnly) return sealOnlyMain(args);
   if (args.replay) return replayMain(args);
@@ -1079,8 +1200,9 @@ async function main() {
   const keyLevelOnly = args.noSeal || args.prev || args.prevAlso || args.prevManifest || args.receipt || args.readback === "off"
     || args.maxDeletes !== undefined || args.allowShards.length > 0 || args.allowRemoved.length > 0
     || args.outWritten || args.outDeleted || args.sourceDate !== undefined || args.replay
-    || args.backup !== undefined || args.restore !== undefined;
-  if (keyLevelOnly) refuse(2, "REFUSING: --no-seal, --prev, --prev-also, --prev-manifest, --receipt, --readback, --out-written, --out-deleted, --source-date, --replay, --backup, --restore and the overrides belong to --key-level.");
+    || args.backup !== undefined || args.restore !== undefined
+    || args.repairMissing !== undefined || args.maxRepairs !== undefined;
+  if (keyLevelOnly) refuse(2, "REFUSING: --no-seal, --prev, --prev-also, --prev-manifest, --receipt, --readback, --out-written, --out-deleted, --source-date, --replay, --backup, --restore, --repair-missing, --max-repairs and the overrides belong to --key-level.");
   if (!args.dryRun && !args.env) {
     console.error("refusing to run: pass --env <staging|production> or --dry-run");
     process.exit(2);
