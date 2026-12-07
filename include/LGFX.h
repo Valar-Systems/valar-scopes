@@ -362,8 +362,9 @@ public:
     // the variant's BLIPSCOPE_DISP_FREQ_WRITE; SetBusWriteHz() replaces it and must run BEFORE init() -- Bus_SPI::config()
     // stores the value and resets its divider cache, so the next transaction derives the divider from it. BusWriteHz()
     // reads the clock back FROM THE BUS CONFIG, not from a macro, so the boot line reports what the bus was given. The
-    // ST7701 drives an RGB bus through esp_lcd with no SPI write clock: it reads 0 and cannot be set.
-#if defined(BLIPSCOPE_PANEL_ST7701)
+    // ST7701 drives an RGB bus through esp_lcd, and the 4-inch's JD9365 a MIPI-DSI bus (Bus_DSI's config has no
+    // freq_write), neither with an SPI write clock: they read 0 and cannot be set.
+#if defined(BLIPSCOPE_PANEL_ST7701) || defined(BLIPSCOPE_PANEL_JD9365)
     uint32_t BusWriteHz() const { return 0; }
 #else
     uint32_t BusWriteHz() const { return _bus.config().freq_write; }
