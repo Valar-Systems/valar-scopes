@@ -45,7 +45,7 @@ const BASE: Readonly<Record<string, Readonly<Record<string, Shape>>>> = {
 };
 
 /** The lines the screen DROPS on purpose, by name: JSON lines by their evt, text lines by their first word. */
-export const LOG_DROP = { json: ["enrich_gap", "req"], text: ["route_stale"] } as const;
+export const LOG_DROP = { json: ["enrich_gap", "req", "santa"], text: ["route_stale"] } as const;
 
 /** A replacement line's `from`: an evt this file names, "text" for a line that is not JSON, else "other". */
 export const DROP_FROM: ReadonlySet<string> = new Set([...Object.keys(BASE), "screen_log_dropped", ...LOG_DROP.json, "text", "other"]);
