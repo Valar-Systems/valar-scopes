@@ -257,6 +257,7 @@ export const SHAREALIKE_NOTE =
   "the same licence as its original, named on its line.";
 /** The per-row ShareAlike clause, followed on each BY-SA row by that row's own licence. */
 export const SHAREALIKE_CLAUSE = "this adapted image is available under the same licence,";
+export const HIDE_AN_AIRCRAFT = "Asking us not to show an aircraft. If you own or operate an aircraft and would rather it not appear on our website, email support@valarsystems.com with its registration. We add it to our block list, and it is then removed from the website entirely. Aircraft in the FAA's LADD or PIA programs already appear by type only, with no registration or operator. A block does not hide an aircraft on Blipscope devices that people own: those devices show what the community networks report, and a device on its own receiver shows whatever that receiver hears.";
 
 // Render the attribution page from the manifest. Satisfies CC-BY / CC-BY-SA /
 // OGL attribution in one place and courtesy-credits the PD shots. Pure string
@@ -308,7 +309,7 @@ licensed under <a href="https://opendatacommons.org/licenses/by/1-0/" rel="noope
 released into the public domain under <a href="https://creativecommons.org/publicdomain/zero/1.0/" rel="noopener">CC0 1.0</a>.</li>
 <li>Weather radar derived from NOAA MRMS data. Not endorsed by NOAA.</li>
 <li>Weather radar outside the US: EUMETNET OPERA CIRRUS maximum-reflectivity composite, created by Meteo France, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Reprojected to a 0.01&deg; grid and binned to 5 dBZ steps by Valar Systems. Not endorsed by EUMETNET.</li>
-<li>Basemap water, rivers, roads, places and summits from the U.S. Census Bureau's TIGER/Line 2024, the 2025 Census
+<li>Basemap water, rivers, roads, places and summits from the U.S. Census Bureau's TIGER/Line 2024 (TIGER/Line 2025 for six counties' water or river files), the 2025 Census
 Gazetteer and SUB-EST2024, and USGS GNIS Domestic Names: works of the United States government.</li>
 <li>Basemap terrain from AWS Terrain Tiles (Terrarium, zoom 9).</li>
 ${TERRAIN_CREDITS.map((t) => `<li>${esc(t)}</li>`).join("\n")}
@@ -317,12 +318,13 @@ ${TERRAIN_CREDITS.map((t) => `<li>${esc(t)}</li>`).join("\n")}
 <p class="note">Both aircraft-data sources are credited here permanently, regardless of
 which served any given response. We sponsor adsb.fi and adsb.lol: the data is theirs and
 volunteers pay for it.</p>
+<p id="hide-an-aircraft">${HIDE_AN_AIRCRAFT}</p>
 <h2>Photo credits</h2>
 <p class="note">Aircraft images are sourced from
 <a href="https://commons.wikimedia.org" rel="noopener">Wikimedia Commons</a> and shown on
 Blipscope devices in cloud mode. Public-domain
 images are credited as a courtesy; CC BY, CC BY-SA, and OGL images are attributed as
-their licenses require. Images are resized for the device display.</p>
+their licenses require. Images are resized for the device display; camera location and serial metadata are removed.</p>
 <p class="note">${esc(SHAREALIKE_NOTE)}</p>
 <ul>
 ${rows}

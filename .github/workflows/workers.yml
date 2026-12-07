@@ -22,6 +22,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   # The published photo manifest and the repo's manifest.json must name the same
   # photos. On 2026-09-16 they did not: the repo said 237, production said 238,
@@ -38,6 +41,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # The KV gets go through proxy/scripts/wrangler-run.mjs (docs/wrangler-run.md), which runs the LOCKFILE's
+      # wrangler. `npx wrangler` here used to download whatever wrangler was latest.
+      - name: install the proxy's wrangler (the lockfile's)
+        working-directory: proxy
+        run: npm ci
       # SKIPPED LOUDLY, NEVER SILENTLY, when the token is absent -- a PR from a
       # fork gets no secrets, and a check that quietly passes in that case is
       # worse than one that is not there, because the green is read as an answer.
@@ -88,8 +96,9 @@ jobs:
       # "Use my location" (docs/RELEASE-v15.md §5): no request the helper page makes
       # carries the position, watched on the wire in headless Chrome. The selftest
       # plants a beacon and an image leak (both must be caught with the CSP removed;
-      # the image must be blocked with it on) and removes the location override (the
-      # anchor must report BLIND, never pass). No Chrome = BLIND = red.
+      # the image must be blocked with it on), and has Chrome answer "position unavailable"
+      # (the anchor must report BLIND, never pass). A slow answer (S1) must still be graded,
+      # and every case prints its phase times. No Chrome = BLIND = red.
       - name: The locate page sends no request carrying the position (selftest)
         if: matrix.worker == 'proxy'
         run: node scripts/check-locate-page.mjs --selftest
@@ -110,11 +119,45 @@ jobs:
         if: matrix.worker == 'proxy'
         run: bash scripts/wx-products-lines.selftest.sh
 
+      # smoke-prod.sh's site-feed malformed-flags line (P-MF5s): whole outputs for a count of 0 (no WARN), above 0
+      # (WARN), unavailable, a body with no sitefeed block and an empty body; return 0 everywhere; and a plant (the WARN
+      # condition removed) that must change exactly the above-0 case.
+      - name: smoke's site-feed malformed-flags line (selftest)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/sitefeed-line.selftest.sh
+
       # smoke-prod.sh's /basemap verdict (docs/basemap-deploy.md, Q5): seven canned answers, the whole verdict list
       # compared, and a sabotage (the validate() call skipped) that must turn exactly the kCrc case.
       - name: smoke's /basemap verdict (selftest)
         if: matrix.worker == 'proxy'
         run: bash scripts/basemap-verdict.selftest.sh
+
+      # SV1-SV6 (docs/route-mirror-age.md, section 3): the route mirror's age verdict, warn and fail mode, whole lines.
+      - name: smoke's routes mirror age verdict (selftest)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/routes-age-verdict.selftest.sh
+
+      # smoke-prod.sh section 2c, enrich on a fixed hex: eleven canned answers with the whole case list compared, no op
+      # value in the output, and three plants (the control's NOT FOUND check dropped, op printed, the hex shape check
+      # removed), each proven applied and turning exactly its registered cases.
+      - name: smoke's fixed-hex enrich verdict (selftest)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/enrich-fixed-verdict.selftest.sh
+
+      # W7 (docs/route-weekly-code.md): the weekly route refresh's rows, all through the FAKE KV (no network, no real
+      # namespace). FK1 refuses the fake wherever a real credential is in reach; this job holds none, so they run here.
+      - name: the route refresh's guards, FK1, TK1, SC2 and SC4 (selftest)
+        if: matrix.worker == 'proxy'
+        run: npx --no-install tsx scripts/routes-guards.selftest.mts
+      - name: the route refresh's freeze, as the workflow sees it (selftest)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/routes-freeze.selftest.sh
+      - name: the key-level writer, verify, seal and replay (selftest, fake KV)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/routes-writer.selftest.sh
+      - name: the routes-refresh run, end to end (selftest, fake KV)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/routes-run.selftest.sh
 
       # /healthz's build stamp, the TOP-LEVEL "commit" only (docs/healthz-commit-read.md), as confirm-deploy.sh,
       # smoke-prod.sh and tools/wx/r12_prod.sh read it through one helper: rows HC1-HC5, CD1-CD2, SM1-SM5, R12 and
@@ -138,6 +181,42 @@ jobs:
         if: matrix.worker == 'proxy'
         run: node scripts/check-wx-plant.mjs --selftest
 
+      # The screen service's checks (its registration, accepted 2026-11-25), in plain Node: P-F1 parity (the boards'
+      # route table read from src/index.ts against src/screen/map.ts), P-F3 (the release URL against the firmware's
+      # own, an integer-only version parser, a memo that fails closed), P-F2 and P-T2 (the release and tier gates as
+      # truth tables), P-O1..P-O4 (the logs: 10% in production, each env's LOGS_RATE equal to its sampling, the
+      # full-logs env at 1.0, the counter bound in every env) and P-W (the logs watch is scheduled exactly when
+      # production has a route). The selftest makes each check fail on a temp copy first; then the real check runs.
+      - name: The screen service's checks (selftest, then the real check)
+        if: matrix.worker == 'proxy'
+        run: npx --no-install tsx scripts/check-screen.ts --selftest && npx --no-install tsx scripts/check-screen.ts
+
+      # P-B2, read from `wrangler deploy --dry-run`: nothing of the screen service rides the boards' bundle (anchored
+      # on the boards' own "enrich_gap", controlled by the screen bundle carrying its marker exactly once). The
+      # selftest re-exports the screen worker from the boards' entry, which must FAIL. Dry-runs only; no credentials.
+      - name: The screen service stays out of the boards' bundle (selftest)
+        if: matrix.worker == 'proxy'
+        run: node scripts/check-screen-bundle.mjs --selftest
+
+      # The screen service's logs (its phase-1 registration, R5 and R4; docs/screen-logs-runbook.md). The full-logs
+      # watch's verdict on canned /health bodies (P-V), then Vs, a copy comparing `until` the wrong way, must flip
+      # exactly its two cases. The pre-deploy check: P-U's --until rules on a fixed clock, then Us (the 24 h cap
+      # removed) must flip exactly +25 h; and P-M2/P-S on each env's own dry-run bundle, then Ss (an unstamped bundle)
+      # and Ms (the counter's write stripped) must each refuse. Dry-runs only; no credentials.
+      - name: The screen service's logs watch verdict (selftest)
+        if: matrix.worker == 'proxy'
+        run: node scripts/screen-logs-verdict.mjs --selftest
+      - name: The screen service's pre-deploy check (selftests)
+        if: matrix.worker == 'proxy'
+        run: node scripts/screen-deploy-check.mjs --selftest-until && node scripts/screen-deploy-check.mjs --selftest-bundles
+      # deploy.sh's argument rules (map-server's F2-F6 on #811): on every path but --screen NOTHING may follow the
+      # environment, refused as usage, never silently dropped (`staging --dry-run` would otherwise deploy for real);
+      # --screen alone takes --until. check-deploy-args.sh's rows run with an empty claims folder (nothing past the
+      # claim runs); then its sabotages, each on a copy of deploy.sh, must turn exactly their registered rows red.
+      - name: deploy.sh refuses anything after the environment off --screen (check-deploy-args.sh's rows, then its sabotages)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/check-deploy-args.sh && bash scripts/check-deploy-args.sh --sabotage
+
       # The test identity (docs/test-identity.md), which replaced the blip-creds wrapper. The mint script against a
       # local stub of the provision route (TM1, TM1s, TM-R, and S-TMPRINT, a copy that prints the key, which the output
       # scan must catch); EXAMPLE values only. Under tsx, because it imports the Worker's own deviceIdFromMac.
@@ -149,6 +228,11 @@ jobs:
       - name: The checks run only as the test identity (selftest)
         if: ${{ !cancelled() && matrix.worker == 'proxy' }}
         run: npx tsx scripts/test-identity.selftest.mts
+      # The device label (docs/workers-logs-invocation-off.md, section 8): the helper reads one id from stdin and prints
+      # only its label (H1-H6), and S-DLECHO, a copy that echoes its input, must be caught. EXAMPLE ids only.
+      - name: The device label helper (selftest)
+        if: ${{ !cancelled() && matrix.worker == 'proxy' }}
+        run: npx tsx scripts/device-label.selftest.mts
       # TX2 and S-TXRECON: reconcile-fleet.py leaves the test identity out of "KV ONLY" (a fixture; no KV touched).
       - name: reconcile-fleet leaves the test identity out (selftest)
         if: ${{ !cancelled() && matrix.worker == 'proxy' }}
@@ -231,6 +315,48 @@ jobs:
         run: npm run typecheck:scripts
 
       - run: npm test
+
+      # The basemap sabotage driver's kept-evidence rule (docs/basemap-sabotage-keep.md): a run it cannot grade as
+      # predicted keeps its vitest JSON, stdout and stderr and names the dir on its line; a run graded as predicted keeps
+      # nothing. Both directions on the real Workers pool: S-VCRC against a wrong expect must keep, against its true
+      # expect must not. The whole driver stays local (about an hour); this is the part that must not silently regress.
+      - name: the sabotage driver keeps a failed run's evidence (selftest)
+        if: matrix.worker == 'proxy'
+        run: node scripts/sabotage-basemap.mjs --selftest-keep
+
+      # The support page's links to our own site, read OUT OF pages/support.html, must answer 200, and a linked page
+      # must carry the page's own "frozen on <date>" phrase. A control URL on the same site must answer first, so an
+      # unreachable site reads BLIND, never as a dead link. The selftest runs on every PR. The LIVE check runs only
+      # when this change touches a file that carries, embeds or checks those links (the script's SCOPE); otherwise it
+      # prints "skipped: no link-bearing change", and an empty diff or a scope file missing from the tree reads BLIND,
+      # never a skip. "This change" is measured from the base the tested tree was built on:
+      #   - on a pull_request, the test merge commit's FIRST PARENT (the script reads it from the commit itself);
+      #   - on a push, the event's `before`.
+      # NOT the PR's recorded base.sha: it can predate the merge being tested, and a diff from it carries main's own
+      # files into the PR (#836 recorded 27b51243b564, merged onto 3bd9d536aa13). With that, a site outage cannot turn
+      # an unrelated proxy PR red. smoke-prod.sh prints the same live line at deploy time, as information. Kept LAST
+      # among the proxy steps: a red here hides no other step's result.
+      - name: the support page's links answer and match (selftest)
+        if: matrix.worker == 'proxy'
+        run: node scripts/check-support-links.mjs --selftest
+      - name: the support page's links answer and match (live, on a link-bearing change)
+        if: matrix.worker == 'proxy'
+        env:
+          EVENT: ${{ github.event_name }}
+          RECORDED_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            node scripts/check-support-links.mjs --changed-since-merge --recorded "$RECORDED_BASE"
+          else
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+            node scripts/check-support-links.mjs --changed-since "$BEFORE"
+          fi
+      # The support page's text against the repo's own file (scripts/check-support-text.mjs): its cases graded here, with
+      # no network. The live check runs from smoke-prod.sh at deploy time, given the commit production ran before.
+      - name: the support page's text matches the repo (selftest)
+        if: matrix.worker == 'proxy'
+        run: node scripts/check-support-text.mjs --selftest
 
       # Every SQL statement the dashboard can issue, run against the LIVE Analytics
       # Engine endpoint. vitest never executes the SQL, and two defects reached the

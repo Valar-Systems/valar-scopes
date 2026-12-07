@@ -99,10 +99,14 @@ if [ "$MODE" = "selftest" ]; then
   T="$(mktemp -d)"; st=0
   # The capture ends at the power cut by design (ruling, 2026-10-08): steps 5-6 and the boot
   # count come from the graders' result files, not from serial lines after the cut.
+  # Line 2 is the backlog (an earlier boot's banner, handed over on the open); the factory reset's reboot comes after
+  # the backlog-ends marker, with the ROM's rst:0x line before its banner.
   base() { cat <<'L'
 10:00:00 [capture] attached to COM18 (pyserial, one open)
-10:00:01 [build] env=blipscope-s3-128 fw=v17 features=cloud
+10:00:00 [build] env=blipscope-s3-128 fw=v17 features=cloud
+10:00:01 [capture] backlog ends: 1 line(s) before the first 0.5 s of silence
 10:00:02 [reset] tier=factory cleared=wifi,wifi-fast,config,logbook preserved=cloud-key-fac
+10:00:05 rst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)
 10:00:05 [build] env=blipscope-s3-128 fw=v17 features=cloud
 10:00:05 [boot] reset reason=SW
 10:00:10 [WiFi] CONNECTED  IP=192.0.2.10  RSSI=-50 dBm
@@ -113,10 +117,10 @@ if [ "$MODE" = "selftest" ]; then
 10:04:00 [capture] port dropped (SerialException) -- NOT reopening: steps 5-6 are graded over the network
 L
   }
-  probe_ok='probe 10:02:05 claim=E75L claim_line=8 ip=192.0.2.10 http=200 verdict=CLAIMED first=yes'
-  s5_ok='step5 cut=1000 back=1030 at=1050 claim=E75L ip=192.0.2.10 http=200 verdict=CLAIMED tries=2'
+  probe_ok='probe 10:02:05 claim=E75L claim_line=8 ip=set http=200 verdict=CLAIMED first=yes'
+  s5_ok='step5 cut=1000 back=1030 at=1050 claim=E75L ip=set http=200 verdict=CLAIMED tries=2'
   s6_ok='step6 at=1200 claim=E75L logbook=OFF http=200/200 verdict=CLAIMED'
-  bt_ok='boots from=1000 to=1200 n=1 reasons=POWERON anchor=1 dev=0000 verdict=ONE_POWERON'
+  bt_ok='boots from=1000 to=1200 n=1 reasons=POWERON anchor=1 dev=set verdict=ONE_POWERON'
   mk() { # name, sed-or-empty, probe, [step5], [step6], [boots]   (empty = the passing line; NONE = no file)
     base | { if [ -n "$2" ]; then sed "$2"; else cat; fi; } > "$T/$1.log"
     [ "$3" = NONE ] || printf '%s\n' "$3" > "$T/$1.log.probe"
@@ -146,12 +150,12 @@ L
   # An empty verdict is a broken probe, and must not read as the v16 failure (2026-10-08, P1).
   mk noverdict "" "${probe_ok/verdict=CLAIMED/verdict=}"
   mk lost5 "" "$probe_ok" "${s5_ok/verdict=CLAIMED/verdict=ABSENT}"
-  mk nocut "" "$probe_ok" "step5 cut=- back=- at=1050 claim=E75L ip=192.0.2.10 http=- verdict=NOCUT tries=0"
+  mk nocut "" "$probe_ok" "step5 cut=- back=- at=1050 claim=E75L ip=set http=- verdict=NOCUT tries=0"
   mk no5 "" "$probe_ok" NONE
   mk stillon "" "$probe_ok" "" "${s6_ok/logbook=OFF/logbook=ON}"
   mk discarded "" "$probe_ok" "" "${s6_ok/verdict=CLAIMED/verdict=ABSENT}"
-  mk twoboots "" "$probe_ok" "" "" "boots from=1000 to=1200 n=2 reasons=POWERON,USB anchor=1 dev=0000 verdict=WRONG"
-  mk noboots "" "$probe_ok" "" "" "boots from=1000 to=1200 n=0 reasons=- anchor=1 dev=0000 verdict=NONE"
+  mk twoboots "" "$probe_ok" "" "" "boots from=1000 to=1200 n=2 reasons=POWERON,USB anchor=1 dev=set verdict=WRONG"
+  mk noboots "" "$probe_ok" "" "" "boots from=1000 to=1200 n=0 reasons=- anchor=1 dev=set verdict=NONE"
   mk blindboots "" "$probe_ok" "" "" "boots verdict=UNTRUSTWORTHY why=query-failed"
   case_ good 0 "" ""
   case_ stale 1 "$S4" "had it UNCLAIMED"
@@ -167,6 +171,35 @@ L
   case_ twoboots 1 "$SB" "2 boot(s) at the Worker"
   case_ noboots 1 "$SB" "BLIND"
   case_ blindboots 1 "$SB" "UNTRUSTWORTHY"
+  # THE BANNER ROW (RR4, 2026-11-18): a [build] counts only after the backlog-ends marker with an rst:0x line between
+  # them. Each plant must turn EXACTLY the banner row, so every FAIL row of the run is counted, not only the banner's.
+  SBN="the build banner was captured"
+  bcase() { # name, sed-or-empty, want-exit, must-say-or-empty
+    local out ex nf ok=1
+    mk "$1" "$2" "$probe_ok"
+    out="$(bash "$0" --assert-only "$T/$1.log" 2>&1)"; ex=$?
+    nf="$(printf '%s\n' "$out" | grep -c '^  FAIL  ')"
+    [ "$ex" -eq "$3" ] || ok=0
+    if [ "$3" -eq 0 ]; then [ "$nf" -eq 0 ] || ok=0
+    else { [ "$nf" -eq 1 ] && printf '%s\n' "$out" | grep -q "^  FAIL  $SBN"; } || ok=0; fi
+    [ -z "$4" ] || printf '%s\n' "$out" | grep -qF "$4" || ok=0
+    if [ "$ok" -eq 1 ]; then printf '  ok    banner %s\n' "$1"
+    else printf '  FAIL  banner %s (exit %s, %s FAIL row(s))\n%s\n' "$1" "$ex" "$nf" "$out"; st=1; fi
+  }
+  bcase B1-stale     '/rst:0x/d; /^10:00:05 \[build\]/d' 1 "No boot during the capture"
+  bcase B2-live      '2d' 0 ""
+  bcase B3-both      '' 0 ""
+  bcase B4-oldformat '/backlog ends/d' 1 "UNTRUSTWORTHY"
+  bcase B5-nobanner  '/\[build\]/d' 1 "No boot during the capture"
+  # B11: a pause INSIDE the backlog puts the marker before a stale banner, and no reboot follows.
+  bcase B11-pause    '/backlog ends/d; /rst:0x/d; /^10:00:05 \[build\]/d; 1a 10:00:00 [capture] backlog ends: 0 line(s) before the first 0.5 s of silence' 1 "No boot during the capture"
+  # CONTROLS, not counted as checks: the rules this one replaced, on the same plants. Each must read PASS, or the
+  # plant shows nothing about the new rule.
+  ctrl() { if [ "$2" -eq 0 ]; then printf '  ctrl  %s\n' "$1"; else printf '  FAIL  control %s\n' "$1"; st=1; fi; }
+  grep -aq "\[build\] env=" "$T/B1-stale.log"
+  ctrl "B1: the rule before RR4 (any [build] line) reads B1 as PASS" $?
+  LC_ALL=C awk '/\[capture\] backlog ends:/ { m = 1; next } m && /\[build\] env=/ { p = 1 } END { exit !p }' "$T/B11-pause.log"
+  ctrl "B11c: the rule as first registered (a [build] after the marker) reads B11 as PASS" $?
   # The PROBE itself, through its FBA_PROBE_BODY seam: the parse and the interpreter, with the
   # body kept as the artifact. Each wants ONE exact verdict.
   mkdir -p "$T/stub"
@@ -190,6 +223,10 @@ L
   printf '%s' '{"types":[{"code":"E75L","claimed":false}]}' > "$T/unclaimed.json"
   printf '<label>Spotting logbook <input name="logbook" type="checkbox" checked></label>\n' > "$T/cfg-on.html"
   printf '<label>Spotting logbook <input name="logbook" type="checkbox" ></label>\n' > "$T/cfg-off.html"
+  # faildetail [seq-file] [result-file] (F2): a FAILing row's seam trace and its result line, indented. The trace holds
+  # times and 1/0 values; a step5 line marks the address set or absent, never the address.
+  faildetail() { [ -n "$1" ] && [ -f "$1.trace" ] && sed 's/^/          trace: /' "$1.trace"
+    [ -n "$2" ] && [ -f "$2" ] && head -1 "$2" | sed 's/^/          result: /'; return 0; }
   gcase() { # name, mode, result-suffix, want field=value, then env assignments
     local name="$1" mode="$2" f="$3" want="$4" got; shift 4
     base > "$T/g-$name.log"
@@ -198,7 +235,9 @@ L
       bash "$0" "$mode" "$T/g-$name.log" >/dev/null 2>&1
     got="$(grep -o " ${want%%=*}=[^ ]*" "$T/g-$name.log.$f" 2>/dev/null | head -1 | sed 's/^ //')"
     if [ "$got" = "$want" ]; then printf '  ok    %s -> %s\n' "$name" "$got"
-    else printf '  FAIL  %s: %s (want %s)\n' "$name" "${got:-<no result>}" "$want"; st=1; fi
+    else printf '  FAIL  %s: %s (want %s)\n' "$name" "${got:-<no result>}" "$want"; st=1
+      local a sq=""; for a in "$@"; do case "$a" in FBA_ALIVE_SEQ=*) sq="${a#FBA_ALIVE_SEQ=}" ;; esac; done
+      faildetail "$sq" "$([ "$f" = step5 ] && echo "$T/g-$name.log.step5")"; fi
   }
   printf '1\n1\n0\n0\n0\n1\n' > "$T/seq-good";  printf '1\n0\n1\n' > "$T/seq-blip"
   printf '1\n0\n0\n0\n1\n' > "$T/seq-lost";     printf '1\n0\n' > "$T/seq-noback"
@@ -229,7 +268,8 @@ L
       FBA_ALIVE_SEQ="$T/s-$1.seq" FBA_BOOT_ROWS="$3" bash "$0" --sabotage-extra-reset COM99 "$T/s-$1.log" >/dev/null 2>&1; ex=$?
     got="$(sed -n 's/.* verdict=\([A-Z_]*\).*/\1/p' "$T/s-$1.log.boots.sabotage" 2>/dev/null)"
     if [ "$ex" -eq "$4" ] && [ "$got" = "$5" ]; then printf '  ok    sabotage %s -> exit %s, %s\n' "$1" "$ex" "$got"
-    else printf '  FAIL  sabotage %s: exit %s verdict %s (want %s, %s)\n' "$1" "$ex" "${got:-<none>}" "$4" "$5"; st=1; fi
+    else printf '  FAIL  sabotage %s: exit %s verdict %s (want %s, %s)\n' "$1" "$ex" "${got:-<none>}" "$4" "$5"; st=1
+      faildetail "$T/s-$1.seq" ""; fi
   }
   scase never-left  '1\n'             "$T/rows-two" 3 NOT_APPLIED
   scase caught      '0\n0\n1\n' "$T/rows-two" 0 WRONG
@@ -262,6 +302,163 @@ L
   gscase two          "$T/rows-two"   1500 WRONG       3
   gscase one          "$T/rows-one"   1500 ONE_POWERON 2
   gscase after-window "$T/rows-after" 1200 ONE_POWERON 2
+  # A1-A6 (fix 4; docs/fresh-boot-automation.md Addendum 3, registered at 0170a04110ef): a missing ADDRESS is not a
+  # missing CLAIM, and the probe's verdict is read before `first`. On 2026-11-16 (run 2) a claim with no address read
+  # as "not the first fetch" at step 4 and "No claim in the log" at step 5: both wrong, both about the instrument.
+  # arow name verdict [seq-file [result-file]]: on FAIL it also prints that seam's trace and the result's line (F2).
+  arow() { if [ "$2" -eq 0 ]; then printf '  ok    %s\n' "$1"; else printf '  FAIL  %s\n' "$1"; st=1; faildetail "${3:-}" "${4:-}"; fi; }
+  rvf() { sed -n "s/.* verdict=\([^ ]*\).*/\1/p" "$1" 2>/dev/null; }
+  base | sed '/CONNECTED/d' > "$T/a1.log"
+  env -u FBA_DEVICE_IP bash "$0" --probe-claim "$T/a1.log" >/dev/null 2>&1; v="$(rvf "$T/a1.log.probe")"
+  arow "A1 probe: a claim and no address -> NOIP (got ${v:-<none>})" "$([ "$v" = NOIP ] && echo 0 || echo 1)"
+  base | sed '/CONNECTED/d; /\[claim\]/d' > "$T/a2.log"
+  env -u FBA_DEVICE_IP bash "$0" --probe-claim "$T/a2.log" >/dev/null 2>&1; v="$(rvf "$T/a2.log.probe")"
+  arow "A2 probe: no claim -> NOCLAIM (got ${v:-<none>})" "$([ "$v" = NOCLAIM ] && echo 0 || echo 1)"
+  mk a3 "" "probe claim=E75L claim_line=8 ip=- http=0 verdict=NOIP first=no"
+  out="$(bash "$0" --assert-only "$T/a3.log" 2>&1)"
+  arow "A3 assert: a NOIP probe fails step 4 saying the address was unknown, never 'not the first fetch'" \
+    "$(printf '%s' "$out" | grep -q "FAIL  $S4" && printf '%s' "$out" | grep -q 'address was unknown' && ! printf '%s' "$out" | grep -q 'not the first fetch' && echo 0 || echo 1)"
+  base | sed '/CONNECTED/d' > "$T/a4.log"
+  env -u FBA_DEVICE_IP FBA_POLL_S=0 FBA_CUT_WAIT_S=1 FBA_BACK_WAIT_S=1 FBA_LB_WAIT_S=1 bash "$0" --grade-cut "$T/a4.log" >/dev/null 2>&1
+  v="$(rvf "$T/a4.log.step5")"
+  arow "A4 grade-cut: a claim and no address -> NOIP (got ${v:-<none>})" "$([ "$v" = NOIP ] && echo 0 || echo 1)"
+  mk a5 "" "$probe_ok" "step5 claim=E75L ip=- verdict=NOIP"
+  out="$(bash "$0" --assert-only "$T/a5.log" 2>&1)"
+  arow "A5 assert: step 5 NOIP fails saying the address was unknown, never 'No claim in the log'" \
+    "$(printf '%s' "$out" | grep -q "FAIL  $S5" && printf '%s' "$out" | grep -q 'address was unknown' && ! printf '%s' "$out" | grep -q 'No claim in the log' && echo 0 || echo 1)"
+  base | sed '/\[claim\]/d' > "$T/a6.log"
+  env -u FBA_DEVICE_IP FBA_POLL_S=0 FBA_CUT_WAIT_S=1 FBA_BACK_WAIT_S=1 FBA_LB_WAIT_S=1 bash "$0" --grade-cut "$T/a6.log" >/dev/null 2>&1
+  v="$(rvf "$T/a6.log.step5")"
+  arow "A6 control: grade-cut with no claim -> NOCLAIM (got ${v:-<none>})" "$([ "$v" = NOCLAIM ] && echo 0 || echo 1)"
+  # N1-N5 (fb-noaddr, accepted 2026-11-21): nothing the probe or the step-5 grader writes or prints carries the board's
+  # address. A planted RFC 5737 TEST-NET-2 address (documentation only, never a LAN one) rides in the capture's
+  # CONNECTED line, and each case counts it in its stdout, its stderr and every file it wrote, the input log excluded.
+  # Counts are printed, never a line. N5: the driver's guard (fresh-boot-auto.sh GUARD_MARKER) still finds its prefix.
+  NA=198.51.100.77
+  ncase() { # name, mode, keep-claim(yes|no), env assignments...  -> nn (occurrences), nv (the result file's verdict)
+    local name="$1" mode="$2" keep="$3" d f r; shift 3; d="$T/n-$name"; mkdir -p "$d"
+    if [ "$keep" = yes ]; then base | sed "s/192\.0\.2\.10/$NA/" > "$d/x.log"
+    else base | sed "s/192\.0\.2\.10/$NA/; /\[claim\]/d" > "$d/x.log"; fi
+    env -u FBA_DEVICE_IP FBA_POLL_S=0 FBA_CUT_WAIT_S=3 FBA_BACK_WAIT_S=3 FBA_LB_WAIT_S=1 "$@" \
+      bash "$0" "$mode" "$d/x.log" > "$d/out" 2> "$d/err"
+    nn=0; for f in "$d"/*; do [ "$f" = "$d/x.log" ] && continue; nn=$((nn + $(grep -o -F "$NA" "$f" | wc -l))); done
+    r="$d/x.log.probe"; [ "$mode" = --grade-cut ] && r="$d/x.log.step5"; nv="$(rvf "$r")"
+  }
+  ncase c1 --probe-claim yes FBA_PROBE_BODY="$T/claimed.json"
+  arow "N1 probe, a claim: the address 0 times (got $nn), verdict CLAIMED (got ${nv:-<none>})" \
+    "$([ "$nn" -eq 0 ] && [ "$nv" = CLAIMED ] && echo 0 || echo 1)"
+  # Each grade-cut row gets its OWN sequence: alive()'s seam consumes FBA_ALIVE_SEQ in place, and cut-good has
+  # already run $T/seq-good down to its last line (2026-11-21: N2 read NOCUT from exactly that).
+  printf '1\n1\n0\n0\n0\n1\n' > "$T/seq-n2"
+  ncase c2 --grade-cut yes FBA_ALIVE_SEQ="$T/seq-n2" FBA_LOGBOOK_BODY="$T/claimed.json"
+  arow "N2 grade-cut, a claim: the address 0 times (got $nn), verdict CLAIMED (got ${nv:-<none>})" \
+    "$([ "$nn" -eq 0 ] && [ "$nv" = CLAIMED ] && echo 0 || echo 1)" "$T/seq-n2" "$T/n-c2/x.log.step5"
+  ncase c3 --probe-claim no FBA_PROBE_BODY="$T/claimed.json"
+  arow "N3 probe, no claim: the address 0 times (got $nn), verdict NOCLAIM (got ${nv:-<none>})" \
+    "$([ "$nn" -eq 0 ] && [ "$nv" = NOCLAIM ] && echo 0 || echo 1)"
+  printf '1\n1\n0\n0\n0\n1\n' > "$T/seq-n4"
+  ncase c4 --grade-cut no FBA_ALIVE_SEQ="$T/seq-n4" FBA_LOGBOOK_BODY="$T/claimed.json"
+  arow "N4 grade-cut, no claim: the address 0 times (got $nn), verdict NOCLAIM (got ${nv:-<none>})" \
+    "$([ "$nn" -eq 0 ] && [ "$nv" = NOCLAIM ] && echo 0 || echo 1)"
+  n5="$(grep -c 'step 5: watching' "$T/n-c2/out")"
+  arow "N5 N2's stdout holds the guard prefix 'step 5: watching' exactly once (got $n5)" "$([ "$n5" = 1 ] && echo 0 || echo 1)"
+  # N6 (AMENDMENT 1): the sabotage pre-flight's refusal when the device id cannot be read. It refuses before any reset,
+  # as the preflight rows above do, so no FBA_NO_RESET.
+  d="$T/n-c5"; mkdir -p "$d"; base | sed "s/192\.0\.2\.10/$NA/" > "$d/x.log"
+  printf '%s\n' "$s5_ok" > "$d/x.log.step5"; printf '%s\n' "$s6_ok" > "$d/x.log.step6"
+  env -u FBA_DEVICE_ID -u FBA_DEVICE_IP FBA_POLL_S=0 FBA_ID_TRIES=2 FBA_ID_RETRY_S=0 FBA_CONFIG_BODY="$T/cfg-noid.html" \
+    FBA_BOOT_ROWS="$T/rows-two" bash "$0" --sabotage-extra-reset COM99 "$d/x.log" > "$d/out" 2> "$d/err"; nx=$?
+  nn=0; for f in "$d"/*; do [ "$f" = "$d/x.log" ] && continue; nn=$((nn + $(grep -o -F "$NA" "$f" | wc -l))); done
+  nw="$(sed -n 's/.* why=\([a-z-]*\).*/\1/p' "$d/x.log.boots.sabotage" 2>/dev/null)"
+  arow "N6 sabotage pre-flight, no device id: the address 0 times (got $nn), exit 3 (got $nx), why preflight-no-device-id (got ${nw:-<none>})" \
+    "$([ "$nn" -eq 0 ] && [ "$nx" -eq 3 ] && [ "$nw" = preflight-no-device-id ] && echo 0 || echo 1)"
+  # I1-I3 (fb-nodevid, accepted 2026-11-21): no device-id FRAGMENT in any result file or output. A planted fake id
+  # (scripts/device-id-allowlist.txt) is counted whole (iF) and as its 4-character prefix outside the whole (iP) in each
+  # case's stdout, stderr and every file it wrote, the input log excluded. Counts are printed, never a line. Each case
+  # has its OWN rows and sequence files: the alive seam consumes its file in place (N2, 2026-11-21).
+  NI=dead0000beef1111
+  icount() { # case dir -> iF, iP over every file but x.log
+    local f; iF=0; iP=0
+    for f in "$1"/*; do
+      [ "$f" = "$1/x.log" ] && continue
+      iF=$((iF + $(grep -o -F "$NI" "$f" | wc -l))); iP=$((iP + $(sed "s/$NI//g" "$f" | grep -o -F "${NI:0:4}" | wc -l)))
+    done
+  }
+  icase() { # name -> d, a case dir holding the log and the step5/step6 fixtures
+    d="$T/i-$1"; mkdir -p "$d"; base > "$d/x.log"; printf '%s\n' "$s5_ok" > "$d/x.log.step5"; printf '%s\n' "$s6_ok" > "$d/x.log.step6"
+  }
+  icase v1; printf '500 SW\n1040 POWERON\n' > "$T/rows-i1"
+  env FBA_POLL_S=0 FBA_DEVICE_ID="$NI" FBA_BOOT_ROWS="$T/rows-i1" bash "$0" --grade-boots "$d/x.log" > "$d/out" 2> "$d/err"
+  icount "$d"; v="$(rvf "$d/x.log.boots")"
+  arow "I1 grade-boots: the id 0 times (got $iF), its prefix 0 times (got $iP), verdict ONE_POWERON (got ${v:-<none>})" \
+    "$([ "$iF" -eq 0 ] && [ "$iP" -eq 0 ] && [ "$v" = ONE_POWERON ] && echo 0 || echo 1)"
+  icase v2; printf '500 SW\n1040 POWERON\n1100 USB\n' > "$T/rows-i2"; printf '0\n0\n1\n' > "$T/seq-i2"
+  env FBA_POLL_S=0 FBA_LEAVE_WAIT_S=2 FBA_BACK_WAIT_S=2 FBA_NO_RESET=1 FBA_DEVICE_ID="$NI" FBA_ALIVE_SEQ="$T/seq-i2" \
+    FBA_BOOT_ROWS="$T/rows-i2" bash "$0" --sabotage-extra-reset COM99 "$d/x.log" > "$d/out" 2> "$d/err"; nx=$?
+  icount "$d"; v="$(rvf "$d/x.log.boots.sabotage")"
+  arow "I2 sabotage: the id 0 times (got $iF), its prefix 0 times (got $iP), exit 0 (got $nx), verdict WRONG (got ${v:-<none>})" \
+    "$([ "$iF" -eq 0 ] && [ "$iP" -eq 0 ] && [ "$nx" -eq 0 ] && [ "$v" = WRONG ] && echo 0 || echo 1)" "$T/seq-i2"
+  icase v3; rm -f "$d/x.log.step6"; printf '500 SW\n1040 POWERON\n1100 USB\n' > "$T/rows-i3"
+  env FBA_POLL_S=0 FBA_DEVICE_ID="$NI" FBA_BOOT_ROWS="$T/rows-i3" bash "$0" --grade-sabotage "$d/x.log" 1500 > "$d/out" 2> "$d/err"
+  icount "$d"; v="$(rvf "$d/x.log.boots.regrade")"
+  arow "I3 grade-sabotage: the id 0 times (got $iF), its prefix 0 times (got $iP), verdict WRONG (got ${v:-<none>})" \
+    "$([ "$iF" -eq 0 ] && [ "$iP" -eq 0 ] && [ "$v" = WRONG ] && echo 0 || echo 1)"
+  # P-F1-P-F5 (handoff fba-flake/registration.md 49002b3805c7 + Addendum 1; the cut-good flake of 2026-11-26, #838
+  # attempt 1 NOCUT, attempt 2 CLAIMED on identical inputs): a wait loop driven by the FBA_ALIVE_SEQ seam must not
+  # depend on the runner's scheduling. A PATH stub `sed` sleeps FBA_TEST_PAUSE_S once, inside the FBA_TEST_PAUSE_AT-th
+  # seam deletion (`sed -i 1d <seq>`), and hands every other call to the real sed. Under a seconds deadline that pause
+  # outlasts the window and flips the row; counted in calls, it cannot. P-F3 reads the seam's per-call trace. P-F5 is
+  # the CONTROL that the real-board path (no seam) still waits on the wall clock. Each row first checks that its stub
+  # is what will run: a missing pause must not pass as a fixed loop, and a missing ping stub must never ping.
+  RSED="$(command -v sed)"; mkdir -p "$T/pausebin" "$T/pingbin"
+  cat > "$T/pausebin/sed" <<'PAUSE'
+#!/bin/bash
+if [ "$1" = -i ] && [ "$2" = 1d ] && [ -n "${FBA_TEST_PAUSE_FILE:-}" ] && [ "$3" = "$FBA_TEST_PAUSE_FILE" ]; then
+  n=$(( $(cat "$3.pausecount" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$3.pausecount"
+  [ "$n" = "${FBA_TEST_PAUSE_AT:-0}" ] && sleep "${FBA_TEST_PAUSE_S:-4}"
+fi
+exec __RSED__ "$@"
+PAUSE
+  "$RSED" -i "s#__RSED__#$RSED#" "$T/pausebin/sed"; chmod +x "$T/pausebin/sed"
+  printf '#!/bin/bash\necho x >> "$FBA_TEST_PING_COUNT"; echo "64 bytes: icmp_seq=1 ttl=64 time=0.1 ms"\n' > "$T/pingbin/ping"
+  chmod +x "$T/pingbin/ping"
+  stubok() { [ "$(PATH="$1:$PATH" command -v "$2")" = "$1/$2" ]; } # dir, tool
+  pfcut() { # name, seq, pause-at, want-verdict: grade-cut, paused inside one seam call
+    local name="$1" v; base > "$T/pf-$name.log"; printf "$2" > "$T/pf-$name.seq"
+    if ! stubok "$T/pausebin" sed; then arow "$name: stub not first on PATH (nothing run)" 1; return; fi
+    env PATH="$T/pausebin:$PATH" FBA_TEST_PAUSE_FILE="$T/pf-$name.seq" FBA_TEST_PAUSE_AT="$3" FBA_TEST_PAUSE_S=4 \
+      FBA_POLL_S=0 FBA_CUT_WAIT_S=3 FBA_BACK_WAIT_S=3 FBA_LB_WAIT_S=1 FBA_DEVICE_ID=0000000000000000 \
+      FBA_ALIVE_SEQ="$T/pf-$name.seq" FBA_LOGBOOK_BODY="$T/claimed.json" bash "$0" --grade-cut "$T/pf-$name.log" >/dev/null 2>&1
+    v="$(rvf "$T/pf-$name.log.step5")"
+    arow "$name: a 4 s pause inside seam call $3 -> verdict $4 (got ${v:-<none>})" "$([ "$v" = "$4" ] && echo 0 || echo 1)" \
+      "$T/pf-$name.seq" "$T/pf-$name.log.step5"
+  }
+  pfcut P-F1 '1\n1\n0\n0\n0\n1\n' 4 CLAIMED           # the cut loop: the pause comes where miss is 2
+  if stubok "$T/pausebin" sed; then                    # P-F2, the leave loop: the pause comes in call 1, where miss is 1
+    base > "$T/pf2.log"; printf '%s\n' "$s5_ok" > "$T/pf2.log.step5"; printf '%s\n' "$s6_ok" > "$T/pf2.log.step6"
+    printf '0\n0\n1\n' > "$T/pf2.seq"
+    env PATH="$T/pausebin:$PATH" FBA_TEST_PAUSE_FILE="$T/pf2.seq" FBA_TEST_PAUSE_AT=1 FBA_TEST_PAUSE_S=4 \
+      FBA_POLL_S=0 FBA_LEAVE_WAIT_S=2 FBA_BACK_WAIT_S=2 FBA_NO_RESET=1 FBA_DEVICE_ID=0000000000000000 \
+      FBA_ALIVE_SEQ="$T/pf2.seq" FBA_BOOT_ROWS="$T/rows-two" bash "$0" --sabotage-extra-reset COM99 "$T/pf2.log" >/dev/null 2>&1; ex=$?
+    v="$(rvf "$T/pf2.log.boots.sabotage")"
+    arow "P-F2: a 4 s pause inside the leave loop's seam call 1 -> exit 0, verdict WRONG (got exit $ex, ${v:-<none>})" \
+      "$([ "$ex" -eq 0 ] && [ "$v" = WRONG ] && echo 0 || echo 1)" "$T/pf2.seq"
+  else arow "P-F2: stub not first on PATH (nothing run)" 1; fi
+  ntr=0; vtr=""
+  if [ -f "$T/seq-good.trace" ]; then ntr=$(wc -l < "$T/seq-good.trace"); vtr="$(sed -n 's/^[0-9]* [0-9]* v=\([01]\) .*/\1/p' "$T/seq-good.trace" | tr -d '\n')"; fi
+  arow "P-F3: cut-good's seam trace holds 6 calls, values 110001 (got ${ntr// /} calls, ${vtr:-<none>})" \
+    "$([ "${ntr// /}" = 6 ] && [ "$vtr" = 110001 ] && echo 0 || echo 1)"
+  pfcut P-F4 '1\n1\n0\n0\n0\n0\n1\n1\n' 6 CLAIMED     # the back loop: the cut is at call 5; the pause in call 6
+  base > "$T/pf5.log"; : > "$T/pf5.pings"
+  if stubok "$T/pingbin" ping; then                    # P-F5, the CONTROL: the real path keeps its wall-clock deadline
+    t0=$(date +%s%N)
+    env -u FBA_ALIVE_SEQ PATH="$T/pingbin:$PATH" FBA_TEST_PING_COUNT="$T/pf5.pings" FBA_SEQ_MAX_CALLS=3 \
+      FBA_POLL_S=0 FBA_CUT_WAIT_S=4 FBA_BACK_WAIT_S=1 FBA_LB_WAIT_S=1 FBA_DEVICE_ID=0000000000000000 \
+      bash "$0" --grade-cut "$T/pf5.log" >/dev/null 2>&1
+    ms=$(( ($(date +%s%N) - t0) / 1000000 )); np=$(wc -l < "$T/pf5.pings"); v="$(rvf "$T/pf5.log.step5")"
+    arow "P-F5 CONTROL: the real path waits on the wall clock -> NOCUT, >= 10 pings, >= 3000 ms (got ${v:-<none>}, ${np// /} pings, $ms ms)" \
+      "$([ "$v" = NOCUT ] && [ "${np// /}" -ge 10 ] && [ "$ms" -ge 3000 ] && echo 0 || echo 1)"
+  else arow "P-F5 CONTROL: stub not first on PATH (nothing run)" 1; fi
   rm -rf "$T"
   [ "$st" -eq 0 ] && echo "SELFTEST PASSED" || echo "SELFTEST FAILED"
   exit "$st"
@@ -351,6 +548,10 @@ start_capture() {
 # anyone opens the page, and records whether the claimed type is marked claimed. That is the
 # customer's first view, measured.
 PROBE_FILE() { printf '%s.probe' "$LOG"; }
+# The result files record only WHETHER an identifier was known -- the board's address (ip=) or its device id (dev=) --
+# never the value or any part of it: nothing this script writes or prints may carry either (fb-noaddr-registration.md
+# and fb-nodevid-registration.md, accepted 2026-11-21). No reader parses ip= or dev= back.
+ipmark() { [ -n "$1" ] && printf 'set' || printf -- '-'; }
 
 # What the owner's Collection page says about TYPE, from a saved /logbook.json body. Read from
 # stdin, so a Windows interpreter never has to resolve an MSYS path. Only three answers are
@@ -377,9 +578,15 @@ probe_claim() {
   # FBA_DEVICE_IP overrides the log, for a capture attached to a board that was already running
   # (its boot-time CONNECTED line is not in this log).
   ip="${FBA_DEVICE_IP:-$(grep -a "\[WiFi\] CONNECTED" "$LOG" | tail -1 | sed -n 's/.*IP=\([0-9.]*\).*/\1/p')}"
-  if [ -z "$type" ] || [ -z "$ip" ]; then
-    printf 'probe claim=%s claim_line=%s ip=%s http=0 verdict=NOPROBE first=no\n' "${type:--}" "${cl:-0}" "${ip:--}" > "$(PROBE_FILE)"
-    echo "  probe: no claim or no device IP in the log yet" >&2; return 1
+  # No claim and no ADDRESS are different failures, and only the first is about the claim (fix 4, Addendum 3). On
+  # 2026-11-16 a claim with no address wrote NOPROBE first=no, which --assert-only read as "not the first fetch".
+  if [ -z "$type" ]; then
+    printf 'probe claim=- claim_line=0 ip=%s http=0 verdict=NOCLAIM first=no\n' "$(ipmark "$ip")" > "$(PROBE_FILE)"
+    echo "  probe: no claim in the log yet" >&2; return 1
+  fi
+  if [ -z "$ip" ]; then
+    printf 'probe claim=%s claim_line=%s ip=- http=0 verdict=NOIP first=no\n' "$type" "${cl:-0}" > "$(PROBE_FILE)"
+    echo "  probe: the claim of $type is in the log, but the board's address is unknown (no CONNECTED line, no FBA_DEVICE_IP)" >&2; return 1
   fi
   # FIRST means first: a config-page load after the claim may already have fetched it.
   first=yes
@@ -398,7 +605,7 @@ probe_claim() {
   verdict="$(lb_verdict "$LOG.probe.json" "$type")"
   [ "$code" = "200" ] || verdict=NOFETCH
   printf 'probe %s claim=%s claim_line=%s ip=%s http=%s verdict=%s first=%s\n' \
-    "$(date +%H:%M:%S)" "$type" "$cl" "$ip" "$code" "$verdict" "$first" > "$(PROBE_FILE)"
+    "$(date +%H:%M:%S)" "$type" "$cl" "$(ipmark "$ip")" "$code" "$verdict" "$first" > "$(PROBE_FILE)"
   echo "  probe: first /logbook.json after the claim of $type -> $verdict (http $code, first=$first)"
 }
 
@@ -417,14 +624,29 @@ CUT_WAIT_S="${FBA_CUT_WAIT_S:-1800}"; BACK_WAIT_S="${FBA_BACK_WAIT_S:-300}"; LB_
 # one repeating.
 alive() {
   if [ -n "${FBA_ALIVE_SEQ:-}" ]; then
-    local v; v="$(head -1 "$FBA_ALIVE_SEQ")"
+    local v n; v="$(head -1 "$FBA_ALIVE_SEQ")"
     [ "$(wc -l < "$FBA_ALIVE_SEQ")" -gt 1 ] && sed -i '1d' "$FBA_ALIVE_SEQ"
+    # The per-call trace (F2): a FAILing selftest row prints it, so a late verdict names its cause -- a gap between two
+    # lines is a pause, a run of v=1 with no gap is a sequence that stopped advancing. Times and values only.
+    n=$(( $(cat "$FBA_ALIVE_SEQ.trace" 2>/dev/null | wc -l) + 1 ))
+    printf '%s %s v=%s left=%s\n' "$(date +%s%N)" "$n" "$v" "$(wc -l < "$FBA_ALIVE_SEQ")" >> "$FBA_ALIVE_SEQ.trace"
     [ "$v" = 1 ]; return
   fi
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) ping -n 1 -w 1000 "$1" 2>/dev/null | grep -qi "ttl=" ;;
     *) ping -c 1 -W 1 "$1" 2>/dev/null | grep -qi "ttl=" ;;
   esac
+}
+
+# THE SEAM'S WAITS COUNT PASSES, NOT SECONDS (F1; the cut-good flake of 2026-11-26: #838's first attempt read NOCUT and
+# its second CLAIMED, on identical inputs). Under FBA_ALIVE_SEQ, alive() answers one line per CALL, so a wait measured
+# in seconds made a selftest row's verdict a function of the runner's scheduling: a pause longer than the window ended
+# the loop before the sequence was read. Under the seam a wait therefore ends after FBA_SEQ_MAX_CALLS passes. On a real
+# board it is EXACTLY the wall-clock test it always was (selftest P-F5 is that control). Each loop that uses it sets
+# WAIT_CALLS=0 just before it starts.
+still_waiting() { # epoch-deadline
+  if [ -n "${FBA_ALIVE_SEQ:-}" ]; then WAIT_CALLS=$((WAIT_CALLS + 1)); [ "$WAIT_CALLS" -le "${FBA_SEQ_MAX_CALLS:-40}" ]; return; fi
+  [ "$(date +%s)" -lt "$1" ]
 }
 
 # GET a page into a file and print the http code. FBA_LOGBOOK_BODY / FBA_CONFIG_BODY (selftest
@@ -444,13 +666,17 @@ fetch_to() { # ip path out
 grade_cut() {
   local ip type miss=0 first_miss="" t_cut="" t_back="" code="" verdict="" tries=0 dl
   ip="$(dev_ip)"; type="$(claim_type)"
-  if [ -z "$ip" ] || [ -z "$type" ]; then
-    printf 'step5 claim=%s ip=%s verdict=NOCLAIM\n' "${type:--}" "${ip:--}" > "$LOG.step5"
-    echo "  step 5: no claim or no device IP in the log" >&2; return 1
+  if [ -z "$type" ]; then
+    printf 'step5 claim=- ip=%s verdict=NOCLAIM\n' "$(ipmark "$ip")" > "$LOG.step5"
+    echo "  step 5: no claim in the log" >&2; return 1
   fi
-  echo "  step 5: watching $ip for the power cut..."
-  dl=$(( $(date +%s) + CUT_WAIT_S ))
-  while [ "$(date +%s)" -lt "$dl" ]; do
+  if [ -z "$ip" ]; then   # a claim is there: this is the instrument's gap, never "no claim" (fix 4)
+    printf 'step5 claim=%s ip=- verdict=NOIP\n' "$type" > "$LOG.step5"
+    echo "  step 5: the claim of $type is in the log, but the board's address is unknown: nothing to watch" >&2; return 1
+  fi
+  echo "  step 5: watching the board (address withheld) for the power cut..."
+  dl=$(( $(date +%s) + CUT_WAIT_S )); WAIT_CALLS=0
+  while still_waiting "$dl"; do
     if alive "$ip"; then miss=0; first_miss=""
     else
       miss=$((miss + 1)); [ -z "$first_miss" ] && first_miss="$(date +%s)"
@@ -462,8 +688,8 @@ grade_cut() {
     verdict=NOCUT
   else
     echo "  step 5: the board went quiet; waiting for it to come back..."
-    dl=$(( $(date +%s) + BACK_WAIT_S ))
-    while [ "$(date +%s)" -lt "$dl" ]; do
+    dl=$(( $(date +%s) + BACK_WAIT_S )); WAIT_CALLS=0
+    while still_waiting "$dl"; do
       alive "$ip" && { t_back="$(date +%s)"; break; }
       sleep "$POLL_S"
     done
@@ -482,7 +708,7 @@ grade_cut() {
     fi
   fi
   printf 'step5 cut=%s back=%s at=%s claim=%s ip=%s http=%s verdict=%s tries=%s\n' \
-    "${t_cut:--}" "${t_back:--}" "$(date +%s)" "$type" "$ip" "${code:--}" "$verdict" "$tries" > "$LOG.step5"
+    "${t_cut:--}" "${t_back:--}" "$(date +%s)" "$type" "$(ipmark "$ip")" "${code:--}" "$verdict" "$tries" > "$LOG.step5"
   echo "  step 5: $type on the owner's Collection page after the cut -> $verdict (tries $tries)"
 }
 
@@ -506,7 +732,7 @@ grade_off() {
 }
 
 # The device id the Worker files boot rows under: FBA_DEVICE_ID, else the board's own config page
-# (window.BP_DEVID). Never printed; the result records a 4-character prefix.
+# (window.BP_DEVID). Never printed, and no part of it is recorded: the result says only dev=set or dev=-.
 dev_id() {
   [ -n "${FBA_DEVICE_ID:-}" ] && { printf '%s' "$FBA_DEVICE_ID"; return 0; }
   # Read once, BEFORE any reset (the sabotage pre-flight sets DEV_CACHED): the id cannot change, and on
@@ -570,7 +796,7 @@ grade_boots() { # [until-epoch] [result-suffix]
   elif [ "$n" -eq 1 ] && [ "$reasons" = POWERON ]; then verdict=ONE_POWERON
   elif [ "$n" -eq 0 ]; then verdict=NONE
   else verdict=WRONG; fi
-  printf 'boots from=%s to=%s n=%s reasons=%s anchor=%s dev=%s verdict=%s\n' "$t0" "$t1" "$n" "${reasons:--}" "$anchor" "${dev:0:4}" "$verdict" > "$out"
+  printf 'boots from=%s to=%s n=%s reasons=%s anchor=%s dev=%s verdict=%s\n' "$t0" "$t1" "$n" "${reasons:--}" "$anchor" "$(ipmark "$dev")" "$verdict" > "$out"
   echo "  boots at the Worker, cut to end of step 6: n=$n (${reasons:-none}); anchor rows before the cut: $anchor -> $verdict"
 }
 
@@ -604,11 +830,11 @@ if [ "$MODE" = "sabotage" ]; then
     exit 3
   }
   DEV_CACHED="$(dev_id)"
-  [ -n "$DEV_CACHED" ] || preflight_refuse preflight-no-device-id "The device id could not be read from ${ip:-<no ip>}."
+  [ -n "$DEV_CACHED" ] || preflight_refuse preflight-no-device-id "The device id could not be read from the board (address: $(ipmark "$ip"))."
   t0_pre="$(sed -n 's/.* cut=\([0-9]*\) .*/\1/p' "$LOG.step5")"
   rows_pre="$(boot_rows "$DEV_CACHED" $((t0_pre - 3600)) "$t0_pre" "$LOG.boots.sabotage.preflight.err")" \
     || preflight_refuse preflight-query-failed "The boot-row query failed (token? see $LOG.boots.sabotage.preflight.err)."
-  echo "  pre-flight: device id read (${DEV_CACHED:0:4}...); the boot-row query answered: $(printf '%s\n' "$rows_pre" | awk 'NF==2' | wc -l | tr -d ' ') row(s) in the hour before the cut"
+  echo "  pre-flight: device id read (present); the boot-row query answered: $(printf '%s\n' "$rows_pre" | awk 'NF==2' | wc -l | tr -d ' ') row(s) in the hour before the cut"
   # FBA_NO_RESET (selftest seam): skip the serial reset so the refusal below can be graded on a host.
   if [ -z "${FBA_NO_RESET:-}" ]; then
     py="$(find_py serial)" || { echo "no working python with pyserial" >&2; exit 3; }
@@ -619,8 +845,8 @@ if [ "$MODE" = "sabotage" ]; then
   # that never reached the chip, then graded on anyway and reported "NOT CAUGHT" -- a statement about
   # the boot check, when the boot check had been handed nothing to catch. So: the board must be seen
   # LEAVING the network (two missed pings in a row) within 20 s, or this refuses with exit 3.
-  left=0; miss=0; dl=$(( $(date +%s) + ${FBA_LEAVE_WAIT_S:-20} ))
-  while [ "$(date +%s)" -lt "$dl" ]; do
+  left=0; miss=0; dl=$(( $(date +%s) + ${FBA_LEAVE_WAIT_S:-20} )); WAIT_CALLS=0
+  while still_waiting "$dl"; do
     if alive "$ip"; then miss=0; else miss=$((miss + 1)); [ "$miss" -ge 2 ] && { left=1; break; }; fi
     sleep "$POLL_S"
   done
@@ -775,8 +1001,27 @@ check() { # name, condition-result, hint
   else printf '  FAIL  %s\n        %s\n' "$1" "$3"; fail=$((fail+1)); fi
 }
 
-grep -aq "\[build\] env=" "$LOG"; check "the build banner was captured" $? \
-  "No [build] line. The capture did not attach, or the board never rebooted."
+# THE BANNER ROW COUNTS ONLY A BOOT DURING THE CAPTURE (RR4, 2026-11-18). On opening, a USB-Serial-JTAG board hands
+# over the earliest output of its LAST boot in one burst, so a [build] line can be hours old: run 2's re-run graded
+# this row PASS on a backlog from a boot ~9.4 h earlier. The capture now writes "[capture] backlog ends" at its first
+# 0.5 s of silence, and the row passes only on a [build] AFTER that marker with an rst:0x line BETWEEN them. The ROM's
+# reset line reached the capture for every reboot during one (6 of 6 kept captures) and never appeared inside a
+# backlog (0 of 30 ROM lines), so a pause inside the backlog before a stale banner cannot pass it.
+# Named limits (docs/fresh-boot-automation.md): B12, an rst: line inside a backlog AND a pause before its stale banner,
+# would read PASS (never seen); B13, a live reboot whose rst: line does not reach the capture, reads FAIL.
+banner_row() { # log -> PASS | FAIL | UNTRUSTWORTHY (no marker: a capture from before the marker existed)
+  LC_ALL=C awk '
+    /\[capture\] backlog ends:/ { m = 1; next }
+    m && /rst:0x/ { r = 1 }
+    m && r && /\[build\] env=/ { live = 1 }
+    END { print (!m ? "UNTRUSTWORTHY" : (live ? "PASS" : "FAIL")) }' "$1"
+}
+case "$(banner_row "$LOG")" in
+  PASS) r=0; BH="" ;;
+  UNTRUSTWORTHY) r=1; BH="UNTRUSTWORTHY: no '[capture] backlog ends' marker, so a banner here may be an earlier boot's backlog. This log cannot show a boot during the run." ;;
+  *) r=1; BH="No boot during the capture: no [build] line after the backlog with an rst:0x line before it. A banner only inside the backlog is an earlier boot's (RR4)." ;;
+esac
+check "the build banner was captured" $r "$BH"
 
 grep -aq "\[reset\] tier=factory" "$LOG"; check "step 1: a FACTORY reset happened" $? \
   "Only a Wi-Fi reset, or none. The first-run path was not exercised."
@@ -833,6 +1078,11 @@ pv() { printf '%s' "$PROBE" | sed -n "s/.* $1=\([^ ]*\).*/\1/p"; }
 r=1; P_WHY=""
 if [ -z "$PROBE" ]; then
   P_WHY="No probe was recorded. Run --probe-claim <log> right after the claim, before anyone opens Collection (guided mode does it after step 3)."
+# The verdicts that mean the probe never fetched are read BEFORE `first`, which they always carry as "no" (fix 4).
+elif [ "$(pv verdict)" = "NOIP" ]; then
+  P_WHY="The probe could not run: the claim of $(pv claim) is in the log, but the board's address was unknown (no CONNECTED line in the capture, and FBA_DEVICE_IP unset). The instrument failed, not the device."
+elif [ "$(pv verdict)" = "NOCLAIM" ] || [ "$(pv verdict)" = "NOPROBE" ]; then
+  P_WHY="The probe could not run: no claim was in the log when it ran. Run --probe-claim right after the claim."
 elif [ "$(pv first)" != "yes" ]; then
   P_WHY="The config page was loaded between the claim and the probe, so the probe was not the first fetch. Redo steps 3-4."
 elif [ "$(pv verdict)" = "CLAIMED" ]; then
@@ -872,6 +1122,7 @@ case "$S5V" in
   NOCUT)     W="No power cut was seen: the board never stopped answering ping while --grade-cut watched. Redo step 5." ;;
   NOBACK)    W="The board did not come back on the network after the cut." ;;
   NOCLAIM)   W="No claim in the log, so there was nothing to look for." ;;
+  NOIP)      W="The board's address was unknown, so step 5 could not watch it go quiet or read its page. A claim WAS in the log: the instrument failed, not the device." ;;
   UNCLAIMED|ABSENT) W="After the power cut the owner's Collection page had $S5C $S5V. The customer lost their collection." ;;
   *)         W="BLIND: step 5's page read produced no verdict ($S5V), so there is no evidence either way." ;;
 esac

@@ -5,6 +5,11 @@
 #include "WxLegendHtml.h" // the Weather section's legend (docs/wx-device.md WD8)
 #include "WxLookSelectHtml.h" // the Weather section's look select (docs/wx-device.md K1)
 #endif
+// Step D: the map's section, under BLIPSCOPE_MAP_FETCH's own definition spelled in -D names (AircraftManager.h is not
+// included here, so that macro is never defined in this file, and check_save_vocab.py reads -D names only).
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+#include "MapSettingsHtml.h" // the map, town names and terrain shading controls (docs/blipscope-map-client-steps.md, (b))
+#endif
 #include "ConfigMigration.h"
 #include <WiFi.h>
 #include <ESPmDNS.h>
@@ -17,6 +22,7 @@
 #include "SaveLock.h"         // a save and a touch-wedge reboot never overlap; a refused save says so
 #include "BuildIdentity.h"
 #include "CoordParse.h"       // forgiving lat/lon parsing for /save (see the header)
+#include "DispSpeed.h"        // the screen-speed switch (v20): its key, values and save rule
 #ifdef FEATURE_CLOUD_FEED
 #include "CloudFeed.h"        // NormalizeBaseUrl + the CLOUD_FEED_BASE default, for the leaderboard link
 #endif
@@ -735,6 +741,7 @@ static const char CONFIG_HTML[] PROGMEM = R"(
                         <option value="nmi" %RADIUS_UNIT_NMI%>nmi</option>
                     </select>
                 </label>
+                %MAPCOVERS%
 
                 </div><!-- /sec -->
 
@@ -877,7 +884,7 @@ R"(
                             <option value="off" %LD_OFF%>Off &mdash; receiver data only</option>
                         </select>
                     </label>
-                    <span class="hint">Positions always come from your receiver; this only chooses where card details (type, airline, route, photo) come from. No default &mdash; <b>until you choose, details stay off.</b><br><b>Blipscope Cloud</b> sends the tapped aircraft's hex, callsign and position, plus your device model, firmware and access key; never your receiver's address or your location &mdash; though <i>a tapped aircraft is near you, so treat it as coarse location</i>. Only Cloud has photos.<br><b>Off</b> contacts nothing; the card shows what your receiver reported.</span>
+                    <span class="hint">Positions always come from your receiver; this only chooses where card details (type, airline, route, photo) come from. No default &mdash; <b>until you choose, details stay off.</b><br><b>Blipscope Cloud</b> asks us about each aircraft in view (nearest first) and any you tap: its hex, callsign, position to about 1 km and heading, plus your Blipscope's identifier, model, firmware and access key; our request log keeps these for up to seven days. Never your receiver's address or your location &mdash; though <i>an aircraft in view is near you, so treat it as coarse location</i>. Only Cloud has photos.<br><b>Off</b> sends us nothing; the card shows what your receiver reported.</span>
                 </div>
 
                 </div><!-- /sec -->
@@ -926,8 +933,10 @@ R"(
                         busy general-aviation area that can be a lot of small strips &mdash; narrow it to the
                         fields with scheduled service.
                     </span>
+                    %DISPSPEED%
                 </fieldset>
                 %WXSECTION%
+                %MAPSECTION%
 
                 </div><!-- /sec -->
 
@@ -2555,6 +2564,24 @@ static const char CONFIG_HTML[] PROGMEM = R"(
 )";
 #endif
 
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+// The "Screen speed" select (include/DispSpeed.h; its names, values, labels and help text are the switch's registered
+// S1). `shown` is dispspeed::PageValue -- a member of the three, never a stored string -- so nothing here needs
+// escaping. Only an image with the switch renders it; every other page has no such field.
+static String DispSpeedSelectHtml(const String& shown)
+{
+    auto opt = [&shown](const char* v, const char* label) {
+        return String("<option value=\"") + v + "\"" + (shown == v ? " selected" : "") + ">" + label + "</option>";
+    };
+    return String("<label class=\"field mt\"><span>Screen speed:</span><select name=\"") + dispspeed::kKey +
+           "\" class=\"grow\">" + opt("auto", "Automatic (fast)") + opt("standard", "Standard (40 MHz)") +
+           opt("fast", "Fast (80 MHz)") +
+           "</select></label>"
+           "<span class=\"hint\">If the picture looks damaged after an update, choose Standard. "
+           "The board restarts once to apply it.</span>";
+}
+#endif
+
 // Escape a user-sourced value before it is echoed into the config page. Without
 // this a stored value containing ' " < > & either shreds the form on the next
 // load (a legit apostrophe in a watchlist/URL/username terminates the attribute)
@@ -2776,8 +2803,22 @@ void ConfigurationWebServer::Initialise() {
         // The weather look (docs/wx-device.md, K1): a shipping setting since 2026-10-29, read through
         // wxs2::LookFromStored, so absence means look A, the default Daniel chose.
         const String wxLookStored = prefs.getString("wx-look", "");
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+        // Step D: the map's three settings, RAW ("" when absent), resolved only inside mapsettingshtml::Html through
+        // ResolveToggle and mapterrain::Classify -- the same rules AircraftManager reads (DO1, DN1, D1).
+        const String mapLayerStored = prefs.isKey("map-layer") ? prefs.getString("map-layer", "") : String();
+        const String mapNamesStored = prefs.isKey("map-names") ? prefs.getString("map-names", "") : String();
+        const String mapTerrainStored = prefs.isKey("map-terrain") ? prefs.getString("map-terrain", "") : String();
+#endif
         const String airportsEnabled = HtmlEscape(prefs.isKey("airports") ? prefs.getString("airports", "true") : "true");
         const String airportsMin = HtmlEscape(prefs.isKey("airports-min") ? prefs.getString("airports-min", "all") : "all");
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        // The screen-speed select shows PageValue: "auto" for a board that never chose, "standard" for a stored value
+        // nobody can account for (what the board is running), else the value itself (include/DispSpeed.h).
+        const bool dispSpeedHad = prefs.isKey(dispspeed::kKey);
+        const String dispSpeedStored = dispSpeedHad ? prefs.getString(dispspeed::kKey, "") : String();
+        const String dispSpeedShown = dispspeed::PageValue(dispSpeedHad, dispSpeedStored.c_str());
+#endif
         const String trailEnabled = HtmlEscape(prefs.getString("trail", "true"));
         const String altColorEnabled = HtmlEscape(prefs.getString("altcolor", "true"));
         const String highlightEnabled = HtmlEscape(prefs.getString("highlight", "true"));
@@ -3173,6 +3214,15 @@ void ConfigurationWebServer::Initialise() {
         const String autoDimEnabled = HtmlEscape(prefs.isKey("autodim") ? prefs.getString("autodim", "true") : "true");
         const String brightness = HtmlEscape(prefs.getString("brightness", "255"));
         const String theme = prefs.getString("wx-theme", "");   // compared, never emitted (3.5t t5, A12.66)
+        // ENROLLED and REFUSED by the radar's own rules (see its loader above): enrolled means the FACTORY slot
+        // holds a key -- a pasted cloud-key is not enrolled -- and refused is the one bit published by the loop
+        // (SetNeedsReverify), false until Weatherscope publishes it, so a false "refused" can never show.
+        // ONE DELIBERATE DIFFERENCE FROM THE DEVICE (docs/weatherscope-stage4.md S4.36, ruling (a), the pasted-key
+        // row): the device's request key follows the radar's precedence (cloud-key, else cloud-key-fac), so a board
+        // with a pasted cloud-key and an empty cloud-key-fac draws Live while this page says "not enrolled" --
+        // which is true of its factory identity.
+        const bool enrolled = prefs.getString("cloud-key-fac", "").length() > 0;
+        const bool refused = needsReverify;
 #endif
         prefs.end();
 
@@ -3200,6 +3250,12 @@ void ConfigurationWebServer::Initialise() {
             [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
 #ifdef FEATURE_CLOUD_FEED
              , cloudUrlCfg, cloudKeyCfg, enrolled, refused, deviceIdCfg
+#endif
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+             , mapLayerStored, mapNamesStored, mapTerrainStored   // step D: the map's section
+#endif
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+             , dispSpeedShown   // the screen-speed select (include/DispSpeed.h)
 #endif
             ]
             (const String& var) -> String {
@@ -3230,7 +3286,7 @@ void ConfigurationWebServer::Initialise() {
                 // placeholder selected rather than quietly implying a choice.
                 if (var == "LD_CLOUD")  return localDetails == "cloud"  ? "selected" : "";
                 if (var == "LD_OFF")    return localDetails == "off"    ? "selected" : "";
-                if (var == "LD_UNSET")  return localDetails == "cloud" ? "" : "selected";
+                if (var == "LD_UNSET")  return (localDetails == "cloud" || localDetails == "off") ? "" : "selected";
                 if (var == "SCANLINE")       return scanlineEnabled == "true" ? "checked" : "";
                 if (var == "FADE")           return fadeEnabled == "true" ? "checked" : "";
                 if (var == "INFOTEXT")       return infoTextEnabled == "true" ? "checked" : "";
@@ -3253,6 +3309,21 @@ void ConfigurationWebServer::Initialise() {
                          + "</fieldset>";
 #else
                 if (var == "WXSECTION")      return "";   // no weather in this build, so no section (WxLayerSwitch.h)
+#endif
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+                // Step D: the map's section, exactly what mapsettingshtml::Html returns (DOC2 and DNC2 grade that
+                // header), under its own gate, never nested in the weather's. Hidden, never unticked, wherever the
+                // map is not built (DO4, DN4).
+                if (var == "MAPSECTION")
+                    return String(mapsettingshtml::Html(mapLayerStored.c_str(), mapNamesStored.c_str(),
+                                                        mapTerrainStored.c_str()).c_str());
+                // D4, "clamp: map only" (the owner, 2026-11-25): one line by the radius setting. The saved radius is
+                // never shrunk; above 100 mi the ring stays and the map stops at 100 mi (MapQuery.h, MapLayer.h).
+                if (var == "MAPCOVERS")
+                    return "<span class=\"hint\">The map covers up to 100 miles.</span>";
+#else
+                if (var == "MAPSECTION")     return "";   // no map in this build, so no section
+                if (var == "MAPCOVERS")      return "";   // no map in this build, so no line about it
 #endif
                 if (var == "AIRPORTS")       return airportsEnabled == "true" ? "checked" : "";
                 if (var == "TRAIL")          return trailEnabled == "true" ? "checked" : "";
@@ -3296,6 +3367,11 @@ void ConfigurationWebServer::Initialise() {
                 if (var == "AIRPORTS_MIN_ALL")   return airportsMin == "all" ? "selected" : "";
                 if (var == "AIRPORTS_MIN_MED")   return airportsMin == "med" ? "selected" : "";
                 if (var == "AIRPORTS_MIN_LARGE") return airportsMin == "large" ? "selected" : "";
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+                if (var == "DISPSPEED")      return DispSpeedSelectHtml(dispSpeedShown);
+#else
+                if (var == "DISPSPEED")      return "";   // no switch in this image, so no field
+#endif
                 if (var == "LOC0_NAME") return loc0Name;
                 if (var == "LOC0_LAT")  return loc0Lat;
                 if (var == "LOC0_LON")  return loc0Lon;
@@ -3565,7 +3641,7 @@ void ConfigurationWebServer::Initialise() {
         AsyncWebServerResponse* response = request->beginResponse(
             200, "text/html",
             (const uint8_t*)CONFIG_HTML, sizeof(CONFIG_HTML) - 1,
-            [deviceName, deviceIp, wifiRssi, latitude, longitude, autoDimEnabled, brightness, theme]
+            [deviceName, deviceIp, wifiRssi, latitude, longitude, autoDimEnabled, brightness, theme, enrolled, refused]
             (const String& var) -> String {
                 if (var == "LATITUDE")       return latitude;
                 if (var == "LONGITUDE")      return longitude;
@@ -3578,6 +3654,8 @@ void ConfigurationWebServer::Initialise() {
                 // The id the touch-unavailable strip names (A12.119, Q84): the same string, so a customer
                 // can match the two. A free function, like BUILD_ID below -- no capture list change.
                 if (var == "DEVICE_ID")      return DeviceIdentity::LeaderboardId();
+                if (var == "ENROLLED")       return enrolled ? "1" : "0";
+                if (var == "REFUSED")        return refused ? "1" : "0";
                 if (var == "FW_VERSION")     return String(FW_VERSION);
                 // Free function, so no capture list changes -- every edition's
                 // processor answers this identically. See BuildIdentity.h.
@@ -3671,6 +3749,10 @@ void ConfigurationWebServer::Initialise() {
         String badCoord;
 #ifdef FEATURE_WEATHERSCOPE
         bool badTheme = false;   // 3.5t t5 (A12.66): a wx-theme outside the set, refused
+#endif
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        bool badSpeed = false;           // a disp-speed outside the three, refused (include/DispSpeed.h)
+        bool dispSpeedRestart = false;   // disp-speed CHANGED: restart once, raised only after every write below
 #endif
         auto TrySaveCoord = [request, &prefs, &badCoord](const char* paramName, bool isLat) {
             const auto* param = request->getParam(paramName, true);
@@ -3831,11 +3913,43 @@ void ConfigurationWebServer::Initialise() {
         SaveToggle("fade");
         SaveToggle("triangle");
         SaveToggle("airports");
-        SaveToggle("wx-layer");
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS)
+        SaveToggle("wx-layer");   // only where its box renders (the same condition): a build that never shows the box
+                                  // never counts it as "left unchanged"
+#endif
 #ifdef FEATURE_CLOUD_FEED
         TrySaveParam("wx-look");   // a shipping setting since 2026-10-29 (docs/wx-device.md K1); absent stays absent
 #endif
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+        // Step D: only where the map's section renders (the same gate), so a build that never shows the boxes never
+        // counts them as "left unchanged" (DO4, DN4). Terrain is saved only if it is sent, as wx-look is.
+        SaveToggle("map-layer");
+        SaveToggle("map-names");
+        TrySaveParam("map-terrain");
+#endif
         TrySaveParam("airports-min");
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        // The screen-speed switch (include/DispSpeed.h): written only as one of the three, compared as the boot reads it
+        // (absent = "auto", so a never-saved board's first save writes "auto" with no restart), and a CHANGE restarts
+        // the board once after this reply -- the clock is applied only before tft.init(). A value outside the three is
+        // refused, never coerced, and the reply says so; a POST without the field leaves the key alone.
+        {
+            const auto* p = request->getParam(dispspeed::kKey, true);
+            const bool had = prefs.isKey(dispspeed::kKey);
+            const String was = had ? prefs.getString(dispspeed::kKey, "") : String();
+            const dispspeed::Save d = dispspeed::Decide(p ? p->value().c_str() : nullptr, had, was.c_str());
+            if (dispspeed::Writes(d)) prefs.putString(dispspeed::kKey, p->value());
+            if (d == dispspeed::Save::Refused) {
+                badSpeed = true;
+                Serial.println("[POST] rejected disp-speed: not auto, standard or fast");
+            }
+            if (dispspeed::Reboots(d)) {
+                dispSpeedRestart = true;
+                Serial.printf("[POST] disp-speed %s -> %s: restarting once after the reply\n",
+                              dispspeed::Name(dispspeed::Classify(had, was.c_str())), p->value().c_str());
+            }
+        }
+#endif
         SaveToggle("trail");
         SaveToggle("altcolor");
         SaveToggle("highlight");
@@ -4088,6 +4202,11 @@ void ConfigurationWebServer::Initialise() {
         // task. NVS is already committed by the putString() calls above, so the
         // reload will see the new values.
         configChanged = true;
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        // The one exception: a CHANGED screen speed restarts the board once (loop(), after a 1 s flush). Raised here,
+        // after every write and the close above, never mid-save.
+        if (dispSpeedRestart) displayRestartRequested = true;
+#endif
 
         // A coordinate we could not read is reported rather than swallowed. The
         // page's JS normally catches this first and never submits; reaching here
@@ -4098,6 +4217,14 @@ void ConfigurationWebServer::Initialise() {
         if (badTheme) {
             request->send(200, "text/html",
                           "Saved the other settings, but the theme was NOT SAVED: it must be auto, light or dark.");
+            return;
+        }
+#endif
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        if (badSpeed) {
+            request->send(200, "text/html",
+                          "Saved the other settings, but the screen speed was NOT SAVED: it must be auto, standard or "
+                          "fast.");
             return;
         }
 #endif
@@ -4164,7 +4291,9 @@ void ConfigurationWebServer::Initialise() {
 
     // Forget WiFi credentials and reboot into the WiFiManager setup portal. The
     // response is sent first; the restart is deferred a moment so it can flush.
-#if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
+#if (!defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)) || defined(FEATURE_WEATHERSCOPE)
+    // Weatherscope too (its Ask B, docs/weatherscope-stage4.md S4.32): the route is unchanged, and the board
+    // reads the same NVS keys the radar does.
     /* -----------------------------------------------------------------------
      * ENROLLMENT KEY LANDING — the only path that may write "cloud-key-fac".
      *
@@ -4349,6 +4478,24 @@ void ConfigurationWebServer::Initialise() {
         uint32_t tagBefore = 0, tagAfter = 0, seqBefore = 0, seqAfter = 0, clearsBefore = 0, clearsAfter = 0;
         bool finished = false;
         int attempts = 0;
+#if defined(BLIPSCOPE_PUSH_TASK)
+        // M3 (docs/m3-push-task.md, section 5): two backbuffers, so the phase window closes the instant a frame is
+        // handed over. Instead LOCK the last complete buffer for the copy: the loop cannot draw into a buffer it does
+        // not hold, so the copy is a whole, finished frame. Bounded like the window wait; on a timeout, Finished false.
+        {
+            ++attempts;
+            LGFX_Sprite* held = framebuf::AcquireComplete(kWaitBoundUs / 1000);
+            if (held != nullptr) {
+                seqBefore = seqAfter = framebuf::Sequence();
+                tagBefore = tagAfter = framebuf::Tag();
+                phaseBefore = phaseAfter = framebuf::kPhasePushed;
+                clearsBefore = clearsAfter = framebuf::Clears();
+                memcpy(snap, held->getBuffer(), total);
+                framebuf::ReleaseComplete(held);
+                finished = true;
+            }
+        }
+#else
         for (;;) {
             while (!framebuf::PhaseFinished(framebuf::Phase()) && micros() - waitT0 < kWaitBoundUs) vTaskDelay(1);
             ++attempts;
@@ -4365,6 +4512,7 @@ void ConfigurationWebServer::Initialise() {
                        tagBefore == tagAfter && seqBefore == seqAfter && clearsBefore == clearsAfter;
             if (finished || micros() - waitT0 >= kWaitBoundUs) break;
         }
+#endif
         const uint32_t waitUs = micros() - waitT0;
         // Torn now means "not a finished frame": a superset of the old "Sequence moved", so a client that asks again
         // on Torn (the viewer page does, once) keeps working.
