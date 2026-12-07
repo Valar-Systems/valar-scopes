@@ -1155,6 +1155,45 @@ fi
 note_block $? "follow privacy (spec 17)"
 
 echo
+echo "== touch reads: every edition through ReadTouch; the Reset row at x1/x2/x3 (REG-P4-TOUCHSCALE) =="
+# The radar read the touch driver directly while every other edition went through ReadTouch (include/TouchPoll.h),
+# the one place that converts the panel's pixels to the UI's. On the 4-inch (x3) its Reset row then ignored a tap on
+# the row and answered one far above it (Sitting 1, 2026-12-07). The scan fails on any direct read outside its
+# printed allowlist; the test grades the conversion and the Reset row's box together, red first on the old path.
+# The scan is called with no root: it finds the repo from its own path (Windows Python cannot resolve an MSYS one).
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the touch-read scan cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/scripts/check_touch_reads.py" --selftest
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL: the touch-read scan's own selftest did not pass. This is the RIG."
+    exit 2
+  fi
+  "$PY" "$ROOT/scripts/check_touch_reads.py"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then fail=1; fi
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_touch_scale.cpp" -o "$OUT/test_touch_scale.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the touch-scale test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_touch_scale.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "touch reads + touch scale (REG-P4-TOUCHSCALE)"
+
+echo
 echo "== Missileer E-4B table (docs/missileer-e4b-table.md) =="
 (
   fail=0
