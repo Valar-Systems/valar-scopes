@@ -71,6 +71,7 @@ static constexpr int RING_LABEL_OUTER_INSET = 14;
 #include "StatsRowPriority.h"  // what this face drops when it fills, decided once
 #include "QrRender.h"
 #include "ConnectLayout.h"
+#include "TouchPoll.h"     // ReadTouch: the panel-to-UI touch conversion (REG-P4-TOUCHSCALE)
 static_assert(connectlayout::QR_MAX_VERSION == qr::MAX_VERSION && connectlayout::QR_QUIET == qr::QUIET,
               "ConnectLayout.h transcribes QrRender.h's limits; they disagree, so the strip-vs-QR bound is wrong");
 #include "Board.h"
@@ -5022,7 +5023,7 @@ void AircraftManager::DrawConnect(BandCanvas& backbuffer)
     centred("[ Reset ]", resetY, lgfx::color888(0, 200, 0));
     // Tap target = the drawn row, padded to a fingertip, derived from the same
     // constant the text uses so the hit box cannot drift from the pixels.
-    resetRowY0 = resetY - 8;
+    resetRowY0 = resetY - connectlayout::RESET_HIT_ABOVE;
     resetRowY1 = resetY + lineH;
 }
 
@@ -9518,7 +9519,11 @@ void AircraftManager::HandleTouch()
     // only, because an overlapping touch I2C transfer wedged the CST816 off the bus until
     // reboot (PR #8 / commit 56a3df2). Removed 2026-08-09 with the board. Do not reinstate it
     // on an S3 as a precaution -- see the cost above, and TouchPoll.h for the same note.
-    touched = tft.getTouch(&tx, &ty);
+    //
+    // Through ReadTouch, like every other edition: it converts the panel's coordinates to the UI's (REG-U: x3 on the
+    // 4-inch, x2 on the 2.1). Reading the driver directly left every radar tap in panel pixels against UI-pixel
+    // targets -- the 4-inch's Reset row answered only a tap far above it (Sitting 1, REG-P4-TOUCHSCALE).
+    touched = ReadTouch(tft, http, tx, ty) == TouchPoll::Touched;
 #ifdef TOUCH_WEDGE_BENCH
     if (touchbench::Dead()) touched = false;   // the simulated dead chip reports nothing
 #endif
