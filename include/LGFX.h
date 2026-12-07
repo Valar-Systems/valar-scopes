@@ -357,4 +357,21 @@ public:
 
         setPanel(&_panel);
     }
+
+    // THE DISPLAY WRITE CLOCK (the screen-speed switch, include/DispSpeed.h). The constructor above builds the bus with
+    // the variant's BLIPSCOPE_DISP_FREQ_WRITE; SetBusWriteHz() replaces it and must run BEFORE init() -- Bus_SPI::config()
+    // stores the value and resets its divider cache, so the next transaction derives the divider from it. BusWriteHz()
+    // reads the clock back FROM THE BUS CONFIG, not from a macro, so the boot line reports what the bus was given. The
+    // ST7701 drives an RGB bus through esp_lcd with no SPI write clock: it reads 0 and cannot be set.
+#if defined(BLIPSCOPE_PANEL_ST7701)
+    uint32_t BusWriteHz() const { return 0; }
+#else
+    uint32_t BusWriteHz() const { return _bus.config().freq_write; }
+    void SetBusWriteHz(uint32_t hz)
+    {
+        auto cfg = _bus.config();
+        cfg.freq_write = hz;
+        _bus.config(cfg);
+    }
+#endif
 };

@@ -17,12 +17,12 @@ Each firmware release `vN` carries the web renderer for its published models. Th
 | `blipscope-web-vN.sha256` | the set's checksums |
 
 ```js
-import { mount } from "./blipscope-web-render-v19.js";
+import { mount } from "./blipscope-web-render-v20.js";
 const radar = await mount(document.querySelector("canvas"), {
-  loaderUrl: "./blipscope-web-s3-128-v19.js",
-  wasmUrl: "./blipscope-web-s3-128-v19.wasm",
-  fontUrl: "./blipscope-web-mono-v19.woff2",   // optional; enables textMode "smooth"
-  config: { latitude: "44.0582", longitude: "-121.3153", radius: "40", "radius-unit": "km" },
+  loaderUrl: "./blipscope-web-s3-128-v20.js",
+  wasmUrl: "./blipscope-web-s3-128-v20.wasm",
+  fontUrl: "./blipscope-web-mono-v20.woff2",   // optional; enables textMode "smooth"
+  config: { latitude: "44.06", longitude: "-121.32", radius: "40", "radius-unit": "km" },
   apiBase: "",                                   // "" = this page's origin
 });
 radar.setTextMode("smooth");                    // or "device" (the panel's glcd font, the default)

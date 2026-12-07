@@ -18,6 +18,11 @@
 
 name = "blipscope-proxy"
 main = "src/index.ts"
+# THE WEAK FORM, prose that does not run: re-read Cloudflare's tracing default on any compatibility_date bump. Cloudflare
+# says it "plans to enable automatic tracing in addition to logs when you set observability.enabled = true", and that
+# "an updated compatibility_date will be required for this change to take effect". A bump could start storing more,
+# with no observability edit at all. scripts/check_privacy_text.py rows IL-A/IL-N guard what this file SAYS (including
+# the enable_workers_observability_tracing flag), and cannot see a default that a date changes.
 compatibility_date = "2025-12-01"
 
 # Build identifier surfaced on /healthz. This default is what `wrangler dev` and
@@ -43,7 +48,8 @@ account_id = "48822e896bb10c45aa6bfe139bcff3d1"
 # they must fall back to api.adsb.lol direct. The relay URLs live per-env below.
 UPSTREAM_ADSB_FI_ENABLED = "false"        # dev/test only -- staging + production below set "true" (adsb.fi is the chain primary)
 UPSTREAM_AIRPLANES_LIVE_ENABLED = "false" # DEAD no-op: airplanes.live is prohibited by operator (hardcoded off)
-ROUTE_ADSBDB_ENABLED = "true"             # route fallback; "false" once adsb.lol routeset recovers
+ROUTE_ADSBDB_ENABLED = "false"            # adsbdb route fallback: OFF unless exactly "true" (docs/adsbdb-off-by-default.md)
+TYPE_ADSBDB_ENABLED = "false"             # adsbdb type backfill: PlaneBase-derived, personal use only per its terms; owner ruling 2026-11-16
 
 [[kv_namespaces]]
 binding = "ENRICH_KV"
@@ -57,8 +63,8 @@ id = "0000000000000000000000000000dev0" # placeholder: tests/dev run in-memory; 
 binding = "WX"
 bucket_name = "blipscope-wx-dev"
 
-# A1's stored packages (docs/basemap-a1.md). DEV/TEST ONLY here: tests get an in-memory bucket. Staging binds its own
-# bucket below; production gets one at D4. The builder never binds it, so the store stays read-only to the builder.
+# A1's stored packages (docs/basemap-a1.md). DEV/TEST ONLY here: tests get an in-memory bucket. Staging and production
+# bind their own buckets below (production's from D4). The builder never binds it, so the store stays read-only to the builder.
 # A1 ALSO NEEDS THE SECRET BASEMAP_NAME_KEY (docs/basemap-name-key.md): a bucket without it is treated as no bucket, with no
 # error, and /healthz's basemap.keyed is what shows it. The secret goes on first.
 [[r2_buckets]]
@@ -185,6 +191,7 @@ UPSTREAM_AIRPLANES_LIVE_ENABLED = "false"
 # canary that resolves can only have come from the rt: mirror, which is the
 # falsifiable version of the same check. Production follows at cutover.
 ROUTE_ADSBDB_ENABLED = "false"
+TYPE_ADSBDB_ENABLED = "false"             # adsbdb type backfill: PlaneBase-derived, personal use only per its terms; owner ruling 2026-11-16
 
 # Full request logs on staging (low traffic). Production should sample --
 # ~200 B/request of JSON at fleet scale is real Workers Logs money; see the
@@ -192,6 +199,15 @@ ROUTE_ADSBDB_ENABLED = "false"
 [env.staging.observability]
 enabled = true
 head_sampling_rate = 1
+
+# Invocation logs OFF (owner ruling, 2026-11-17): the per-request invocation event ("the Request, Response, and
+# related metadata", Cloudflare's words) is not stored. The Worker's own console lines still are. Staging proves it
+# before production; see docs/workers-logs-invocation-off.md.
+# The privacy pages depend on this (README "Privacy & telemetry"; support.html #privacy: no network address, no
+# location estimate, and the activation sentence). scripts/check_privacy_text.py row IL-A fails unless it is the
+# boolean false: absent means ON, Cloudflare's default.
+[env.staging.observability.logs]
+invocation_logs = false
 
 [[env.staging.kv_namespaces]]
 binding = "ENRICH_KV"
@@ -212,15 +228,15 @@ class_name = "BendSnapshotDO"
 binding = "WX"
 bucket_name = "blipscope-wx"
 
-# The basemap builder (docs/basemap-deploy.md, D3): /basemap answers 503 not_configured without this binding. STAGING
-# ONLY until D4's PR binds production. The builder shares the sealed bucket with production's and never writes (MP2),
+# The basemap builder (docs/basemap-deploy.md, D3): /basemap answers 503 not_configured without this binding.
+# Production's is bound below, from D4. The builder shares the sealed bucket with production's and never writes (MP2),
 # so staging must never get a writing build.
 [[env.staging.services]]
 binding = "BASEMAP"
 service = "blipscope-basemap-staging"
 
-# A1's stored packages (docs/basemap-a1.md): STAGING ONLY until D4. Its own bucket, so nothing here can write where the
-# store lives; read and written by this proxy alone.
+# A1's stored packages (docs/basemap-a1.md): staging's own bucket (production's is bound below, from D4), so nothing here
+# can write where the store lives; read and written by this proxy alone.
 # Needs the secret BASEMAP_NAME_KEY too (see the note at the top-level binding).
 [[env.staging.r2_buckets]]
 binding = "BASEMAP_PKG"
@@ -365,6 +381,7 @@ UPSTREAM_AIRPLANES_LIVE_ENABLED = "false"
 # test/route-mirror.test.ts, which pins the mirror's reachability through the
 # key the firmware actually sends and pins THIS value while doing it.
 ROUTE_ADSBDB_ENABLED = "false"
+TYPE_ADSBDB_ENABLED = "false"             # adsbdb type backfill: PlaneBase-derived, personal use only per its terms; owner ruling 2026-11-16
 # Tracks the relay tile TTL, which moves 8 s -> 30 s for the 50-board pilot. The rule is
 # N >= 2 x TTL + 25 s (DEFAULT_FEED_MAX_AGE_MS in upstreams/chain.ts), so 30 s needs
 # >= 85 s: the old 45 s default would mark every normal fetch degraded and walk the whole
@@ -399,6 +416,12 @@ cpu_ms = 200
 enabled = true
 head_sampling_rate = 1.0
 
+# Invocation logs OFF (owner ruling, 2026-11-17), as staging above: our own console lines are still stored.
+# See docs/workers-logs-invocation-off.md. The privacy pages depend on this, as on staging's; check_privacy_text.py
+# row IL-A fails unless it is the boolean false.
+[env.production.observability.logs]
+invocation_logs = false
+
 [[env.production.kv_namespaces]]
 binding = "ENRICH_KV"
 id = "733bf90056104f56be9492e62450a0bf"
@@ -417,6 +440,22 @@ class_name = "BendSnapshotDO"
 [[env.production.r2_buckets]]
 binding = "WX"
 bucket_name = "blipscope-wx"
+
+# THE MAP IN PRODUCTION (docs/basemap-deploy.md, D4). THESE TWO BINDINGS ARE THE SWITCH: without the service binding
+# /basemap answers 503 not_configured, and any production proxy deploy from a tree that holds them switches the map on.
+# So the D4 PR merges inside D4's window, as its first write.
+# The builder, reachable only through this binding (it has no route). It shares the one sealed store bucket with
+# staging's builder and never writes (MP2).
+[[env.production.services]]
+binding = "BASEMAP"
+service = "blipscope-basemap"
+
+# A1's stored packages (docs/basemap-a1.md): production's own bucket, read and written by this proxy alone. It needs the
+# secret BASEMAP_NAME_KEY in production FIRST (a bucket without it is treated as no bucket, with no error), and the
+# lifecycle rule bm-pkg-30d (30 days from upload), checked by scripts/check-pkg-lifecycle.mjs.
+[[env.production.r2_buckets]]
+binding = "BASEMAP_PKG"
+bucket_name = "blipscope-basemap-pkg"
 
 # Same per-colo reasoning as staging (RL_IP: ~3 fast devices per household IP;
 # RL_KEY: per-colo fleet ceiling). Distinct namespace_ids so prod and staging

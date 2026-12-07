@@ -331,6 +331,33 @@ printf '\n===== /healthz wx, every product =====\n'
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wx-products-lines.sh"
 wx_products_section "$HEALTH_BODY"
 
+# The site feed's malformed-flags count (the owner, 2026-11-25: "count every aircraft hidden for this reason, so a
+# change in the feed's format shows as a jump"): bad/n in the last served snapshot, from the /healthz body fetched above
+# (no new request), WARN when bad is not 0 or the block is missing. Information only, like the wx lines: it touches
+# neither pass nor fail. The line and that promise are graded by sitefeed-line.selftest.sh in CI.
+printf '\n===== /healthz site feed, malformed flags =====\n'
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sitefeed-line.sh"
+sitefeed_line "$HEALTH_BODY"
+
+# The rt: route mirror's age (docs/route-mirror-age.md), from the /healthz body fetched above (no new request). The
+# limit is the body's own maxAgeDays: 10 days (the owner, 2026-11-13; docs/route-age-alert.md). FAIL mode since the
+# approved refresh of 2026-11-13 landed and was verified: a PASS counts as a pass and anything else -- stale, no age, no
+# field, an unreadable body -- as a FAIL. A deploy registration grades this line as its OWN row and never rolls back an
+# unrelated deploy over it: a rollback cannot change the data's age (ruled 2026-11-13). Warn mode (information only)
+# stays in routes-age-verdict.sh for the selftest. The verdict and its cases are graded by routes-age-verdict.selftest.sh
+# in CI, which also checks (SV7, SV8) that this script sets fail mode once and counts it.
+printf '\n===== /healthz routes mirror age =====\n'
+ROUTES_AGE_MODE="fail"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/routes-age-verdict.sh"
+RA_TMP="$(mktemp)"
+printf '%s' "$HEALTH_BODY" > "$RA_TMP"
+RA_VERDICT="$(routes_age_verdict "$RA_TMP" "$ROUTES_AGE_MODE")"
+rm -f "$RA_TMP"
+printf 'RESULT: %s   (mode %s)\n' "$RA_VERDICT" "$ROUTES_AGE_MODE"
+if [ "$ROUTES_AGE_MODE" = "fail" ]; then
+  case "$RA_VERDICT" in PASS*) pass=$((pass+1)) ;; *) fail=$((fail+1)) ;; esac
+fi
+
 # Weather (docs/wx-server.md). Until Daniel binds a WX bucket the route is deliberately inert, and the ONLY
 # passing answers are: 503 not_configured (not wired yet), or 200 with a WXC1 crop and an ETag (wired). A
 # 404 means the deployed Worker has no /wx route; a 503 wx_stale means it is wired and the ingest is not
@@ -370,10 +397,19 @@ BM_LAYERS="water,rivers,roads,peaks,places,terrain"
 BM_LEVELS="24743664:246,49487328:246,98974656:246"
 BM_TMP="$(mktemp)"
 BM_HDR="$(mktemp)"
+# A place nobody has asked for answers 202 "building, come back after Retry-After" on its first ask, so the smoke rides
+# it the way a device does: basemap_poll (basemap-verdict.sh) asks at most 12 times, waiting each 202's Retry-After
+# (a cold place adds at most 11 x 15 s), prints every ask, and grades the FINAL answer. One ask read a correct 202 as
+# FAIL on D4's first run (2026-11-30). The fetch writes BM_TMP and BM_HDR afresh on every ask.
+_bm_fetch() {
 BM_STATUS="$(curl -s --max-time 30 -o "$BM_TMP" -D "$BM_HDR" -w '%{http_code}' "${AUTH[@]}" \
   "$BASE/api/v1/blipscope/basemap?lat=$LAT&lon=$LON&r=$BM_R&eps=$BM_EPS&layers=$BM_LAYERS&levels=$BM_LEVELS")"
-printf 'HTTP %s, %s bytes\n' "$BM_STATUS" "$(wc -c < "$BM_TMP" | tr -d ' ')"
-BM_VERDICT="$(basemap_verdict "$BM_STATUS" "$BM_TMP" "$BM_HDR")"
+printf '%s' "$BM_STATUS"
+}
+BM_OUT="$(BASEMAP_FETCH=_bm_fetch basemap_poll "$BM_TMP" "$BM_HDR")"
+printf '%s\n' "$BM_OUT" | sed '$d'
+printf '%s bytes in the final answer\n' "$(wc -c < "$BM_TMP" | tr -d ' ')"
+BM_VERDICT="$(printf '%s\n' "$BM_OUT" | tail -1)"
 printf 'RESULT: %s\n' "$BM_VERDICT"
 case "$BM_VERDICT" in PASS*) pass=$((pass+1)) ;; *) fail=$((fail+1)) ;; esac
 rm -f "$BM_TMP" "$BM_HDR"
@@ -566,6 +602,44 @@ else
   pass=$((pass+1))
 fi
 
+# 2c. ENRICH ON A FIXED HEX. Section 2's row follows the sky and grades the status only, so a deploy's before-run and
+#     after-run can enrich different aircraft, and a grader can then only call them "not comparable". 2c asks ONE hex
+#     in both runs and grades the ANSWER, with a control that must read NOT FOUND from the body. The hex is
+#     SMOKE_FIXED_HEX when the deploy runner hands over the hex the before-run's "2c hex:" line printed, else this
+#     run's T1 hex; the row names carry the hex only. The verdicts and their reasons live in enrich-fixed-verdict.sh,
+#     graded by enrich-fixed-verdict.selftest.sh in CI. Bodies go to files and are never printed: only statuses, v, r,
+#     t, tn, pk and p reach the output, never op.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/enrich-fixed-verdict.sh"
+EF_PICK="$(enrich_fixed_hex "${SMOKE_FIXED_HEX:-}" "${HEX:-}")"
+case "$EF_PICK" in
+  REFUSED*)
+    skip "2c /v1/enrich (fixed hex)" "SMOKE_FIXED_HEX is not 6 lowercase hex digits (its length is ${EF_PICK#REFUSED }), so no 2c request was made. The runner's handoff is broken: fix it, then re-run." ;;
+  NONE*)
+    skip "2c /v1/enrich (fixed hex)" "${EF_PICK#NONE }, so 2c has no hex and made no request." ;;
+  *)
+    EF_HEX="${EF_PICK%% *}"
+    EF_SRC="${EF_PICK#* }"; [ "$EF_SRC" = "T1" ] && EF_SRC="this run's T1"
+    printf '\n2c hex: %s (source: %s)\n' "$EF_HEX" "$EF_SRC"
+    EF_DIR="$(mktemp -d)"
+    ef_row() {   # <name> <http status> <verdict line>: one row, counted like every other
+      printf '\n===== %s =====\nHTTP %s\nRESULT: %s\n' "$1" "$2" "$3"
+      case "$3" in PASS*) pass=$((pass+1)) ;; *) fail=$((fail+1)) ;; esac
+    }
+    EF_S0="$(curl -s --max-time 25 -o "$EF_DIR/e0" -w '%{http_code}' "${AUTH[@]}" "$BASE/v1/enrich/$EF_HEX")"
+    ef_row "2c-E0 /v1/enrich/$EF_HEX" "$EF_S0" "$(enrich_fixed_row "$EF_S0" "$EF_DIR/e0")"
+    EF_S6="$(curl -s --max-time 25 -o "$EF_DIR/e6" -w '%{http_code}' "${AUTH[@]}" \
+      -H "X-Blip-FW: 6" -H "X-Blip-Model: s3-128" "$BASE/v1/enrich/$EF_HEX")"
+    ef_row "2c-E6 /v1/enrich/$EF_HEX (FW 6, s3-128)" "$EF_S6" "$(enrich_fixed_row "$EF_S6" "$EF_DIR/e6")"
+    EF_S7="$(curl -s --max-time 25 -o "$EF_DIR/e7" -w '%{http_code}' "${AUTH[@]}" \
+      -H "X-Blip-FW: 7" -H "X-Blip-Model: s3-128" "$BASE/v1/enrich/$EF_HEX")"
+    ef_row "2c-E7 /v1/enrich/$EF_HEX (FW 7, s3-128)" "$EF_S7" "$(enrich_fixed_row "$EF_S7" "$EF_DIR/e7")"
+    EF_SK="$(curl -s --max-time 25 -o "$EF_DIR/k" -w '%{http_code}' "${AUTH[@]}" "$BASE/v1/enrich/~$EF_HEX")"
+    ef_row "2c-K /v1/enrich/~$EF_HEX (control: must read NOT FOUND)" "$EF_SK" "$(enrich_fixed_control "$EF_SK" "$EF_DIR/k")"
+    enrich_fixed_answer "$EF_HEX" "$EF_DIR/e0" "$EF_DIR/e6" "$EF_DIR/e7"
+    rm -rf "$EF_DIR"
+    ;;
+esac
+
 # 3. config for every model slug the firmware can send (variant::SLUG values).
 #    Note s3-128 / s3-175-amoled have no MODEL_DEFAULTS row -- they resolve to the
 #    BASE config, which is correct, not a miss.
@@ -745,6 +819,16 @@ contains "/credits carries the NOAA MRMS line" 200 \
 contains "/credits carries the OPERA line" 200 \
   "Weather radar outside the US: EUMETNET OPERA CIRRUS maximum-reflectivity composite, created by Meteo France, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Reprojected to a 0.01&deg; grid and binned to 5 dBZ steps by Valar Systems. Not endorsed by EUMETNET." "$BASE/credits"
 
+# The basemap's attribution (docs/basemap-attribution.md; renderCreditsHtml in proxy/src/photolicense.ts): the four US
+# government sources, the terrain and SRTM's notice (its bytes after the copyright sign, so this file stays ASCII).
+# Production has carried them since a deploy took D3's code; nothing checked them until 2026-11-25 (docs/basemap-deploy.md,
+# Q-D3b). test/smoke-credits.test.ts reads these lines and the template, so a needle cannot drift from the page.
+contains "/credits carries the basemap's TIGER/Line line" 200 "TIGER/Line 2024" "$BASE/credits"
+contains "/credits carries the basemap's Gazetteer and SUB-EST2024 line" 200 "Gazetteer and SUB-EST2024" "$BASE/credits"
+contains "/credits carries the basemap's GNIS line" 200 "USGS GNIS Domestic Names" "$BASE/credits"
+contains "/credits carries the basemap's terrain line" 200 "Basemap terrain from AWS Terrain Tiles (Terrarium, zoom 9)." "$BASE/credits"
+contains "/credits carries the basemap's SRTM notice" 200 "COPYRIGHT 2000 BY THE UNITED STATES GOVERNMENT. NO COPYRIGHT CLAIMED UNDER TITLE 17 U.S.C." "$BASE/credits"
+
 # The self-hosted webfonts. Requested BY PATH rather than scraped out of the page
 # so this still fails loudly if the page stops asking for them (which would mean
 # the page changed, not that the fonts are fine).
@@ -778,6 +862,19 @@ contains "/blipscope/support (support page)" 200 "Blipscope Support" "$BASE/blip
 # control deserves to fail by name.
 contains "/blipscope/support (Shopify redirect destination)" 200 "Still stuck" \
   "$BASE/blipscope/support"
+
+# The support page's TEXT against the repo's own file (scripts/check-support-text.mjs): every line changed since the
+# commit production ran BEFORE this deploy is live, no retired privacy claim is back, and the freeze phrase and the site
+# links match. COUNTED. It needs SMOKE_SUPPORT_BASE, that earlier commit (D4's D0 before-run and S4-9 pass P0); without
+# it, one SKIPPED row, because "which lines changed" has no answer. Read at least 300 s after a deploy: the page carries
+# a 300 s cache (staticPage), and a stale page reads like a FAIL. Offline, `--serve-rev <base>` computes the before-run.
+if [ -n "${SMOKE_SUPPORT_BASE:-}" ]; then
+  ST_OUT="$(node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-support-text.mjs" --base "$SMOKE_SUPPORT_BASE" --url "$BASE/blipscope/support" 2>&1)"; ST_RC=$?
+  printf '\n===== /blipscope/support text vs the repo (base %s) =====\n%s\n' "${SMOKE_SUPPORT_BASE:0:12}" "$ST_OUT"
+  if [ "$ST_RC" -eq 0 ]; then printf 'RESULT: PASS\n'; pass=$((pass+1)); else printf 'RESULT: FAIL (exit %s)\n' "$ST_RC"; fail=$((fail+1)); fi
+else
+  skip "/blipscope/support text vs the repo" "SMOKE_SUPPORT_BASE is not set (the commit production ran before this deploy), so no changed lines can be named"
+fi
 
 # NO /missileer/support CHECK, and deliberately not a skip() either. Missileer is
 # still in development and does not need a support page yet, so there is nothing
@@ -969,7 +1066,9 @@ enroll_post "enroll POST, malformed id -> 400 (id shape checked before anything)
 # What replaced it is stronger, because it asserts OUR data rather than a third
 # party being up: routes come from our own CC0 mirror in KV (619,103 rt: keys,
 # rule rev 3), and `npm run verify:routes` enumerates the entire namespace and
-# diffs it per shard against the corpus, with a value assertion on top.
+# diffs it per shard against the corpus, with a value assertion on top. The mirror's
+# AGE is judged above, in the /healthz routes block (docs/route-mirror-age.md): until
+# 2026-11 nothing read meta:routes, and the mirror sat 79 days old unremarked.
 #
 # The history stays, because it is the reason the mirror exists: routeset
 # returned 201 Created with an EMPTY body from 2026-07-08 for seven weeks and
@@ -980,6 +1079,18 @@ enroll_post "enroll POST, malformed id -> 400 (id shape checked before anything)
 # check. The failure was in CONTENT, and only a content check could see it.
 # =============================================================================
 
+
+# The support page's links to our own site (scripts/check-support-links.mjs; its cases are graded by its --selftest in
+# CI). INFORMATION ONLY, and deliberately not counted in PASS/FAIL/SKIPPED: the site is not the proxy, so a site outage
+# must not turn a proxy deploy's smoke red. It is here so the person deploying SEES whether the support page links to a
+# live page with the same terms. CI runs the same check only on a change to a link-bearing file.
+printf '\n===== the support page links (valarscopes.com) =====\n'
+SL_OUT="$(node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-support-links.mjs" 2>&1)"; SL_RC=$?
+printf '%s\n' "$SL_OUT"
+case "$SL_RC" in
+  0) SL_V="PASS" ;; 1) SL_V="FAILED" ;; 2) SL_V="BLIND" ;; 3) SL_V="OUTSIDE" ;; *) SL_V="ERROR (exit $SL_RC)" ;;
+esac
+printf 'RESULT: INFO -- %s (information only; not counted)\n' "$SL_V"
 
 printf '\n================ SUMMARY ================\n'
 printf 'PASS: %d   FAIL: %d   SKIPPED: %d\n' "$pass" "$fail" "$skipped"

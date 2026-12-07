@@ -299,6 +299,28 @@ fi
 )
 note_block $? "FollowState + FollowGeometry"
 
+# --- the detail card's no-photo layout (#670, 2026-11-12) -------------------
+#
+# With no decoded photo and the Follow control offered, a 240 px card's slot
+# layout started its rows at y 162 against a floor of 166, so every row dropped
+# and the card showed only its callsign (v9 through v19). CL1 is that case;
+# CL2 (480 px) and CL3 (no Follow) are its controls (docs/card-nophoto-fix.md).
+# Its own block, OUTSIDE the FollowState subshell above: inside it, a red CL1
+# was reported as "FollowState + FollowGeometry" (read in WSL, 2026-11-12).
+# The subshell's exit is the binary's: 1 is a failure, anything but 0 or 1
+# (127: it did not run; 2: it did not compile) is the rig.
+echo
+echo "== card layout: the no-photo card's rows (#670) =="
+(
+if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_card_layout.cpp"       -o "$OUT/test_card_layout.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the card layout test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_card_layout.exe"
+)
+note_block $? "card layout: the no-photo card's rows (#670)"
+
 # --- what actually collides on the radar (2026-09-17) ----------------------
 #
 # The first version of this counter measured label boxes only. A frame saved
@@ -332,7 +354,7 @@ note_block $? "overlap count (labels AND badges)"
 #
 # Found by the fresh-boot acceptance stalling at step 2 on an iPhone: the lat/lon
 # boxes carried inputmode="decimal", whose keypad has no minus key -- and the
-# hint beneath them said "No minus key? Write 121.315 W", on a keypad with no W
+# hint beneath them said "No minus key? Write 121.31 W", on a keypad with no W
 # either. The advice was unreachable on the one device it addressed.
 #
 # ONE EXTRA -I, AND IT IS NOT ON $INCLUDES. include/CoordParse.h is the single
@@ -1660,6 +1682,8 @@ note_block $? "WX opuk crops (K12)"
 # bit-identical to ProjectAt's body at 788ad44 (test/host/ref_project_at.h, cut verbatim).
 echo
 echo "== RadarProjection =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/test/host" "$ROOT/test/host/test_radar_projection.cpp" -o "$OUT/test_radar_projection.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the radar projection test did not compile"
   cat "$OUT/build.log"
@@ -1672,11 +1696,16 @@ if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "RadarProjection"
 
 # The weather layer (include/WxLayer.h; WD2) against an independent inverse and the planes' projection,
 # over the server-made crops.
 echo
 echo "== WxLayer =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_wx_layer.cpp" -o "$OUT/test_wx_layer.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the weather layer test did not compile"
   cat "$OUT/build.log"
@@ -1689,6 +1718,9 @@ if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "WxLayer"
 
 # Weatherscope's legend layout (src/weatherscope/WxLegend.h) against the round-screen rules (addendum 8: G1-G4).
 # Its sabotages: python -I test/host/sabotage_wx_legend.py. The board's pixels: test/fixtures/wx/legend_check.py.
@@ -1716,6 +1748,8 @@ note_block $? "WxLegend"
 # line per property. Its sabotages: python -I test/host/sabotage_wx_policy.py
 echo
 echo "== WxPolicy =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_wx_policy.cpp" -o "$OUT/test_wx_policy.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the weather policy test did not compile"
   cat "$OUT/build.log"
@@ -1728,12 +1762,17 @@ if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "WxPolicy"
 
 # The sweep over the weather, looks 3 and 4 (include/WxSweep.h; docs/wx-device.md WD6): the two colour rules over every
 # colour, code and level, and the wedge rendered over a synthetic layer at 16 beam angles. Its sabotage (the opaque
 # wedge restored): python -I test/host/sabotage_wx_sweep.py
 echo
 echo "== WxSweep =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_wx_sweep.cpp" -o "$OUT/test_wx_sweep.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the weather sweep test did not compile"
   cat "$OUT/build.log"
@@ -1746,12 +1785,41 @@ if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "WxSweep"
+
+# The sweep's wedge, one copy (include/SweepWedge.h; the owner's "one constant", 2026-11-22): the device's FillWedge
+# against wxsweep::Rasterise at 1,272 frames, pixel for pixel, and DrawHelpers.h read to prove DrawRadarSweep goes
+# through it. Its sabotages (the device's own afterglow, a slice, the peak, main's body, the call):
+# python -I test/host/sabotage_sweep_wedge.py
+echo
+echo "== SweepWedge =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_sweep_wedge.cpp" -o "$OUT/test_sweep_wedge.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the sweep wedge test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_sweep_wedge.exe" "$ROOT/include/DrawHelpers.h"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "SweepWedge"
 
 # The config page's weather legend (include/WxLegendHtml.h; docs/wx-device.md WD8): the HTML the device serves, both
 # looks, each swatch against the layer's own colour. Its sabotage (a swatch typed in by hand, one level off):
 # python -I test/host/sabotage_wx_legend_html.py. The served page: scripts/check-wx-legend.py --url.
 echo
 echo "== WxLegendHtml =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_wx_legend_html.cpp" -o "$OUT/test_wx_legend_html.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the weather legend test did not compile"
   cat "$OUT/build.log"
@@ -1764,12 +1832,17 @@ if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "WxLegendHtml"
 
 # The config page's weather-look select (include/WxLookSelectHtml.h, wxs2::LookFromStored; docs/wx-device.md K1, K2):
 # a shipping setting since 2026-10-29, look A by default, Daniel's labels. Its sabotages (a label one character off;
 # absence read as B): python -I test/host/sabotage_wx_look_select.py.
 echo
 echo "== WxLookSelectHtml =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_wx_look_select.cpp" -o "$OUT/test_wx_look_select.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the weather look select test did not compile"
   cat "$OUT/build.log"
@@ -1782,11 +1855,16 @@ if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "WxLookSelectHtml"
 
 # S2, the weather layer's colours (include/WxS2.h; WD4 and its addenda), for BOTH bench looks (A 40 %, B 25 %). The
 # planes' colours are read from src/AircraftManager.cpp. Its sabotages: test/host/sabotage_wx_s2.py, run below.
 echo
 echo "== WxS2 =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_wx_s2.cpp" -o "$OUT/test_wx_s2.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the S2 colour test did not compile"
   cat "$OUT/build.log"
@@ -1806,12 +1884,17 @@ else
   "$PY" "$ROOT/test/host/sabotage_wx_s2.py" "$ROOT" "$CXX"
   [ "$?" -ne 0 ] && fail=1
 fi
+  exit "$fail"
+)
+note_block $? "WxS2"
 
 # The avionics look (include/WxAvionics.h; docs/wx-device.md, the ruling of 2026-11-06 and its re-registration): the
 # Blipscope's own table, drizzle hidden, the planes' cyan/white, and Weatherscope's table held unchanged by its hash.
 # Its sabotages: test/host/sabotage_wx_avionics.py, run below.
 echo
 echo "== WX avionics =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_wx_avionics.cpp" -o "$OUT/test_wx_avionics.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the avionics test did not compile"
   cat "$OUT/build.log"
@@ -1831,9 +1914,14 @@ else
   CXX="$CXX" "$PY" "$ROOT/test/host/sabotage_wx_avionics.py"
   [ "$?" -ne 0 ] && fail=1
 fi
+  exit "$fail"
+)
+note_block $? "WX avionics"
 
 echo
 echo "== WX layer switch =="
+(
+  fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_wx_layer_switch.cpp" -o "$OUT/test_wx_layer_switch.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the weather switch test did not compile"
   cat "$OUT/build.log"
@@ -1871,12 +1959,17 @@ else
   CXX="$CXX" "$PY" "$ROOT/test/host/sabotage_wx_layer_switch.py"
   [ "$?" -ne 0 ] && fail=1
 fi
+  exit "$fail"
+)
+note_block $? "WX layer switch"
 
 # The web build's kiosk and the venue's airfield (docs/web-kiosk-airfield.md): KI1-KI3 and KI5 on include/PollCadence.h,
 # built as a device and as the web build; AF1-AF2 on tools/web-renderer/web/web_route.h; KW1, the call sites; KI4's
 # scan selftest; and the plants, test/host/sabotage_web_kiosk.py. AF3 and KI4's wasm control run in the web workflow.
 echo
 echo "== Web kiosk and airfield =="
+(
+  fail=0
 for t in test_poll_cadence:include test_poll_cadence_web:include test_web_route:tools/web-renderer/web; do
   name="${t%%:*}"; inc="${t#*:}"
   if ! "$CXX" $FLAGS -I"$ROOT/$inc" "$ROOT/test/host/$name.cpp" -o "$OUT/$name.exe" 2>"$OUT/build.log"; then
@@ -1906,12 +1999,17 @@ else
   CXX="$CXX" "$PY" "$ROOT/test/host/sabotage_web_kiosk.py"
   [ "$?" -ne 0 ] && fail=1
 fi
+  exit "$fail"
+)
+note_block $? "Web kiosk and airfield"
 
 # WD5o, the dot marker's black outline (docs/wx-device.md, WD5 addendum 3): the construction is read from
 # src/AircraftManager.cpp and rasterised with LovyanGFX's fillCircle, ported. The bench cannot grade it, since
 # markers are triangles by default. Its sabotages: test/host/sabotage_wx_outline.py, run below.
 echo
 echo "== WX outline =="
+(
+  fail=0
 if ! "$CXX" $FLAGS "$ROOT/test/host/test_wx_outline.cpp" -o "$OUT/test_wx_outline.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the outline test did not compile"
   cat "$OUT/build.log"
@@ -1931,9 +2029,14 @@ else
   "$PY" "$ROOT/test/host/sabotage_wx_outline.py" "$ROOT" "$CXX"
   [ "$?" -ne 0 ] && fail=1
 fi
+  exit "$fail"
+)
+note_block $? "WX outline"
 
 echo
 echo "== WX wiring: the switch's default, and GetBytes' body (docs/wx-device.md, WD5b and WD5t4) =="
+(
+  fail=0
 # Read from the source: "wx-layer" is ON by default in both of its readers, and GetBytes holds no String body.
 # The selftest plants one break per check in a copy and requires exactly that check to go red.
 if [ -z "$PY" ]; then
@@ -1945,11 +2048,36 @@ else
   "$PY" "$ROOT/test/host/check_wx_wiring.py" "$ROOT" --selftest
   [ "$?" -ne 0 ] && fail=1
 fi
+  exit "$fail"
+)
+note_block $? "WX wiring: the switch's default, and GetBytes' body (docs/wx-device.md, WD5b and WD5t4)"
+
+echo
+echo "== Config save: no toggle counted that the page never renders (the v20 'left unchanged' fix) =="
+(
+  fail=0
+# Read from the source, for the shipping radar env (platformio.ini, -D only) and the same + WX_LAYER_SHIPS: every
+# SaveToggle compiled into a build has a checkbox in that build, so a full-form save counts nothing as "left
+# unchanged". The selftest first: each of its plants must turn exactly its own assertion red.
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the config save's vocabulary cannot be checked."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_save_vocab.py" "$ROOT" --selftest
+  [ "$?" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/check_save_vocab.py" "$ROOT"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "Config save: no toggle counted that the page never renders (the v20 'left unchanged' fix)"
 
 # WD5e's bench analysis (scripts/wx-fb-check.py; docs/wx-device.md, WD5 addendum 4) is graded here on synthetic
 # frames, one verdict each, so it is known to fail, refuse and go blind before it ever reads a real capture.
 echo
 echo "== WX frame check (WD5e's analysis, selftest) =="
+(
+  fail=0
 if [ -z "$PY" ]; then
   echo "FAIL: no WORKING python found; the frame check's selftest cannot run."
   fail=1
@@ -1957,6 +2085,9 @@ else
   "$PY" "$ROOT/scripts/wx-fb-check.py" --selftest
   [ "$?" -ne 0 ] && fail=1
 fi
+  exit "$fail"
+)
+note_block $? "WX frame check (WD5e's analysis, selftest)"
 
 # Weatherscope's feed interfaces (src/weatherscope/WxFeeds.h) against fakes, with no Arduino core and no stored
 # implementation (docs/weatherscope-stage3.md A6.2, D1). Its sabotage: python -I tools/weatherscope/s32/s32.py d1host --sabotage
@@ -2244,8 +2375,9 @@ fi
 note_block $? "WxLayout"
 
 # Weatherscope 3.5b's device code (docs/weatherscope-stage3.md A10.11, as A12.39 restates it): the BMPK reader
-# (include/BasemapPackage.h), the basemap rasteriser (WxBasemap.h), the fold, the basemap key and the peaks -- 84 named
-# cases, and A12.53's 8 for the key's reason: 92, and S4.21's 4 for the bridge: 96. Its sabotages: python -I test/host/sabotage_wx_basemap.py
+# (include/BasemapPackage.h), the basemap rasteriser (WxBasemap.h), the fold, the basemap key and the peaks -- the
+# test's kCases named cases, in its kFamilies (S4.30: checked every run, so no count is typed here). Its sabotages:
+# python -I test/host/sabotage_wx_basemap.py
 echo
 echo "== WxBasemap =="
 (
@@ -2331,6 +2463,61 @@ fi
 )
 note_block $? "MapFetch"
 
+# The map package's exact-cap boundary (include/BodyCap.h): GetBytes' two size-cap decisions, moved into a header so
+# this runs them: exactly cap ACCEPTED and cap + 1 REFUSED, on the Content-Length and the chunked path
+# (test_body_cap.cpp), and GetBytes read to prove it holds no cap decision of its own (check_body_cap.py). A package at
+# its cap is live (map-server, 2026-11-22). Its sabotages: python -I test/host/sabotage_body_cap.py
+echo
+echo "== BodyCap =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_body_cap.cpp" -o "$OUT/test_body_cap.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the body cap test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_body_cap.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the body cap test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; BC-SRC cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/check_body_cap.py" "$ROOT"
+  rc=$?
+  [ "$rc" -ge 2 ] && { echo "FAIL: BC-SRC's check did not run (exit $rc). This is the RIG."; exit 2; }
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "BodyCap"
+
+# The screen-speed switch's pure part (include/DispSpeed.h; the owner, 2026-11-28: "switch: in v20", "default: auto"):
+# the key's value -> the boot clock (an unreadable value boots STANDARD, never fast), the save (a change reboots once;
+# the same value, and a never-saved board's first save of "auto", do not; a value outside the three is refused) and the
+# page's shown value (test_disp_speed.cpp, 18 named rows). Its plants: python -I test/host/sabotage_disp_speed.py
+echo
+echo "== DispSpeed =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_disp_speed.cpp" -o "$OUT/test_disp_speed.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the screen-speed switch test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_disp_speed.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the screen-speed switch test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "DispSpeed"
+
 # The Blipscope's map draw, step B (docs/blipscope-map-client-steps.md): check_map_draw.py holds CD4 (CB10's refusal is
 # present wherever a draw region is, and BLIPSCOPE_MAP_STEP_C is defined nowhere but step C's header); CD1-CD3 join it
 # with the draw files. Its sabotages: python -I test/host/sabotage_map_draw.py (run by the driver blocks below).
@@ -2347,6 +2534,131 @@ echo "== MapDraw =="
   exit "$rc"
 )
 note_block $? "MapDraw"
+
+# The Blipscope's place names, step B (docs/blipscope-map-client-steps.md, "MapPlaces.h (CB6-CB8)"): include/MapPlaces.h
+# held to CB6 (the registered counts over KJAC, KSFO and Bend, every ladder step and 8 rotations, and the rule's
+# properties) and CB7 (the anchors against Build's mapping and radarproj::Project): 32 cases. CB8 and CB8b are source
+# rows in check_map_draw.py (the MapDraw block). Its sabotages: python -I test/host/sabotage_map_places.py (run by the
+# driver blocks below).
+echo
+echo "== MapPlaces =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_map_places.cpp" -o "$OUT/test_map_places.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the place-name test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_map_places.exe" "$ROOT/test/fixtures/wx"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the place-name test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "MapPlaces"
+
+# The Blipscope's composer and stale test, step B (docs/blipscope-map-client-steps.md, "MapCompose.h (CB1-CB5, CB9,
+# CB11)" and Q-MC14's re-freeze): include/MapCompose.h held to its 28 rows (step C: CB9 slice and spans) over the KJAC fixture -- S3's order, the byte
+# order, no allocation before a package, the key (one Build per changed input, none per frame, a failed Build not
+# retried), one compose per weather change, all-or-none allocation with Forget and growth, and the names refused over
+# 128 airports. Its sabotages: python -I test/host/sabotage_map_compose.py (run by the driver blocks below).
+echo
+echo "== MapCompose =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_map_draw.cpp" -o "$OUT/test_map_draw.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the composer test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_map_draw.exe" "$ROOT/test/fixtures/wx"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the composer test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "MapCompose"
+
+# Step D (docs/blipscope-map-client-steps.md, "Step D" and "Step D's other half"): the page's map section
+# (include/MapSettingsHtml.h: DOC2, DNC2, D1's page row), the terrain setting (include/MapTerrain.h: D1; D3 against
+# test/host/ref/MapLayer_main.h, main's MapLayer.h before step D) and the town names in the composer (DNP1, DNP2) and S8C (test_map_s8: terrain never moves a line). DOC1
+# and DNC1 are in test_config_migration above. Their plants: python -I test/host/sabotage_map_settings.py.
+echo
+echo "== Step D: the map's settings =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_map_settings_html.cpp" -o "$OUT/test_map_settings_html.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the map settings page test did not compile"; cat "$OUT/build.log"; exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" -I"$ROOT/test/host" "$ROOT/test/host/test_map_terrain.cpp" -o "$OUT/test_map_terrain.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the terrain setting test did not compile"; cat "$OUT/build.log"; exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_map_names.cpp" -o "$OUT/test_map_names.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the town names test did not compile"; cat "$OUT/build.log"; exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_map_s8.cpp" -o "$OUT/test_map_s8.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the S8 line measure did not compile"; cat "$OUT/build.log"; exit 2
+fi
+worst=0
+for t in "test_map_settings_html.exe" "test_map_terrain.exe $ROOT/test/fixtures/wx" "test_map_names.exe $ROOT/test/fixtures/wx" "test_map_s8.exe $ROOT/test/fixtures/wx"; do
+  # shellcheck disable=SC2086
+  "$OUT/"$t
+  rc=$?
+  if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+    echo "FAIL: $t did not run as a test (exit $rc). This is the RIG, not the code."; exit 2
+  fi
+  [ "$rc" -gt "$worst" ] && worst=$rc
+done
+exit "$worst"
+)
+note_block $? "Step D"
+
+# Step C's scope addition (docs/blipscope-map-client-steps.md, "Step C's scope addition: airportsGen moves only when the
+# airports CONTENT changes", and its amendment): include/MapAirportsKey.h held to its 13 rows -- an identical refetch,
+# empty or listed, is no change; the empty list's hash is kEmptyHash and the boot value; each field the names' obstacles
+# read, the order and the length each make a change; a refetch after the clear is one. Its sabotages: python -I
+# test/host/sabotage_map_airports.py (run by the driver blocks above).
+echo
+echo "== MapAirportsKey =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_map_airports.cpp" -o "$OUT/test_map_airports.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the airports key test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_map_airports.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the airports key test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "MapAirportsKey"
+
+# Step C, the sweep over the map (docs/blipscope-map-client-steps.md, "Step C: the wedge's green added to the map"; S7):
+# include/MapSweep.h held to its 9 rows -- over black the add is today's wedge for every level (CS1, CS3), red and blue
+# are kept and green capped (CS2), the weather's drawn codes are untouched (CS4-A/-B), each pixel is added to once and the
+# marks cleared (CS5), and Bend's map stays visible under the beam (CS6). Its sabotages: python -I
+# test/host/sabotage_map_sweep.py (run by the driver blocks above).
+echo
+echo "== MapSweep =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_map_sweep.cpp" -o "$OUT/test_map_sweep.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the sweep test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_map_sweep.exe" "$ROOT/test/fixtures/wx"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the sweep test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "MapSweep"
 
 # Weatherscope 3.5a's K rows: 25 screens through the device's path (WxScenes.h + Compose) against ref35.py's
 # independent rendering (test/fixtures/wx/k35.ref.txt, regenerated by ref35.py --k --check), docs/weatherscope-stage3.md
@@ -2562,6 +2874,190 @@ if [ "$rc" -eq 2 ]; then echo "FAIL: R0b refused its fixtures (the rig)"; exit 2
   exit "$fail"
 )
 note_block $? "Weatherscope R0 and R0b (the reference's controls, A12.18)"
+
+echo
+echo "== image-compare (#656): the comparator's fixtures and refusals =="
+# docs/image-compare.md. The fixtures are committed stores (test/fixtures/image-compare); this needs pyelftools, and
+# not the cross-compiler. A missing pyelftools or a crash is the rig (exit 2), never a red.
+(
+if [ -z "$PY" ] || ! "$PY" -c "import elftools" >/dev/null 2>&1; then
+  echo "FAIL: no python with pyelftools; the image-compare selftest cannot run. This is the RIG, not the code."
+  exit 2
+fi
+"$PY" -B "$ROOT/scripts/image-compare.py" selftest
+rc=$?
+[ "$rc" -eq 0 ] && exit 0
+[ "$rc" -eq 1 ] && exit 1
+exit 2
+)
+note_block $? "image-compare selftest (#656)"
+
+# P6 (docs/speed-p5p6.md on weatherscope/speed-p5p6; bench branch bench/speed-p6): the label cache
+# (include/LabelCache.h) against today's layout, with the REAL formatters and key: src/AircraftInfoFields.{h,cpp} are
+# staged beside test/host/p6_fake/TrackedAircraft.h (as models/TrackedAircraft.h) and built with P6's String shim.
+# Its plants (test/host/sabotage_p6_labels.py) run in the drivers' passes above.
+echo
+echo "== P6: the label cache against today's layout =="
+(
+P6="$OUT/p6src"
+rm -rf "$P6" && mkdir -p "$P6/models" &&
+  cp "$ROOT/src/AircraftInfoFields.cpp" "$ROOT/src/AircraftInfoFields.h" "$P6/" &&
+  cp "$ROOT/test/host/p6_fake/TrackedAircraft.h" "$P6/models/TrackedAircraft.h" ||
+  { echo "FAIL: could not stage P6's sources. This is the RIG, not the code."; exit 2; }
+if ! "$CXX" $FLAGS -I"$ROOT/test/host/p6_shim" -I"$ROOT/include" -I"$P6" "$ROOT/test/host/test_p6_labels.cpp" \
+       "$P6/AircraftInfoFields.cpp" -o "$OUT/test_p6_labels.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the P6 label test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_p6_labels.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the P6 label test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "P6: the label cache against today's layout"
+
+# Labels default to the type only (the owner's ruling, 2026-11-25; _handoffs/p4/typeonly/REG-type-only.txt). It reads
+# the SHIPPING field table and preset buttons from the tree at run time, so it tests them and not a copy. Its plants:
+# _handoffs/p4/typeonly/sabotage_type_only.py.
+echo
+echo "== labels default to the type only =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_type_only_default.cpp" -o "$OUT/test_type_only_default.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the type-only default test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_type_only_default.exe" "$ROOT"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the type-only default test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "labels default to the type only"
+
+# The config page's Aircraft details list marks exactly one option selected, and its hint says what Blipscope Cloud
+# sends (the owner, 2026-11-26; _handoffs/p4/privacy/REG-hint-v20.txt). It reads the SHIPPING
+# src/ConfigurationWebServer.cpp at run time, so it tests the real <select> and processor lines, not a copy.
+echo
+echo "== the Aircraft details list: one option selected =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_local_details_select.cpp" -o "$OUT/test_local_details_select.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the Aircraft details list test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_local_details_select.exe" "$ROOT"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the Aircraft details list test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "the Aircraft details list: one option selected"
+
+echo
+echo "== strings_elf: the image-level text check's selftest (Q-6b-6) =="
+# docs/blipscope-map-client-steps.md Q-6b-4 and Q-6b-6: scripts/strings_elf.py's selftest, on synthetic objects it
+# writes itself. It needs python and a readelf (binutils', or the xtensa toolchain's); a missing one is the RIG
+# (exit 2), never a red. Wrapped from the start, so its red is listed.
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no working python; the strings_elf selftest cannot run. This is the RIG, not the code."
+  exit 2
+fi
+RE="$(command -v readelf 2>/dev/null)"
+[ -z "$RE" ] && RE="$(ls "$HOME"/.platformio/packages/toolchain-xtensa*/bin/*-readelf* 2>/dev/null | head -1)"
+if [ -z "$RE" ]; then
+  echo "FAIL: no readelf on PATH or in the xtensa toolchain; the strings_elf selftest cannot run. This is the RIG, not the code."
+  exit 2
+fi
+"$PY" -B "$ROOT/scripts/strings_elf.py" --selftest --readelf "$RE"
+rc=$?
+[ "$rc" -eq 0 ] && exit 0
+[ "$rc" -eq 1 ] && exit 1
+exit 2
+)
+note_block $? "strings_elf: the image-level text check's selftest (Q-6b-6)"
+
+echo
+echo "== bench markers, from the other side: the hooks' tags == check-no-bench-hooks.sh's MARKERS =="
+# scripts/bench-marker-xcheck.py derives the marker set from the hooks themselves (bench-shaped tags in string literals
+# under src/ and include/) and requires it to EQUAL the MARKERS line. So a hook added without its marker, or a marker
+# left after its hook is gone, is red here on every PR, not discovered in a release scan. Its two plants are this
+# block's controls, each graded on the WHOLE difference line: an unlisted hook must read exactly [zz-bench], and a
+# dropped marker exactly the list's last entry. Here-strings, not pipes: under pipefail a `printf | grep -q` can read
+# as a failure when grep exits first. A missing python or an instrument failure is the rig (exit 2), never a red.
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no working python; the bench-marker cross-check cannot run. This is the RIG, not the code."
+  exit 2
+fi
+X="$ROOT/scripts/bench-marker-xcheck.py"
+bad=0
+out="$("$PY" -I -B "$X" "$ROOT")"; rc=$?
+grep -E '^(  DIFF|in the source|MARKER XCHECK|STOP|[0-9]+ source files)' <<< "$out"
+[ "$rc" -eq 2 ] && exit 2
+if [ "$rc" -eq 0 ] && grep -qx 'MARKER XCHECK: EQUAL' <<< "$out"; then
+  echo "  ok   the hooks' tags equal MARKERS"
+else
+  echo "  FAIL the hooks' tags and MARKERS differ (exit $rc)"; bad=1
+fi
+out="$("$PY" -I -B "$X" "$ROOT" --plant-hook)"; rc=$?
+[ "$rc" -eq 2 ] && { printf '%s\n' "$out"; exit 2; }
+want="in the source, not in MARKERS: ['zz-bench']; in MARKERS, not in the source: []"
+if [ "$rc" -eq 1 ] && grep -qxF "$want" <<< "$out"; then
+  echo "  ok   CONTROL: an unlisted hook reads exactly [zz-bench]"
+else
+  echo "  FAIL CONTROL: the planted unlisted hook did not read exactly [zz-bench] (exit $rc)"; bad=1
+fi
+out="$("$PY" -I -B "$X" "$ROOT" --plant-drop)"; rc=$?
+[ "$rc" -eq 2 ] && { printf '%s\n' "$out"; exit 2; }
+last="$(sed -n "s/^PLANT: MARKERS' last entry \[\(.*\)\] removed.*/\1/p" <<< "$out")"
+want="in the source, not in MARKERS: ['$last']; in MARKERS, not in the source: []"
+if [ "$rc" -eq 1 ] && [ -n "$last" ] && grep -qxF "$want" <<< "$out"; then
+  echo "  ok   CONTROL: a dropped marker reads exactly [$last]"
+else
+  echo "  FAIL CONTROL: the dropped marker did not read exactly as the list's last entry (exit $rc)"; bad=1
+fi
+exit "$bad"
+)
+note_block $? "bench markers, from the other side"
+
+# P5 1b (REG-1b-main): both sweep blends from one table (include/WxSweepLut.h, include/MapSweep.h's Table overload)
+# against their per-pixel references: W5c the weather's at all 3,600 angles, W5d the map's over test_map_sweep's
+# populations (its W5d counts read against test_map_sweep's printed counts) and W5c's scene. Its plants
+# (test/host/sabotage_p5_blend.py) run in the drivers' passes above.
+echo
+echo "== P5 1b: the table blends against wxsweep::Blend and mapsweep::Blend =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_p5_blend.cpp" -o "$OUT/test_p5_blend.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the P5 blend test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+# CS6's package is the file test_map_sweep.cpp reads. Its name is written there alone, so it is taken from that file's
+# one "/basemap/<name>.bmpk" literal: exactly one, or the RIG (sabotage_p5_blend.py takes it the same way).
+CS6_REL="$(grep -o '"/basemap/[A-Za-z0-9_.-]*\.bmpk"' "$ROOT/test/host/test_map_sweep.cpp" | tr -d '"')"
+if [ "$(printf '%s\n' "$CS6_REL" | grep -c .)" -ne 1 ]; then
+  echo "FAIL: test_map_sweep.cpp does not hold exactly one CS6 package literal. This is the RIG, not the code."
+  exit 2
+fi
+"$OUT/test_p5_blend.exe" "$ROOT/test/fixtures/wx$CS6_REL"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the P5 blend test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "P5 1b: the table blends against wxsweep::Blend and mapsweep::Blend"
 
 echo
 if [ -n "$RIG_BLOCKS$FAILED_BLOCKS" ]; then

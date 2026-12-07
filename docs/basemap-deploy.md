@@ -11,7 +11,7 @@ Nothing here is code yet. The questions below decide the code, so they come firs
 | **D0** (production) | the proxy with the route and **no binding**; `/healthz` gains `basemap: "not_configured"`; `smoke-prod.sh` gains a `/basemap` check passing on exactly `503 not_configured`, or `200` with BMPK magic, an ETag and `validate()` → kOk | the `/healthz` field and the smoke check, both |
 | **D2** | the builder Worker `blipscope-basemap`, staging then production, **no route**, stamped by a script as `deploy.sh` stamps the proxy; dry runs show the R2 binding in both envs | a wrangler config for the builder; its deploy step; see Q1 and Q2 for two things that would go wrong as written |
 | **D3** (staging) | the proxy's `BASEMAP` binding; V1 `/healthz` `basemap` = `{store, rev, commit}` "with the builder's commit"; V2-V5 | the binding; **the builder does not return its commit**, so V1 cannot be met (Q4); `/credits` gains the attribution block, and the smoke its `/credits` half |
-| **D4** (production) | the same binding in production; V1-V4, then V6 on the fleet's traffic | the binding |
+| **D4** (production) | **both** bindings in production: `[[env.production.services]] BASEMAP = "blipscope-basemap"` and `[[env.production.r2_buckets]] BASEMAP_PKG = "blipscope-basemap-pkg"`; before them, the secret `BASEMAP_NAME_KEY` (K1, `docs/basemap-name-key.md`) and the bucket with its lifecycle rule `bm-pkg-30d` (30 days from upload, checked by `check-pkg-lifecycle.mjs`); V1-V4, then V6 on the fleet's traffic | the bindings (the D4 PR), the secret, the bucket |
 
 ## Five questions, each with a recommendation
 
@@ -438,6 +438,8 @@ Nothing here is code yet. The questions below decide the code, so they come firs
 - **Why:** `smoke-prod.sh` runs against production. Production carries the new `/credits` lines only once a production deploy includes the D3 code, which is D4's.
 - **What would happen otherwise:** the half's five checks would read FAIL on every production smoke between D3 and D4. A permanently red check gets read past.
 - **Recommended:** it lands with the production binding, in the D4 PR. MA2 holds the page's content in CI meanwhile.
+
+**Appended 2026-11-25:** Q-D3b's premise has lapsed. Production's `/credits` has carried the basemap's lines since a production deploy took D3's code (read 2026-11-25: HTTP 200, each line once). So the five checks landed in `smoke-prod.sh` in their own PR, not D4's (the orchestrator's ruling), with `test/smoke-credits.test.ts` tying each to the template.
 
 **The order, if Q-D3a and Q-D3b are ruled as recommended:**
 1. D0, in its slot.
