@@ -59,7 +59,12 @@ public:
 
     // text/state setters and queries: no coordinates -> forward unchanged
     template <typename T> void setTextColor(const T& color) { s_.setTextColor(color); }
+#if defined(BLIPSCOPE_SHARP720_PROTO)
+    // REG-P4-SHARP720-PROTO S3 (bench only): text at the area his rules give at 720 (cap ~21.9 px).
+    void setTextSize(float size) { s_.setTextSize(size * 3.0f); }
+#else
     void setTextSize(float size) { s_.setTextSize(size); }
+#endif
     template <typename T> int32_t textWidth(const T& str) { return s_.textWidth(str); }
     int32_t fontHeight() { return s_.fontHeight(); }
 

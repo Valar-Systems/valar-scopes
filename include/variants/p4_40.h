@@ -64,13 +64,21 @@
 #define BLIPSCOPE_TOUCH_PIN_RST  (-1)
 #define BLIPSCOPE_TOUCH_I2C_ADDR 0x5D
 #define BLIPSCOPE_TOUCH_FREQ     400000
+#if defined(BLIPSCOPE_SHARP720_PROTO)
+#define BLIPSCOPE_UI_SCALE 1   // REG-P4-SHARP720-PROTO S3 (bench only): drawn natively at 720, not tripled
+#else
 #define BLIPSCOPE_UI_SCALE 3   // REG-U: each UI pixel a 3x3 block on the 720x720 panel
+#endif
 
 namespace variant {
     // Screen geometry (round; square bounding box).
     // REG-U (the owner, 2026-12-01: "go U"): the UI is the 1.28" one, drawn at 240 and shown 3x on the 720
     // glass. BLIPSCOPE_UI_SCALE is above; variant::PANEL_SIZE = SCREEN_SIZE * UI_SCALE comes from Variant.h.
+#if defined(BLIPSCOPE_SHARP720_PROTO)
+    constexpr int SCREEN_SIZE = 720;   // REG-P4-SHARP720-PROTO S3 (bench only): the frame-cost prototype
+#else
     constexpr int SCREEN_SIZE = 240;
+#endif
 
     // Capabilities.
     constexpr bool BANDED_RENDER = false; // 32 MB PSRAM: render the whole frame at once

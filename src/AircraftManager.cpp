@@ -71,6 +71,9 @@ static constexpr int RING_LABEL_OUTER_INSET = 14;
 #include "StatsRowPriority.h"  // what this face drops when it fills, decided once
 #include "QrRender.h"
 #include "ConnectLayout.h"
+#if defined(BLIPSCOPE_SYNTH_TRAFFIC)
+#include "SynthTraffic.h"   // REG-P4-SHARP720-PROTO S1/S2: bench only
+#endif
 #include "TouchPoll.h"     // ReadTouch: the panel-to-UI touch conversion (REG-P4-TOUCHSCALE)
 static_assert(connectlayout::QR_MAX_VERSION == qr::MAX_VERSION && connectlayout::QR_QUIET == qr::QUIET,
               "ConnectLayout.h transcribes QrRender.h's limits; they disagree, so the strip-vs-QR bound is wrong");
@@ -818,6 +821,13 @@ void AircraftManager::Initialise()
     // note on hasLocation in the header. A factory-fresh or factory-reset device
     // lands here with both empty, and the radar has nothing to centre on.
     hasLocation = latStr.length() > 0 && lonStr.length() > 0;
+#if defined(BLIPSCOPE_SYNTH_TRAFFIC)
+    // REG-P4-SHARP720-PROTO S2 (bench only): a public airport (KSFO, 2 dp) held in RAM, never written to NVS, so the
+    // board lands on the Radar face around the synthetic sky.
+    lat = 37.62;
+    lon = -122.38;
+    hasLocation = true;
+#endif
     // Follow's home field is resolved once and cached (see ResolveHomeField).
     // Initialise re-runs on every config save, and a save is the only way the
     // location can move -- so this is exactly where the cache must be dropped.
@@ -3044,6 +3054,12 @@ void AircraftManager::RunFetchTask()
             // was taken on the cloud build with the feed genuinely saturated.)
             constexpr int BLIPS_LIMIT = 40;
             static_assert(BLIPS_LIMIT <= (int)MAX_AIRCRAFT, "blips limit must fit the tracked cap");
+#if defined(BLIPSCOPE_SYNTH_TRAFFIC)
+            // REG-P4-SHARP720-PROTO S2 (bench only): no request; the parse branch below fills the synthetic sky.
+            result.success = true;
+            result.statusCode = 200;
+            if (false)
+#endif
             result = http.GetJson(
                 CloudFeed::BlipsUrl(req->cloudBase), doc,
                 { { "lat", wireloc::Center(req->lat) },   // 2 dp; same Worker tile (WireLocation.h)
@@ -3114,6 +3130,30 @@ void AircraftManager::RunFetchTask()
         }
 #ifdef FEATURE_CLOUD_FEED
         else if (req->cloud) {
+#if defined(BLIPSCOPE_SYNTH_TRAFFIC)
+            {
+                // REG-P4-SHARP720-PROTO S2 (bench only): BLIPS_LIMIT synthetic contacts, deterministic in time.
+                const long now = (long)time(nullptr);
+                const double t = (double)millis() / 1000.0;
+                for (int i = 0; i < 40; ++i) {
+                    const synthtraffic::Contact c = synthtraffic::At(i, 40, t, req->lat, req->lon, req->rangeKm);
+                    Aircraft ac;
+                    char hex[8], cs[12];
+                    snprintf(hex, sizeof hex, "%06lx", (unsigned long)c.icao);
+                    snprintf(cs, sizeof cs, "SYN%02d", i);
+                    ac.icao24 = hex; ac.callsign = cs; ac.originCountry = "";
+                    ac.timePosition = now; ac.lastContact = now;
+                    ac.latitude = (float)c.lat; ac.longitude = (float)c.lon;
+                    ac.baroAltitude = c.altM; ac.geoAltitude = c.altM; ac.onGround = false;
+                    ac.velocity = c.gsMps; ac.trueTrack = c.trackDeg; ac.verticalRate = 0.0f;
+                    ac.squawk = "1200"; ac.spi = false; ac.positionSource = 0; ac.category = 0;
+                    res->aircraft.push_back(ac);
+                }
+                res->dataEpoch = now;
+                res->ok = true;
+            }
+            if (false)
+#endif
             if (CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch))
                 res->ok = true;
             else // schema-version mismatch or malformed body: never wipe the picture over it

@@ -27,6 +27,10 @@
 #include "Board.h"
 #include "UpscaleNN.h"
 #include <esp_cache.h>
+#if defined(BLIPSCOPE_SHARP720_PROTO)
+#include <esp_heap_caps.h>   // REG-P4-SHARP720-PROTO S3: the blend bench's PSRAM scratch
+#include <esp_timer.h>
+#endif
 
 #if defined(CONFIG_ESP_WIFI_REMOTE_ENABLED)
 #include "esp32-hal-hosted.h"
@@ -102,8 +106,39 @@ void variant::BoardPreInit()
 // REG-U U2: the UI frame (240) into the 720x720 DSI framebuffer, each pixel a UI_SCALE x UI_SCALE block, in the
 // framebuffer's own byte order (rgb565_nonswapped; the sprite is swap565), then the cache written back so the DPI
 // DMA scans it, aligned and flagged as LovyanGFX's Panel_FrameBufferBase does.
+#if defined(BLIPSCOPE_SHARP720_PROTO)
+// REG-P4-SHARP720-PROTO S3 (bench only): alpha-blend a busy radar's text area (100,000 px, a named estimate: 40
+// labels of ~6 glyphs plus the rings' and chrome's text at a 21.9-px cap) into a PSRAM scratch buffer, the
+// read-modify-write an anti-aliased font adds per frame. Never touches the visible frame.
+static void ProtoBlendBench()
+{
+    constexpr int kPx = 100000;
+    auto* buf = static_cast<uint16_t*>(heap_caps_malloc(kPx * sizeof(uint16_t), MALLOC_CAP_SPIRAM));
+    if (buf == nullptr) { Serial.println("[proto] aa blend: alloc failed"); return; }
+    for (int i = 0; i < kPx; ++i) buf[i] = (uint16_t)(i * 2654435761u);
+    const int64_t t0 = esp_timer_get_time();
+    for (int i = 0; i < kPx; ++i) {
+        const uint16_t v = buf[i];
+        const uint32_t a = (uint32_t)(i & 0xFF);   // a varying coverage, as glyph edges have
+        const uint32_t r = ((v >> 11) * (255 - a) + 31 * a) / 255;
+        const uint32_t g = (((v >> 5) & 63) * (255 - a) + 63 * a) / 255;
+        const uint32_t b = ((v & 31) * (255 - a) + 31 * a) / 255;
+        buf[i] = (uint16_t)((r << 11) | (g << 5) | b);
+    }
+    const int64_t us = esp_timer_get_time() - t0;
+    volatile uint16_t sink = buf[kPx / 2];
+    (void)sink;
+    heap_caps_free(buf);
+    Serial.printf("[proto] aa blend %d px in %.1f ms\n", kPx, (double)us / 1000.0);
+}
+#endif
+
 void board::Present(LGFX& tft, LGFX_Sprite& frame, int bandY)
 {
+#if defined(BLIPSCOPE_SHARP720_PROTO)
+    static bool benched = false;
+    if (!benched) { benched = true; ProtoBlendBench(); }
+#endif
     auto* panel = static_cast<lgfx::Panel_DSI*>(tft.getPanel());
     auto* fb = static_cast<uint16_t*>(panel->config_detail().buffer);
     auto* src = static_cast<const uint16_t*>(frame.getBuffer());
