@@ -476,3 +476,58 @@ DrawRouteGlobe's two hits were a local lambda that happens to be named `strokeLi
 
 These are steps 4-8 of section 3 (text roles, lines, touch, the card on the whole disc). The list is what those steps
 must reach.
+
+## 2026-12-08: the owner's text limit, 2.0 mm, and the badge rule (append only; the plan above is left as written)
+
+His words (17:31Z, relayed by the orchestrator), after the three 4-inch pictures at 2.0, 2.5 and 3.0 mm capitals:
+
+> "text size: 2.0
+> Two rules with it:
+> 1. A badge (NEAR, FAST, HIGH, MIL) never runs past the round edge at any text size. Near the edge it goes on the inner
+>    side of its aircraft.
+> 2. The 2.0 mm limit covers the 2.1, 2.8 and 4-inch. The 8.2 gets its own text look when the unit is here.
+> Labels overlapping airport codes: not now. Put it on the v22 list."
+
+### Rule 1, text, gains an upper limit on the 2.1, 2.8 and 4-inch
+
+The rule becomes: **the cap height is the smaller of the 3.8 mm target and today's share, then at most 2.0 mm on the 2.1,
+2.8 and 4-inch, and never under the 12.7 px floor.** The other screens are unchanged:
+- the 1.28 is today's output (rule 4);
+- the 7" and 15.7" keep section 2's rule;
+- the 8.2" gets its own text look when the unit is here.
+
+Computed by script from section 2's formulas (the same rows as "the rules at every size", above):
+
+| screen | px | mm | share | before the limit | 2.0 mm is | after | the limit |
+|---|---|---|---|---|---|---|---|
+| 1.28" | 240 | 32.5 | 7.3 px | 7.3 px, 0.99 mm | - | 7.3 px | not applied (rule 4) |
+| 2.1B | 480 | 54.08 | 14.6 px | 14.6 px, 1.64 mm | 17.75 px | **14.6 px, 1.64 mm** | **does not bite**: the share is already under 2.0 mm |
+| 2.8 | 480 | 70.64 | 14.6 px | 14.6 px, 2.15 mm | 13.59 px | **13.6 px, 2.00 mm** | **bites** (-7%) |
+| 4.0 | 720 | 102.12 | 21.9 px | 21.9 px, 3.11 mm | 14.10 px | **14.1 px, 2.00 mm** | **bites** (-36%) |
+| 7" | 1080 | 177.8 | 32.9 px | 23.1 px, 3.80 mm | - | 23.1 px | not applied |
+| 8.2" | 1080 | 208.60 | 32.9 px | 19.7 px, 3.80 mm | - | - | its own look, later |
+| 15.7" | 960 | ~399 | 29.2 px | 12.7 px, 5.28 mm (floor) | - | 12.7 px | not applied |
+
+What follows from it:
+- **Drawn caps are whole pixels and the limit is an upper bound, so they round DOWN.**
+  - 4-inch: 14 px = 1.99 mm. This is the picture he chose, and the layer's existing 14-px font.
+  - 2.8: 13 px = 1.91 mm, because 14 px would be 2.06 mm.
+- **The 2.8 cannot meet the limit on the 2x shortcut.** There its text is the 1.28's drawn twice, 14.6 px = 2.15 mm, and
+  the shortcut has no way to shrink it. So the 2.8 meets his rule only with the sharp layer. If January ships the 2.8 on
+  2x, its text is 0.15 mm over the limit, and that is his call to make, not a default.
+- **The 2.1B is unchanged**, on the shortcut or sharp.
+- The limit makes the 4-inch's text smaller than the share rule wanted, so its labels take less room.
+
+### The badge rule, as he worded it
+
+**A badge (NEAR, FAST, HIGH, MIL) never runs past the round edge at any text size. Near the edge it goes on the inner side
+of its aircraft.** It applies on every screen. Seen in the three 4-inch pictures: at 18 and 21 px the FAST/HIGH badge
+reached past the left edge (the 2.1/2.8 session's measurement: 222 and 418 px of text outside the circle). At 14 px it
+still reached 20 px outside. So the rule is needed at his chosen size too, not only at the larger ones.
+
+### Not now
+
+Labels overlapping airport codes or each other: **on the v22 list** (his words). It was seen in today's 720 frame as well,
+so it predates the sharp layer.
+
+The implementation of both rules in the layer is the 2.1/2.8 session's. This file records the rules and their numbers.
