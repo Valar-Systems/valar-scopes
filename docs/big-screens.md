@@ -557,3 +557,27 @@ So the rules above are written as steps:
   under 60 mm) does not scale with the plane step. A bigger plane does not mean a bigger tap target, and a smaller one does
   not mean a smaller one.
 - Steps 1 and 2 have no numbers yet: each step gets approved pictures on every screen size before it has one.
+
+### The one named exception: the STALE line at 3.0 mm (his rulings, 22:48Z and 22:55Z)
+
+His words, relayed by the orchestrator and quoted in the 2.1/2.8 session's REG-STALE-CAP:
+
+> 22:48Z: "big screens: LARGER. Capitals about 3 mm on the 2.1, 2.8 and 4-inch (one and a half times the tags), same box."
+>
+> 22:55Z, asked because the two descriptions disagree on the 2.1: "STALE on the 2.1: 3 mm".
+
+So the STALE line, the radar's "the data is old" banner, and **nothing else**, has capitals of at most **3.0 mm** on the 2.1,
+2.8 and 4-inch. It uses the mm term only, with no share-of-the-screen term, and is floored like every cap. The share term is
+left out because on the 2.1 it holds the tags at 14 px, which would give "one and a half times the tags" = 21 px = 2.37 mm, not
+the 3 mm he asked for.
+
+| screen | px/mm | STALE cap | the tags (step 0) |
+|---|---|---|---|
+| 2.1B | 8.876 | **26 px**, 2.93 mm | 14 px, 1.58 mm |
+| 2.8 | 6.795 | **20 px**, 2.94 mm | 13 px, 1.91 mm |
+| 4.0 | 7.0505 | **21 px**, 2.98 mm | 14 px, 1.99 mm |
+
+- Every other piece of text stays under the 2.0 mm limit. A cap check treats the STALE line as the only allowed exception.
+- The 1.28 is untouched. The 8.2 gets its own look later.
+- The layer's code is the 2.1/2.8 session's: UiScale.h kStaleCapMaxMm, StaleCapPx and kStaleCapPx, with a static_assert that
+  every panel's STALE cap has a font.
