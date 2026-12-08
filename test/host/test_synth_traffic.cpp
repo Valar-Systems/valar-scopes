@@ -26,7 +26,9 @@ int main()
         const synthtraffic::Contact c = synthtraffic::At(i, n, t + 10.0, lat0, lon0, rangeKm);
         ids.insert(a.icao);
         inside += synthtraffic::DistKm(a, lat0, lon0) < rangeKm ? 1 : 0;
-        same += (a.lat == b.lat && a.lon == b.lon) ? 1 : 0;
+        // Within 1e-12 degrees, not ==: the 32-bit MinGW build computes doubles on the x87 FPU at 80 bits, and two identical
+        // calls differ in their last bits by which result was spilled to memory (REG-P4-SHARP720-PROTO, H1 OUTSIDE).
+        same += (fabs(a.lat - b.lat) < 1e-12 && fabs(a.lon - b.lon) < 1e-12) ? 1 : 0;
         moved += (a.lat != c.lat || a.lon != c.lon) ? 1 : 0;
     }
     snprintf(buf, sizeof buf, "%d contacts generated, %zu unique addresses (want %d, %d)", n, ids.size(), n, n);
