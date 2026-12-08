@@ -10,6 +10,8 @@ arithmetic; this proves AircraftManager asks it, at both places that decide, rea
       (the new contact and the updated one).
   W4  ConsumeFetchResult moves the newest-merged mark only by pictureage::Advance.
   W5  ConsumeFetchResult takes the lag from pictureage::LagMs (it saturates; the old arithmetic wraps).
+  W6  ConsumeFetchResult refuses a picture older than the merge limit on arrival -- `if (res->ok &&
+      pictureage::RefuseTooOld(` whose block sets `res->ok = false` -- BEFORE its first trackedAircraft.emplace.
 
 CONTROLS: ConsumeFetchResult's body holds graceMs and IsOverhead's holds GetDisplayPosition, so an extractor that
 reads nothing cannot pass by finding nothing.
@@ -71,13 +73,16 @@ def main():
     w3 = m.count(".pictureLagMs = dataLagAtMergeMs;") == 2
     w4 = re.search(r"newestPictureT = pictureage::Advance\(", m) is not None
     w5 = re.search(r"dataLagAtMergeMs = pictureage::LagMs\(", m) is not None
+    t = re.search(r"if \(res->ok && pictureage::RefuseTooOld\([^;{]*\)\)\s*\{[^}]*?res->ok = false;", m)
+    w6 = t is not None and emplace >= 0 and t.start() < emplace
     for name, ok in (("W1 the merge refuses an older picture onto the keep path, before any emplace", w1),
                      ("W2 IsOverhead asks PictureFreshForAlert before it reads a position", w2),
                      ("W3 each merged contact stores its picture's lag (twice)", w3),
                      ("W4 the newest-merged mark moves only by Advance", w4),
-                     ("W5 the lag comes from LagMs", w5)):
+                     ("W5 the lag comes from LagMs", w5),
+                     ("W6 the merge refuses a picture over the merge limit onto the keep path, before any emplace", w6)):
         print(f"{name}: {ok}")
-    return 0 if (w1 and w2 and w3 and w4 and w5) else 1
+    return 0 if (w1 and w2 and w3 and w4 and w5 and w6) else 1
 
 
 if __name__ == "__main__":

@@ -9,16 +9,21 @@
 // the ones only the old picture held stayed drawn for 30-45 s at positions that were not true. Nothing on the board
 // asked whether a picture was older than the one already on screen.
 //
-// THREE RULES, each one function below:
+// FOUR RULES, each one function below, and TWO limits (the owner, 2026-12-08 19:26Z: "ghost limit: 120 ... The alert
+// gets its own, tighter limit"):
 //   1. Snapshot time only moves forward (RefuseOlder, Advance). A picture older than the newest one merged is refused
 //      onto the keep path -- the same path as a 503: no merge, no eviction, and the stale ladder keeps counting from
 //      the picture actually on screen. No number is involved: older than what is shown is refused at any age.
-//   2. "Look up!" (and the auto card) never fire from a picture older than MAX_PICTURE_AGE_S WHEN IT ARRIVED
-//      (FreshForAlert's lag). Its age at arrival, not its age now: the night poll is 60 s, so an age-now check would
+//   2. A picture older than MAX_PICTURE_AGE_S (120 s) when it arrives is not merged either (RefuseTooOld), the same
+//      limit the Worker serves under. It matters most for the first picture after a boot, which has no newer one to
+//      lose to.
+//   3. "Look up!" (and the auto card, wired once #427 is on the same tree) never fire from a picture older than
+//      ALERT_MAX_PICTURE_AGE_S (60 s) WHEN IT ARRIVED (FreshForAlert's lag). So a 90 s picture is merged and shown,
+//      but raises no alert. Its age at arrival, not its age now: the night poll is 60 s, so an age-now check would
 //      switch Look up! off at the end of every night minute on healthy data (ruled 2026-12-08, fe).
-//   3. ...and never while the board is already past its own Aging point (75 s, "STALE Nm", the sweep stopped).
-//      That is what covers an outage, where no new picture arrives and the one on screen only gets older.
-//      Rules 2 and 3 together leave no gap when MAX_PICTURE_AGE_S >= 75.
+//   4. ...and never while the board is already past its own Aging point (75 s, "STALE Nm", the sweep stopped).
+//      That is what covers an outage, where no new picture arrives and the one on screen only gets older. So in an
+//      outage the alert stops at 75 s of age, not 60: closing those 15 s would take the age-now check rule 3 rules out.
 //
 // Cloud only. OpenSky and a local receiver send no snapshot time and have no server-side cache, so they keep exactly
 // the behaviour they had (t = 0 merges; the alert gate is not consulted for them).
@@ -26,12 +31,19 @@
 
 namespace pictureage {
 
-// THE AGE LIMIT, in seconds. A picture older than this when it reaches the board cannot raise "Look up!" or an auto
-// card, and the Worker refuses to serve one (proxy/src/pictureage.ts, the SAME name, MAX_PICTURE_AGE_S, answering 503
-// "no_fresh_picture"). PENDING THE OWNER'S NUMBER: 60 is the placeholder both halves agreed on 2026-12-08; the
-// recommendation in front of him is 120 (the server counts a picture up to about 77 s old as healthy). Change it here
-// and in the Worker together.
-constexpr uint32_t MAX_PICTURE_AGE_S = 60;
+// THE MERGE LIMIT, in seconds (the owner, 2026-12-08: 120). A picture older than this when it reaches the board is not
+// merged, and the Worker refuses to serve one (proxy/src/pictureage.ts, the SAME name and value, answering 503
+// "no_fresh_picture"). The server counts a picture up to about 100 s old on arrival as healthy, so 120 refuses none of
+// those; on the 24 h bench log only one minute's slowest picture was over it, the 27-minute ghost. Change it here and
+// in the Worker together.
+constexpr uint32_t MAX_PICTURE_AGE_S = 120;
+
+// THE ALERT LIMIT, in seconds (the owner, 2026-12-08: 60). "Look up!" and the auto card fire only from a picture no
+// older than this when it arrived. Board-only. Its cost, measured: on the 24 h log, in 8 of 1,454 minutes one healthy
+// poll arrived 61-100 s old and could not alert; the next fresh poll could.
+constexpr uint32_t ALERT_MAX_PICTURE_AGE_S = 60;
+static_assert(ALERT_MAX_PICTURE_AGE_S <= MAX_PICTURE_AGE_S,
+              "an alert limit above the merge limit could never apply: no picture that old is ever merged");
 
 // How far ahead of this board's clock a picture's t may be and still move the newest-merged mark. A t from the future
 // is impossible on two synced clocks; if one arrived and moved the mark, every honest picture after it would be
@@ -72,11 +84,18 @@ inline long Advance(long newestT, long t, long nowEpoch)
     return t;
 }
 
-// Rules 2 and 3: may a contact whose picture arrived lagMs old raise "Look up!" or an auto card, given whether the
-// board is past its Aging point?
+// Rule 2: did this picture arrive older than the merge limit? lagMs is LagMs()'s answer, 0 when it cannot be known (no
+// clock), and then the picture merges as it always did.
+inline bool RefuseTooOld(uint32_t lagMs)
+{
+    return lagMs > MAX_PICTURE_AGE_S * 1000UL;
+}
+
+// Rules 3 and 4: may a contact whose picture arrived lagMs old raise "Look up!" or an auto card, given whether the
+// board is past its Aging point? The ALERT limit, not the merge limit: the two are independent.
 inline bool FreshForAlert(uint32_t lagMs, bool aging)
 {
-    return !aging && lagMs <= MAX_PICTURE_AGE_S * 1000UL;
+    return !aging && lagMs <= ALERT_MAX_PICTURE_AGE_S * 1000UL;
 }
 
 }  // namespace pictureage

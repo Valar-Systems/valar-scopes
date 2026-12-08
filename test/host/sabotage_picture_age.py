@@ -1,4 +1,4 @@
-"""The ghosts rule's sabotages (include/PictureAge.h; registration REG_GHOSTS, B3). Each plants ONE break into a copy of
+"""The ghosts rule's sabotages (include/PictureAge.h; registration REG_GHOSTS, B3 and B6). Each plants ONE break into a copy of
 include/PictureAge.h or src/AircraftManager.cpp and requires the named check to turn red in exactly the cases named, no
 fewer and no more. The tree itself is never touched.
 
@@ -28,33 +28,42 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 HEADER = os.path.join("include", "PictureAge.h")
 SOURCE = os.path.join("src", "AircraftManager.cpp")
 REFUSE = "    return t > 0 && newestT > 0 && t < newestT;"
-FRESH = "    return !aging && lagMs <= MAX_PICTURE_AGE_S * 1000UL;"
+FRESH = "    return !aging && lagMs <= ALERT_MAX_PICTURE_AGE_S * 1000UL;"
+TOO_OLD = "    return lagMs > MAX_PICTURE_AGE_S * 1000UL;"
 SLACK = "    if (!ClockSynced(nowEpoch) || t > nowEpoch + FUTURE_SLACK_S)"
 SATURATE = "    return ms > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)ms;"
 MERGE_ASKS = "    if (res->ok && pictureage::RefuseOlder(newestPictureT, res->dataEpoch)) {"
+MERGE_LIMIT_ASKS = "    if (res->ok && pictureage::RefuseTooOld("
 OVERHEAD_ASKS = ("    if (!PictureFreshForAlert(tracked))\n        return false;\n"
                  "    auto [aLat, aLon] = tracked.GetDisplayPosition();")
 
 # (label, file, [(old, new)], the cases that must go red: test ids for the header, W ids for the source)
 PLANTS = [
     ("S1 an old picture merges", HEADER, [(REFUSE, "    (void)newestT; (void)t; return false;")], {"P1", "P2"}),
-    ("S2 Look up! from an old picture", HEADER, [(FRESH, "    (void)lagMs; return !aging;")], {"A1", "A2"}),
-    ("S3 Look up! during an outage", HEADER, [(FRESH, "    (void)aging; return lagMs <= MAX_PICTURE_AGE_S * 1000UL;")],
-     {"A5"}),
+    ("S2 Look up! from an old picture", HEADER, [(FRESH, "    (void)lagMs; return !aging;")], {"A1", "A2", "I2"}),
+    ("S3 Look up! during an outage", HEADER,
+     [(FRESH, "    (void)aging; return lagMs <= ALERT_MAX_PICTURE_AGE_S * 1000UL;")], {"A5"}),
+    # S8 and S9 are the independence proof: each limit read in the other's place turns red (B6).
+    ("S8 the alert reads the merge limit", HEADER, [(FRESH, "    return !aging && lagMs <= MAX_PICTURE_AGE_S * 1000UL;")],
+     {"A2", "I2"}),
+    ("S9 the merge reads the alert limit", HEADER, [(TOO_OLD, "    return lagMs > ALERT_MAX_PICTURE_AGE_S * 1000UL;")],
+     {"M2", "I1"}),
+    ("S10 a too-old picture merges", HEADER, [(TOO_OLD, "    (void)lagMs; return false;")], {"M1"}),
     ("S4 a future t moves the mark", HEADER, [(SLACK, "    if (!ClockSynced(nowEpoch))")], {"P8"}),
     ("S7 the lag wraps", HEADER, [(SATURATE, "    return (uint32_t)ms;")], {"L4"}),
     ("S5 the merge does not ask", SOURCE, [(MERGE_ASKS, "    if (false) {")], {"W1"}),
     ("S6 IsOverhead does not ask", SOURCE, [(OVERHEAD_ASKS, "    auto [aLat, aLon] = tracked.GetDisplayPosition();")],
      {"W2"}),
+    ("S11 the merge does not check age", SOURCE, [(MERGE_LIMIT_ASKS, "    if (false && pictureage::RefuseTooOld(")], {"W6"}),
 ]
 
 TEST = os.path.join("test", "host", "test_picture_age.cpp")
 WIRED = os.path.join("test", "host", "check_picture_age_wired.py")
-TEST_COUNT = 22
+TEST_COUNT = 27
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([PLA]\d+)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([PLAMI]\d+)\s", output, re.M)}
 
 
 def wired_red(output):

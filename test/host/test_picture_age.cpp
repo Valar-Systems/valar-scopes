@@ -1,7 +1,7 @@
 // The ghosts rule's arithmetic (include/PictureAge.h). The names are the registration's (REG_GHOSTS, section B2).
 // Every refusal case sits beside an allowed case, so a RefuseOlder() that refuses everything, or a FreshForAlert()
-// that allows nothing, cannot pass the file. A2/A3 are written against MAX_PICTURE_AGE_S, so they follow the number
-// when the owner fixes it.
+// that allows nothing, cannot pass the file. M and A cases are written against their limits (MAX_PICTURE_AGE_S, 120;
+// ALERT_MAX_PICTURE_AGE_S, 60), so they follow the numbers; I1/I2 hold the two limits apart (REG_GHOSTS, B6).
 #include "../../include/PictureAge.h"
 #include <cstdio>
 static int checks = 0, failures = 0;
@@ -38,10 +38,19 @@ int main()
     ck(LagMs(NOW, NOW + 5) == 0u, "L3 a t in the future: 0, as before");
     ck(LagMs(NOW, 1) == 0xFFFFFFFFu, "L4 a t from 1970 saturates; it never wraps to a small, fresh-looking age");
 
-    std::printf("  ---- rules 2 and 3: Look up! and the auto card\n");
+    std::printf("  ---- rule 2: the merge limit (120 s on arrival)\n");
+    ck(RefuseTooOld(MAX_PICTURE_AGE_S * 1000u + 1000u), "M1 a picture one second over the merge limit is refused");
+    ck(!RefuseTooOld(MAX_PICTURE_AGE_S * 1000u), "M2 a picture exactly at the merge limit merges");
+    ck(!RefuseTooOld(0u), "M3 lag unknown (no clock): merges, as before");
+
+    std::printf("  ---- the two limits are independent\n");
+    ck(!RefuseTooOld(90000u), "I1 a picture 90 s old on arrival is merged");
+    ck(!FreshForAlert(90000u, false), "I2 ...and the same 90 s picture raises no alert");
+
+    std::printf("  ---- rules 3 and 4: Look up! and the auto card (the alert limit, 60 s on arrival)\n");
     ck(!FreshForAlert(1609000u, false), "A1 a contact from the 21Z picture (1,609 s on arrival) cannot fire");
-    ck(!FreshForAlert(MAX_PICTURE_AGE_S * 1000u + 1000u, false), "A2 a picture one second over the limit cannot fire");
-    ck(FreshForAlert(MAX_PICTURE_AGE_S * 1000u, false), "A3 a picture exactly at the limit can");
+    ck(!FreshForAlert(ALERT_MAX_PICTURE_AGE_S * 1000u + 1000u, false), "A2 one second over the alert limit cannot fire");
+    ck(FreshForAlert(ALERT_MAX_PICTURE_AGE_S * 1000u, false), "A3 a picture exactly at the alert limit can");
     ck(FreshForAlert(8000u, false), "A4 a picture 8 s old on arrival can");
     ck(!FreshForAlert(8000u, true), "A5 a fresh arrival, but the board is past Aging (an outage): cannot fire");
     ck(FreshForAlert(0u, false), "A6 lag unknown (no clock), not aging: can, as before");

@@ -4257,6 +4257,15 @@ void AircraftManager::ConsumeFetchResult()
                       newestPictureT - res->dataEpoch);
         res->ok = false;
     }
+    // Rule 2: a picture older than the merge limit on arrival (120 s, the Worker's own limit) is refused the same way.
+    // It matters most for the first picture after a boot, which has no newer one to lose to. No clock: the lag is 0,
+    // and it merges as it always did.
+    if (res->ok && pictureage::RefuseTooOld(pictureage::LagMs((long)time(nullptr), res->dataEpoch))) {
+        Serial.printf("[feed] refused a picture %lu s old (limit %lu s); keeping current picture\n",
+                      (unsigned long)(pictureage::LagMs((long)time(nullptr), res->dataEpoch) / 1000UL),
+                      (unsigned long)pictureage::MAX_PICTURE_AGE_S);
+        res->ok = false;
+    }
 #endif
 
     if (res->ok) {
