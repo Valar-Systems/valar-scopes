@@ -21,9 +21,9 @@
 // AND AT 1 THIS HEADER IS NOT INCLUDED AT ALL. BandCanvas.h and AircraftManager.cpp take UiScaleMacros.h, which has
 // no includes and hands the compiler no token at 1, and include this file only `#if UI_SCALE > 1`: the macro-only
 // version still moved the 1.28's code (9 functions' fill and encodings, REG-SHARP-LAYER Correction 18), and the
-// rule functions and the static_assert below were the only tokens it still added. The cost, written down: the
-// static_assert runs only where UI_SCALE > 1 (firmware and host render alike), so a 480 env that forgets -DUI_SCALE
-// compiles at 1 (Correction 19).
+// rule functions and the static_assert below were the only tokens it still added. So at 1 the static_assert runs
+// from src/ui_scale_check.cpp, a translation unit of its own compiled in every env whose filter starts from +<*>:
+// a 480 env that forgets -DUI_SCALE still does not compile (Correction 20).
 //
 // The retired 412 and 466 px SKUs (s3-146, s3-175) divide to 1 and draw as they did.
 
