@@ -723,7 +723,7 @@ if [ -z "$SAWBASE" ] || [ "$q" != planted ]; then bad SAW4 "VOID: the plant did 
 else
   rw=$(wrun saw4); rv=$(vrun "$T/saw4v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/saw4w.json" --expect-absent "$T/saw4d.json")
   if [ "$rw" = 0 ] && [ "$rv" = 0 ] && $CMP "$T/saw4v.out" "values: checked 70, match 70, MISMATCH 0, ABSENT 0"; then ok SAW4
-  else bad SAW4 "writer $rw; verify $rv; $(grep -E '^values: ' "$T/saw4v.out" | head -1)"; fi
+  else bad SAW4 "writer $rw; verify $rv; $(grep -E '^values: checked ' "$T/saw4v.out" | head -1)"; fi   # verify prints TWO `values: ` lines (self-loops, then checked)
 fi
 
 # ---- SAW5: one deleted key still answers its OLD value for two reads after its delete --------------------------------
