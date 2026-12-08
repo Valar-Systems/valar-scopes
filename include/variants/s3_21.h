@@ -76,6 +76,9 @@
 namespace variant {
     // Screen geometry (round; square bounding box).
     constexpr int SCREEN_SIZE = 480;
+    // The active area's diameter in mm (the owner's final figure). SCREEN_SIZE / PANEL_MM is UI px per mm:
+    // the sharp layer's text cap (UiScale.h) and taps in mm read it.
+    constexpr double PANEL_MM = 54.08;
 
     // Capabilities.
     constexpr bool BANDED_RENDER = false; // dual-core + PSRAM: render the whole frame at once

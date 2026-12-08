@@ -2,14 +2,19 @@
 # Host render: the radar's own translation units built natively against the REAL LovyanGFX rasteriser, for pictures
 # of the radar at any panel size from a fixed scene on a virtual clock. See README.md.
 #
-#   tools/host-render/build.sh <size> <out-dir>      size: 240 (the 1.28's variant), 480 (the 2.1's), 720
+#   tools/host-render/build.sh <size> <out-dir>      size: 240 (the 1.28's variant), 480 (the 2.1's), 480-28, 720
+#
+#   480-28 and 720 are host-only stand-ins made from the 2.1's variant in the STAGED copy: 480-28 is the 2.8 (PANEL_MM
+#   70.64, SCREEN_SIZE still 480), 720 is the 4-inch (SCREEN_SIZE 720, PANEL_MM 102.12). The panel's mm sets the
+#   sharp layer's text cap (include/UiScale.h), so a stand-in carries its panel's mm, not the 2.1's.
 #
 #   SRC_ROOT=<a checkout>   renders another tree (default: this one). The tree is COPIED to <out-dir>/stage and
 #                           include/LGFX.h is replaced there by host/LGFX.h; the tree itself is never written.
 #   LIBDEPS=<dir>           LovyanGFX, ArduinoJson and QRCode at platformio.ini's pins (default: .pio/libdeps/
 #                           blipscope-s3-128 in this checkout).
-#   CAP_PX=<n>              480 and 720 only: the smooth font's cap height in px (-DSHARP_CAP_PX; include/UiScale.h
-#                           lists the caps that have a font). Unset: the layer's default, 7 x the scale.
+#   CAP_PX=<n>              not at 240: the smooth font's cap height in px, overriding the text-size step's
+#                           (-DSHARP_CAP_PX, a host-render-only override; include/UiScale.h lists the caps that have
+#                           a font). Unset: the layer's own cap for the panel.
 #
 # Built and run on Linux (WSL Ubuntu-24.04, g++ 13.3, is where it was written). Nothing here is on any PlatformIO
 # env's path, so a device image is the same with or without this directory.
@@ -17,18 +22,19 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 SRC_ROOT=$(cd "${SRC_ROOT:-$ROOT}" && pwd)
-SIZE=${1:?size: 240, 480 or 720}
+SIZE=${1:?size: 240, 480, 480-28 or 720}
 OUT=${2:?out-dir}
 LIBDEPS=${LIBDEPS:-$ROOT/.pio/libdeps/blipscope-s3-128}
 WEB=$HERE/../web-renderer
 case "$SIZE" in
-  240) VARIANT=BLIPSCOPE_VARIANT_S3_128 ;;
-  480|720) VARIANT=BLIPSCOPE_VARIANT_S3_21 ;;
-  *) echo "size must be 240, 480 or 720"; exit 2 ;;
+  240) VARIANT=BLIPSCOPE_VARIANT_S3_128; PX=240 ;;
+  480|480-28) VARIANT=BLIPSCOPE_VARIANT_S3_21; PX=480 ;;
+  720) VARIANT=BLIPSCOPE_VARIANT_S3_21; PX=720 ;;
+  *) echo "size must be 240, 480, 480-28 or 720"; exit 2 ;;
 esac
 CAP_DEF=()
 if [ -n "${CAP_PX:-}" ]; then
-  [ "$SIZE" != 240 ] || { echo "CAP_PX is for 480 and 720 only: the 1.28 has no smooth font"; exit 2; }
+  [ "$PX" != 240 ] || { echo "CAP_PX is not for 240: the 1.28 has no smooth font"; exit 2; }
   case "$CAP_PX" in ''|*[!0-9]*) echo "CAP_PX must be a whole number of px"; exit 2 ;; esac
   CAP_DEF=(-DSHARP_CAP_PX="$CAP_PX")
 fi
@@ -80,16 +86,33 @@ STAGE=$OUT/stage
 mkdir -p "$STAGE" "$OUT/obj"
 cp -r "$SRC_ROOT/include" "$SRC_ROOT/src" "$STAGE/"
 cp "$HERE/host/LGFX.host.h" "$STAGE/include/LGFX.h"
-if [ "$SIZE" = 720 ]; then
-  # A host-only 720 variant: the 2.1's header with its size changed, in the STAGED copy. Main has no 720 variant.
-  V=$STAGE/include/variants/s3_21.h
+stage_edit() {   # <from> <to>: one whole line of the STAGED 2.1 header, found exactly once, replaced, and checked
+  local V=$STAGE/include/variants/s3_21.h before
+  [ "$(grep -cxF -- "$1" "$V")" = 1 ] || { echo "the $SIZE edit's line is not in $V exactly once: $1"; exit 3; }
   before=$(sha256sum "$V")
-  sed -i 's/constexpr int SCREEN_SIZE = 480;/constexpr int SCREEN_SIZE = 720;/' "$V"
-  [ "$(sha256sum "$V")" != "$before" ] && grep -q 'constexpr int SCREEN_SIZE = 720;' "$V" ||
-    { echo "the 720 edit did not apply"; exit 3; }
-fi
+  FROM=$1 TO=$2 python3 - "$V" <<'PY'
+import os, sys
+NL = chr(10)
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+a, b = os.environ["FROM"], os.environ["TO"]
+lines = s.split(NL)
+assert lines.count(a) == 1, "anchor not found exactly once"
+lines[lines.index(a)] = b
+open(p, "w", encoding="utf-8", newline="").write(NL.join(lines))
+PY
+  [ "$(sha256sum "$V")" != "$before" ] && [ "$(grep -cxF -- "$2" "$V")" = 1 ] && [ "$(grep -cxF -- "$1" "$V")" = 0 ] ||
+    { echo "the $SIZE edit did not apply: $2"; exit 3; }
+}
+# The stand-ins: the 2.1's header changed in the STAGED copy only. Main has no 720 or 2.8 variant on this branch.
+case "$SIZE" in
+  480-28)
+    stage_edit '    constexpr double PANEL_MM = 54.08;' '    constexpr double PANEL_MM = 70.64;' ;;
+  720)
+    stage_edit '    constexpr int SCREEN_SIZE = 480;' '    constexpr int SCREEN_SIZE = 720;'
+    stage_edit '    constexpr double PANEL_MM = 54.08;' '    constexpr double PANEL_MM = 102.12;' ;;
+esac
 
-DEFS=(-D"$VARIANT" -DSHARP_SCALE=$((SIZE / 240)) -DBOARD_HAS_PSRAM -DFEATURE_CLOUD_FEED -DWX_LAYER_SHIPS '-DCLOUD_FEED_BASE="https://host.invalid"'
+DEFS=(-D"$VARIANT" -DSHARP_SCALE=$((PX / 240)) -DBOARD_HAS_PSRAM -DFEATURE_CLOUD_FEED -DWX_LAYER_SHIPS '-DCLOUD_FEED_BASE="https://host.invalid"'
       -DBLIPSCOPE_TLS_PSRAM -DBLIPSCOPE_EXPECT_BIG_NVS '-DBUILD_ENV="host-render"' -DBLIPSCOPE_WEB_RENDERER
       -DBLIPSCOPE_HOST_RENDER -DLGFX_LINUX_FB -DLGFX_HOST_STRING
       -DARDUINOJSON_ENABLE_ARDUINO_STRING=1 -DARDUINOJSON_ENABLE_ARDUINO_STREAM=0

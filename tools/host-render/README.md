@@ -16,17 +16,22 @@ canvas replay draws with the browser's anti-aliasing, which would flatter a shar
 ## Build and run
 
 ```sh
-tools/host-render/build.sh <240|480|720> <new-out-dir>
+tools/host-render/build.sh <240|480|480-28|720> <new-out-dir>
 <out-dir>/host-render <out.ppm> <serial.log> <IATA> <seconds> <fps> [default-range]
 ```
 
-- `CAP_PX=<n>` (480 and 720 only) builds with the smooth font at a cap height of n px (`-DSHARP_CAP_PX`;
-  include/UiScale.h lists the caps that have a font). Unset, the layer's default: 7 x the scale.
+- Without `CAP_PX`, the smooth font's cap is the sharp layer's own for the panel: the text-size step's limit in mm
+  (`ui::kTextSteps` in include/UiScale.h) on the panel's `variant::PANEL_MM`, and never more than today's share of
+  the screen. That is 14 px at 480, 13 px at 480-28 and 14 px at 720.
+- `CAP_PX=<n>` (not at 240) overrides that cap with n px (`-DSHARP_CAP_PX`, which only a host-render build may
+  define; include/UiScale.h lists the caps that have a font). It is for pictures at a cap no step has.
 - `default-range` leaves `radius` and `radius-unit` unset, so the firmware takes its own default range (100 mi),
   and scales the scene's distances to fill it. Without it the radius is 40 km, as every earlier frame was.
 
-- 240 builds the 1.28's variant, 480 the 2.1's, and 720 is the 2.1's variant with `SCREEN_SIZE` set to 720
-  in the staged copy only (a host-only size; no env has it).
+- 240 builds the 1.28's variant and 480 the 2.1's. The other two are host-only stand-ins made from the 2.1's
+  variant in the staged copy only (no env has them), each edit asserted to apply:
+  - 480-28, the 2.8: `PANEL_MM` 70.64, `SCREEN_SIZE` still 480;
+  - 720, the 4-inch: `SCREEN_SIZE` 720 and `PANEL_MM` 102.12.
 - The tree is copied to `<out-dir>/stage`; `include/LGFX.h` is replaced there by `host/LGFX.host.h`. The
   checkout is never written.
 - `build.sh` **refuses an out-dir that exists** and deletes nothing. Give every build a new directory.
@@ -48,6 +53,6 @@ tools/host-render/build.sh <240|480|720> <new-out-dir>
 
 - **Byte identity at 240:** the 240 frame from a branch must equal the 240 frame from its base. That is the
   early check that a change for the big screens did not reach the 1.28's picture.
-- **Pictures at 480 and 720:** the frame is the backbuffer, read back as RGB888 into a PPM.
+- **Pictures at 480, 480-28 and 720:** the frame is the backbuffer, read back as RGB888 into a PPM.
 
 The 1.28's real proof before any merge is the device-image comparator, not this tool.

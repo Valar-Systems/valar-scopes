@@ -37,13 +37,15 @@ static_assert(SHARP_SCALE == ((SCREEN_SIZE / 240) > 0 ? (SCREEN_SIZE / 240) : 1)
 namespace ui {
 
 // ---- the rules (big-screens section 2), as numbers a test can hold -------------------------------------------------
-// Text: the smaller of a 3.8 mm cap and today's share of the screen (7.3 px of cap per 240 px of diameter), floored
-// at 2 px of stroke. Strokes: the smaller of 0.5 mm and 1 px per 240 px, with a 2-px floor on the big screens. Touch:
-// a tap is the smaller of 7 mm and 28/240 of the diameter, a swipe the smaller of 10 mm and 40/240.
-// pxPerMm is the panel's: SCREEN_SIZE / its active diameter in mm.
-constexpr double CapPx(int screenPx, double pxPerMm)
+// Text: the cap is the smaller of today's share of the screen (7.3 px of cap per 240 px of diameter) and the text-size
+// step's limit in mm (the owner's 2.0 mm of 2026-12-08, step 0 of ui::kTextSteps below), floored to whole px because
+// the limit is an upper one. Strokes: the smaller of 0.5 mm and 1 px per 240 px, with a 2-px floor on the big
+// screens. Touch: a tap is the smaller of 7 mm and 28/240 of the diameter, a swipe the smaller of 10 mm and 40/240.
+// pxPerMm is the panel's: SCREEN_SIZE / its active diameter in mm (variant::PANEL_MM).
+constexpr int CapPx(int screenPx, double pxPerMm, double capMaxMm)
 {
-    return (3.8 * pxPerMm) < (7.3 * screenPx / 240.0) ? (3.8 * pxPerMm) : (7.3 * screenPx / 240.0);
+    const double share = 7.3 * screenPx / 240.0, mm = capMaxMm * pxPerMm;
+    return (int)(mm < share ? mm : share);
 }
 constexpr int StrokePx(int screenPx, double pxPerMm)
 {
@@ -73,30 +75,53 @@ constexpr int S = SHARP_SCALE;
 constexpr int Stroke() { return S; }
 }  // namespace ui
 
-// THE CAP HEIGHT, a parameter (REG-SHARP-CAPS, 2026-12-08). The owner's rulings of 16:52Z for every bigger screen:
-// planes are the 240 design times S (the 1.28's share of the screen); text is the smooth font only, never Font0
-// enlarged; and the cap gets an upper limit in mm, picked by him from host pictures at 2.0 / 2.5 / 3.0 mm on the
-// 4-inch. That limit supersedes the 3.8 mm in CapPx above once he picks. Until then the default is today's: Font0's
-// 7-px cap times S (14 at 480, 21 at 720), so nothing drawn today moves. The cell has Font0's proportions,
-// round(6c/7) x round(8c/7) -- the same formula as cell_for in tools/fonts/make_sharp_mono.py.
-#ifndef SHARP_CAP_PX
-#define SHARP_CAP_PX (7 * SHARP_SCALE)
+// THE SIZE STEPS, read from ONE place (the owner, 2026-12-08 16:52Z, 17:31Z and 17:40Z; REG-SHARP-CAPS and
+// REG-SHARP-STEP1). For every bigger screen: planes are the 240 design times S (the 1.28's share of the screen), text
+// is the smooth font only (never Font0 enlarged), and the capitals have an upper limit in mm. In v22 customers get
+// "Text size" and "Plane size" in fixed steps (Standard, Large, Larger); no setting ships in v21, so the step is a
+// constant here and step 0 is today's default. A step holds only physical limits, never a per-board pixel number:
+// the cap in px follows from the panel's own SCREEN_SIZE and variant::PANEL_MM. Text step 0 is the owner's 2.0 mm
+// (2.1: 14 px, where the share rule binds; 2.8: 13 px; 4-inch: 14 px). The plane-size step joins this table in its
+// own change; until then planes are the 240 design times S.
+namespace ui {
+struct TextStep {
+    double capMaxMm;   // the capitals' upper limit
+};
+constexpr TextStep kTextSteps[] = {
+    {2.0},   // 0, Standard: the owner's pick of 2026-12-08
+};
+constexpr int kTextStep = 0;   // no setting in v21
+}  // namespace ui
+
+// SHARP_CAP_PX: a HOST-RENDER override only (tools/host-render/build.sh CAP_PX=), for pictures at a cap no step has.
+// A device env may not pin a cap: that would be a per-board number.
+#if defined(SHARP_CAP_PX) && !defined(BLIPSCOPE_HOST_RENDER)
+#error "SHARP_CAP_PX is a host-render override; a device takes its cap from ui::kTextSteps and variant::PANEL_MM"
 #endif
 namespace ui {
+#ifdef SHARP_CAP_PX
 constexpr int kCapPx = SHARP_CAP_PX;
+#else
+constexpr int kCapPx = CapPx(SCREEN_SIZE, SCREEN_SIZE / variant::PANEL_MM, kTextSteps[kTextStep].capMaxMm);
+#endif
+// The cell has Font0's proportions, round(6c/7) x round(8c/7) -- the same formula as cell_for in
+// tools/fonts/make_sharp_mono.py.
 constexpr int kCellW = (6 * kCapPx + 3) / 7;
 constexpr int kCellH = (8 * kCapPx + 3) / 7;
 }  // namespace ui
 
-// SharpMono (include/SharpMonoFont.h, generated): anti-aliased glyphs on cells of exactly 6S x 8S px, so textWidth is
-// 6S per character and fontHeight 8S -- Font0's metrics times S, and the layout code's boxes scale with it.
-// On only where a cell exists (S = 2, 3) and the build links the real LovyanGFX (a device, or the host render); the
-// web renderer's recorder has no VLW fonts and keeps Font0.
-#if defined(BLIPSCOPE_VARIANT_S3_21) && (!defined(BLIPSCOPE_WEB_RENDERER) || defined(BLIPSCOPE_HOST_RENDER))
+// SharpMono (include/SharpMonoFont.h, generated): anti-aliased glyphs on cells of Font0's proportions at the cap
+// (kCellW x kCellH), so textWidth is kCellW per character and fontHeight kCellH, and the layout code's boxes follow.
+// On for the 2.1/2.8 family (S3_21) and the 4-inch (P4_40), where the build links the real LovyanGFX (a device, or
+// the host render); the web renderer's recorder has no VLW fonts and keeps Font0.
+// SHARP TEXT GATE begin (REG-SHARP-STEP1 row G preprocesses these lines on their own)
+#if (defined(BLIPSCOPE_VARIANT_S3_21) || defined(BLIPSCOPE_VARIANT_P4_40)) && \
+    (!defined(BLIPSCOPE_WEB_RENDERER) || defined(BLIPSCOPE_HOST_RENDER))
 #define UI_SHARP_TEXT 1
 #else
 #define UI_SHARP_TEXT 0
 #endif
+// SHARP TEXT GATE end
 
 namespace ui {
 constexpr bool kSharpText = UI_SHARP_TEXT && (S == 2 || S == 3);
@@ -106,17 +131,17 @@ constexpr bool kSharpText = UI_SHARP_TEXT && (S == 2 || S == 3);
 #include <LovyanGFX.hpp>
 #include "SharpMonoFont.h"
 namespace ui {
-// The font, loaded once from flash, chosen by the cap (kCapPx: 14 and 21 are the S = 2 and S = 3 fonts, so the
-// defaults draw exactly as before). Its line metrics are pinned to the cell after loading -- yAdvance kCellH, ascent
-// kCapPx, descent kCellH - kCapPx (8S, 7S and S at the defaults) -- because the loader widens them to the tallest
+// The font, loaded once from flash, chosen by the cap (kCapPx: 14 and 21 are the S = 2 and S = 3 fonts; 13 is the
+// 2.8's at 2.0 mm; 18 was a picture's). Its line metrics are pinned to the cell after loading -- yAdvance kCellH, ascent
+// kCapPx, descent kCellH - kCapPx (8S, 7S and S when the cap is 7S) -- because the loader widens them to the tallest
 // glyph, and the layout's line height is the cell's.
 // Glyph ink may overhang the cell above and below, as any font's ascenders and descenders do.
 // The first-call statics below are NOT synchronised: right while only the loop task draws text (true of every edition
 // today). A second task that draws text needs a guard here first.
 inline const lgfx::IFont* SharpFont()
 {
-    static_assert(kCapPx == 14 || kCapPx == 18 || kCapPx == 21,
-                  "no SharpMono font at this SHARP_CAP_PX: add it to tools/fonts/make_sharp_mono.py");
+    static_assert(kCapPx == 13 || kCapPx == 14 || kCapPx == 18 || kCapPx == 21,
+                  "no SharpMono font at this cap (ui::kCapPx): add it to tools/fonts/make_sharp_mono.py");
     static lgfx::PointerWrapper data;
     static lgfx::VLWfont font;
     static bool tried = false, ok = false;
@@ -124,6 +149,7 @@ inline const lgfx::IFont* SharpFont()
         tried = true;
         if constexpr (kCapPx == 21) data.set(kSharpMono3, sizeof kSharpMono3);
         else if constexpr (kCapPx == 18) data.set(kSharpMonoCap18, sizeof kSharpMonoCap18);
+        else if constexpr (kCapPx == 13) data.set(kSharpMonoCap13, sizeof kSharpMonoCap13);
         else data.set(kSharpMono2, sizeof kSharpMono2);
         ok = font.loadFont(&data);
         if (ok) {
