@@ -84,6 +84,8 @@ BOARDS = {
                         'YKUSH port 2: any firmware, flash, power cycle; reserve first, log each (the owner, 2026-11-22)'),
     'blipscope-bench': ('E2:08', 'Blipscope', 'bench',
                         'YKUSH port 3: any firmware, flash, power cycle; reserve first, log each (the owner, 2026-11-22)'),
+    'p4-40':           ('74:28', 'Blipscope 4in', 'bench',
+                        'the P4 session\'s board: P4 envs only; flashed on the owner\'s go (-DanielApproved); never on E2:08\'s YKUSH'),
 }
 # Two names on one label would let a rule written for one board reach the other.
 assert len({b[0] for b in BOARDS.values()}) == len(BOARDS), 'a label is registered twice'
@@ -91,8 +93,8 @@ assert len({b[0] for b in BOARDS.values()}) == len(BOARDS), 'a label is register
 # up here and refuses one that is not a row (exit 2), and bench-flash.ps1's -Board set refuses it
 # at parameter binding. So the table is compared WHOLE, never searched for a name it must not
 # hold: a row added here, or there, without the other is a failure, whatever it is called.
-KNOWN_BOARDS = frozenset({'missileer', 'missileer-photo', 'weatherscope', 'blipscope-bench'})
-KNOWN_LABELS = frozenset({'E9:D8', 'E7:94', '6E:64', 'E2:08'})
+KNOWN_BOARDS = frozenset({'missileer', 'missileer-photo', 'weatherscope', 'blipscope-bench', 'p4-40'})
+KNOWN_LABELS = frozenset({'E9:D8', 'E7:94', '6E:64', 'E2:08', '74:28'})
 assert set(BOARDS) == KNOWN_BOARDS, 'BOARDS is not exactly the known bench boards'
 assert {b[0] for b in BOARDS.values()} == KNOWN_LABELS, 'BOARDS does not carry exactly the known labels'
 
@@ -303,7 +305,7 @@ def claude_md_board_set(path):
     for l in lines[start[0] + 1:]:
         if l.startswith('#'):
             break
-        m = re.match(r'^\| `([a-z][a-z-]*)` \| \*\*', l)
+        m = re.match(r'^\| `([a-z][a-z0-9-]*)` \| \*\*', l)   # digits too: the 4-inch's name is p4-40
         if m:
             names.append(m.group(1))
     return names

@@ -16,6 +16,7 @@
 #include "SplashScreen.h"
 #include "Board.h"
 #include "BuildIdentity.h"
+#include "DsiCount.h"   // REG-P4-FLICKER: an empty inline unless -DBLIPSCOPE_DSI_COUNT on the P4
 #include "DeviceIdentity.h"
 #include "FactoryReset.h"
 #include "ConfigMigration.h"
@@ -23,6 +24,8 @@
 #include "TlsAllocator.h"
 #include "HeapHealth.h"
 #include "WiFiManagerHelpers.h"
+#include "HostWifiCopyEsp.h"  // REG-WIFI-HOST: the P4 keeps its Wi-Fi across a restart
+#include "ApStaListWrap.h"    // REG-P4-STALIST: the P4's station count from events, not an RPC
 #include "ConfigurationWebServer.h"
 #include "HttpRequestManager.h"
 #include "OpenSkyAuthTokenHandler.h"
@@ -37,6 +40,7 @@
 #include "JoinDiagScreen.h"   // bench-only Wi-Fi join diagnostic; see the header
 #endif
 #include "NightOverride.h"
+#include "DispSpeed.h"        // the screen-speed switch (v20): "disp-speed" -> the display bus clock
 
 // JoinFailure.h duplicates the SDK's reason codes so it can stay pure and be
 // host-tested. That duplication is a transcription, and a transcription is the
@@ -500,6 +504,17 @@ void setup()
 
   variant::BoardPreInit();
 
+  // THE SCREEN-SPEED SWITCH (include/DispSpeed.h). The display bus's write clock is chosen HERE, before tft.init(),
+  // and nowhere else: a change on the config page restarts the board once to come back through this line. Only an
+  // image whose env sets BLIPSCOPE_DISP_FAST_HZ has the switch ([env:blipscope-s3-128]); every other image keeps the
+  // variant's clock. Read-only: the key is written only by /save. An unreadable value boots the standard clock. The
+  // [display] line below prints the result, after the USB-CDC wait, so a trace opened at boot receives it.
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  const dispspeed::Stored dispSpeed = dispspeed::Classify(configServer.HasStoredKey(dispspeed::kKey),
+                                                          configServer.GetStoredString(dispspeed::kKey).c_str());
+  tft.SetBusWriteHz(dispspeed::ClockHz(dispSpeed, BLIPSCOPE_DISP_FREQ_WRITE, BLIPSCOPE_DISP_FAST_HZ));
+#endif
+
   // initialise LGFX + screen. init() returns false if the panel/bus didn't come up (on an
   // RGB panel that means the framebuffer/bus init failed -> nothing scans out).
   const bool panelOk = tft.init();
@@ -576,6 +591,16 @@ void setup()
   Serial.printf("[disp] tft.init=%d %dx%d  backbuffer %s; psram_free=%u heap_free=%u\n",
                 panelOk, (int)tft.width(), (int)tft.height(), spriteBuf ? "ok" : "ALLOC FAILED",
                 (unsigned)ESP.getFreePsram(), (unsigned)ESP.getFreeHeap());
+#if defined(BLIPSCOPE_DSI_COUNT)
+  dsicount::Start();   // REG-P4-FLICKER: the DSI underrun counter, bench image dsicount only
+#endif
+  // The display clock, read back from the bus config (not the macro), once per boot, so every later check READS the
+  // clock instead of trusting a setting. An image without the switch prints its variant's clock and says so.
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  Serial.printf("[display] clock=%lu Hz (disp-speed=%s)\n", (unsigned long)tft.BusWriteHz(), dispspeed::Name(dispSpeed));
+#else
+  Serial.printf("[display] clock=%lu Hz (no switch)\n", (unsigned long)tft.BusWriteHz());
+#endif
 
 #ifdef BLIPSCOPE_BRINGUP_DIAG
   // Bring-up only (behind a per-env flag): cycle full-screen colours straight to the panel so we
@@ -695,6 +720,14 @@ void setup()
     }
   });
 
+  // REG-WIFI-HOST D2. On a P4 the radio forgets its network at every boot (HostWifiCopy.h says why). Put the P4's
+  // own copy back into it HERE, before ConfigureWiFiManager asks whether credentials exist: from this line the
+  // portal timeout, TryFastJoin and autoConnect all see what an S3 sees. Empty on every S3.
+  hostwifi::SeedAtBoot();
+  // REG-P4-STALIST fix (b3): on the P4 the setup network's station count comes from the radio's events, not an RPC
+  // that crashes when the C6 does not answer. Installed before any portal can start. Nothing on every other env.
+  apsta::Install();
+
   WiFiManagerHelpers::ConfigureWiFiManager(wm, tft, backbuffer);
 
   // Touch-to-forget, checked BEFORE any join attempt so it works even when the
@@ -730,6 +763,9 @@ void setup()
   // device, that node gone). See WiFiManagerHelpers for the full rationale.
   bool connected = WiFiManagerHelpers::TryFastJoin();
   if (!connected) {
+    // REG-P4-STALIST fix (a): autoConnect re-initialises the driver, which on a P4 wipes the seed; hand WiFiManager
+    // the copy itself so its join does not depend on the radio keeping anything. Nothing on every other env.
+    hostwifi::PreloadInto(wm);
     connected = wm.autoConnect(WiFiManagerHelpers::WiFiManagerName().c_str());
     // The portal is over: stop the setup screen's watcher BEFORE anything else draws.
     WiFiManagerHelpers::StopSetupWatcher();
@@ -793,6 +829,11 @@ void setup()
   //
   // That is the FIRST-RUN path for every customer -- a factory-fresh unit has no
   // saved credentials, so it always arrives here. See PortalProvisioned().
+  //
+  // REG-WIFI-HOST D3, first: keep a CONFIRMED join in the P4's own NVS before that restart, because on a P4 the
+  // restart is exactly what loses it. After a join, never at the portal's save callback, which fires before the
+  // join is tried. Writes only when the pair changed. Empty on every S3.
+  if (connected) hostwifi::KeepIfJoined();
   if (WiFiManagerHelpers::PortalProvisioned()) {
     Serial.println("[WiFi] provisioned via the portal -- restarting so the config server can bind :80");
     DrawSplash(tft, backbuffer, "Wi-Fi saved", "Starting up...");
@@ -941,6 +982,22 @@ void loop()
     delay(1000); // let the HTTP response flush, and let the user read the screen
     ESP.restart();
   }
+
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  // THE SCREEN-SPEED SWITCH: a saved CHANGE of "disp-speed" restarts the board ONCE, here on the loop task, after
+  // /save has queued its reply -- the clock is applied only before tft.init() (include/DispSpeed.h). An unchanged value,
+  // a refused one and a save without the field never set this. After the reset tier above, so a reset requested in the
+  // same pass wins.
+  if (configServer.ConsumeDisplayRestart()) {
+    Serial.println("[display] disp-speed changed -- restarting once to apply it");
+#if defined(BLIPSCOPE_PUSH_TASK)
+    pushtask::Quiesce();   // M3: this splash writes the panel directly; no push may be in flight
+#endif
+    DrawSplash(tft, backbuffer, "Screen speed", "Restarting...");
+    delay(1000); // let the HTTP response flush, and let the user read the screen
+    ESP.restart();
+  }
+#endif
 
   // REACHABILITY WATCHDOG. The block below watches ASSOCIATION; this one watches
   // whether traffic actually moves, and they are not the same failure. On
@@ -1163,9 +1220,11 @@ void loop()
 #if defined(BLIPSCOPE_PUSH_TASK)
     // M3: frame N goes to the push task, and the loop moves on to frame N+1. The Pushed phase and
     // FrameDone are set by the push task when the send completes (docs/m3-push-task.md, section 5).
+    static_assert(variant::UI_SCALE == 1, "the push task sends the frame at SCREEN_SIZE with pushImageDMA, "
+                                          "so a panel that shows the UI scaled (board::Present) cannot use it");
     pushtask::HandOver();
 #else
-    backbuffer.pushSprite(0, bandY);
+    board::Present(tft, backbuffer, bandY);   // REG-U U2: pushSprite on every SKU but the 4-inch
     framebuf::SetPhase(framebuf::kPhasePushed);    // diag only (A9.22)
 #endif
 #ifdef FEATURE_WEATHERSCOPE

@@ -34,28 +34,33 @@ The 3MF projects are set up for a Bambu Lab P2S. Any printer with a 180 mm bed w
 
 ## Hardware
 
-Everything below comes in the [Blipscope DIY Kit](https://valarsystems.com/products/blipscope). The only thing to buy separately is the printed case.
+Everything below comes in the [Blipscope DIY Kit](https://valarsystems.com/products/blipscope-diy-kit). The only thing to buy separately is the printed case.
 
 - Flashed ESP32-S3 board with 1.28" round touch display
 - 2.4 GHz FPC antenna
 - USB-C panel-mount extension, 10 cm
-- 4 × M2 screws (board)
-- 10 × M2 × 10 mm flat-head thread-forming screws (bezel and housing)
+- 8 × M2.2 × 10 mm flat-head (90°) T6 Torx thread-forming screws (bezel and housing)
 - 2 × M2 pan-head screws + 2 × M2 hex nuts (USB panel mount)
-- 4 × steel weights, 16 × 19 × 3 mm (base)
+- 4 × stick-on steel weights (wheel-balancing type), 16 × 19 × 3 mm (base)
 - 4 × non-slip pads
 
 ## Assembly
 
+The step-by-step guide with a picture for every step is on the support page,
+[scopes.valarsystems.com/blipscope/support](https://scopes.valarsystems.com/blipscope/support#kit),
+and as a printable PDF, [`docs/Blipscope-Build-Guide.pdf`](../docs/Blipscope-Build-Guide.pdf). In short
+(the M2.2 × 10 case screws cut their own thread, so drive them snug, not tight):
+
 1. Print both plates. Let the bezel cool on the bed before removing it so it stays flat.
-2. Drop the four steel weights into the pockets in the bottom housing. A dot of CA glue stops them rattling.
-3. Fit the USB-C panel mount into the back-small block with the two pan-head screws and nuts.
-4. Mount the board in the front housing with the four M2 board screws. Stick the FPC antenna to the inside wall, away from the board.
-5. Plug the panel-mount cable into the board.
-6. Fit the back plate with six M2 × 10 thread-forming screws. Snug, not tight.
-7. Set the bezel over the glass and drive the last four M2 × 10 screws.
-8. Fit the front housing onto the bottom housing and stick the four pads underneath.
-9. Plug it in and follow the setup guide at <https://valarsystems.com/blipscope>.
+2. Peel the plastic backing off the four stick-on weights and press them into the pockets in the bottom housing.
+3. Plug the antenna's U.FL plug into the board's antenna socket first: it is very hard to reach once the board is in the case. It takes a firm, straight push; press on top of the plug with something flat and hard (a coin, a small flat screwdriver tip) until it clicks.
+4. Feed the antenna, sticker first, through the front housing's round display opening from the front, then set the board into the opening, display out. The bezel holds it: four M2.2 × 10 screws through the bezel. There are no board screws.
+5. Plug the USB panel-mount lead into the board's USB-C now, before the base: the socket is very hard to reach afterwards. Leave its panel-mount end loose.
+6. Lower the front housing into the bottom housing's lip and drive two M2.2 × 10 screws up through the base, at its back corners.
+7. Seat the two M2 nuts in the back-small port block first. The pockets are a deliberate press fit; to pull a nut in, set it on its pocket, run a pan-head screw through the block from the other side into it and tighten, then back the screw out (or use a vise or press). Then fit the USB-C panel mount and the port block to the inside of the back plate: two pan-head screws from outside, through the plate and the block, into the nuts.
+8. Stick the antenna in the ANTENNA recess on the inside of the back plate. Power it once here to check the screen lights.
+9. Slide the back plate in against the front housing, tucking the leads inside, and drive the last two M2.2 × 10 screws at its top corners.
+10. Stick the four pads into the recesses underneath, then follow the setup guide on the support page.
 
 ## License
 

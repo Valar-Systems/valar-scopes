@@ -61,6 +61,40 @@ jobs:
           fi
           python proxy/scripts/check-manifest-drift.py
 
+  # The route refresh's three fake-KV selftests (docs/route-weekly-code.md, W7 and F1), in their own job since
+  # 2026-12-07. Inside `test` they took 385-863 s of its 20-minute limit and grow with every registered row: on main
+  # 84aba707 the proxy leg ran 1,215 s and was cancelled at the limit, then passed at 1,193 s on a re-run of the same
+  # code. Here they have a limit of their own, and a slow runner in them no longer cancels the rest of the Worker suite.
+  #
+  # NO env and NO secret in this job, ever: FK1 (proxy/scripts/routes-fk1.ts) allows the fake KV only where no real
+  # credential is in reach. Same workflow, so GITHUB_WORKFLOW is still "workers".
+  routes-fakekv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: proxy
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: proxy/package-lock.json
+
+      - run: npm ci
+
+      - name: the key-level writer, verify, seal and replay (selftest, fake KV)
+        run: bash scripts/routes-writer.selftest.sh
+      - name: the routes-refresh run, end to end (selftest, fake KV)
+        run: bash scripts/routes-run.selftest.sh
+      # F1 (the TTL'd rt: puts decision, 2026-12-01): the attended --repair-missing mode and the verify's --out-missing.
+      # The mode refuses inside GitHub Actions (RM7), so the selftest runs every child with GITHUB_ACTIONS and
+      # GITHUB_EVENT_NAME unset, and only RM7's own calls set them.
+      - name: the attended route repair and the verify's --out-missing (selftest, fake KV)
+        run: bash scripts/routes-repair.selftest.sh
+
   test:
     runs-on: ubuntu-24.04
     # A hang ends here, not at GitHub's 6 hours: the test-identity selftest hung 40+ minutes on b7f9f7a.
@@ -152,12 +186,7 @@ jobs:
       - name: the route refresh's freeze, as the workflow sees it (selftest)
         if: matrix.worker == 'proxy'
         run: bash scripts/routes-freeze.selftest.sh
-      - name: the key-level writer, verify, seal and replay (selftest, fake KV)
-        if: matrix.worker == 'proxy'
-        run: bash scripts/routes-writer.selftest.sh
-      - name: the routes-refresh run, end to end (selftest, fake KV)
-        if: matrix.worker == 'proxy'
-        run: bash scripts/routes-run.selftest.sh
+      # The writer, run and repair selftests (fake KV) are the `routes-fakekv` job above: they outgrew this job's limit.
 
       # /healthz's build stamp, the TOP-LEVEL "commit" only (docs/healthz-commit-read.md), as confirm-deploy.sh,
       # smoke-prod.sh and tools/wx/r12_prod.sh read it through one helper: rows HC1-HC5, CD1-CD2, SM1-SM5, R12 and

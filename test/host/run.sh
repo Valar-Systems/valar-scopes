@@ -205,6 +205,30 @@ if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_portal_timeout_policy.cpp"   
   cat "$OUT/build.log"
   exit 2
 fi
+# --- the 4-inch keeps its Wi-Fi across a restart (REG-WIFI-HOST, 2026-12-04) ---
+#
+# On a P4 the radio is a C6 that forgets its network at every boot (RAM-only
+# storage + a slave reset at every host boot). The P4 keeps its own copy and
+# seeds it back. P1 proves the model reproduces the failure; P6 proves the
+# portal /erase must go through factoryreset::Perform.
+echo
+if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_host_wifi_copy.cpp"       -o "$OUT/test_host_wifi_copy.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the host Wi-Fi copy test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+# --- the reachability ladder on a documentation base (REG-P4-NETWD X2) -----------
+#
+# The 4-inch bench envs build CLOUD_FEED_BASE = TEST-NET-1, so the ladder would
+# escalate against an outage nobody can fix, and on a P4 its radio-reset wipes the
+# C6's config. netwatch holds the ladder when IsDocumentationBase(CLOUD_FEED_BASE)
+# is true at compile time. The FALSE cases matter most: a wrong TRUE on a real base
+# would switch the ladder off for the fleet.
+if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_doc_base.cpp"             -o "$OUT/test_doc_base.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the documentation-base test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
 # --- why a join failed, said on the glass (2026-09-14) ----------------------
 #
 # A customer typed the wrong Wi-Fi password; the device diagnosed it correctly
@@ -603,6 +627,22 @@ fi
 [ "$rc" -ne 0 ] && fail=1
 
 "$OUT/test_portal_timeout_policy.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+
+"$OUT/test_host_wifi_copy.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+
+"$OUT/test_doc_base.exe"
 rc=$?
 if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
@@ -1113,6 +1153,45 @@ fi
   exit "$fail"
 )
 note_block $? "follow privacy (spec 17)"
+
+echo
+echo "== touch reads: every edition through ReadTouch; the Reset row at x1/x2/x3 (REG-P4-TOUCHSCALE) =="
+# The radar read the touch driver directly while every other edition went through ReadTouch (include/TouchPoll.h),
+# the one place that converts the panel's pixels to the UI's. On the 4-inch (x3) its Reset row then ignored a tap on
+# the row and answered one far above it (Sitting 1, 2026-12-07). The scan fails on any direct read outside its
+# printed allowlist; the test grades the conversion and the Reset row's box together, red first on the old path.
+# The scan is called with no root: it finds the repo from its own path (Windows Python cannot resolve an MSYS one).
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the touch-read scan cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/scripts/check_touch_reads.py" --selftest
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL: the touch-read scan's own selftest did not pass. This is the RIG."
+    exit 2
+  fi
+  "$PY" "$ROOT/scripts/check_touch_reads.py"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then fail=1; fi
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_touch_scale.cpp" -o "$OUT/test_touch_scale.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the touch-scale test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_touch_scale.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "touch reads + touch scale (REG-P4-TOUCHSCALE)"
 
 echo
 echo "== Missileer E-4B table (docs/missileer-e4b-table.md) =="
@@ -2495,6 +2574,28 @@ fi
   exit "$fail"
 )
 note_block $? "BodyCap"
+
+# The screen-speed switch's pure part (include/DispSpeed.h; the owner, 2026-11-28: "switch: in v20", "default: auto"):
+# the key's value -> the boot clock (an unreadable value boots STANDARD, never fast), the save (a change reboots once;
+# the same value, and a never-saved board's first save of "auto", do not; a value outside the three is refused) and the
+# page's shown value (test_disp_speed.cpp, 18 named rows). Its plants: python -I test/host/sabotage_disp_speed.py
+echo
+echo "== DispSpeed =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_disp_speed.cpp" -o "$OUT/test_disp_speed.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the screen-speed switch test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_disp_speed.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the screen-speed switch test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "DispSpeed"
 
 # The Blipscope's map draw, step B (docs/blipscope-map-client-steps.md): check_map_draw.py holds CD4 (CB10's refusal is
 # present wherever a draw region is, and BLIPSCOPE_MAP_STEP_C is defined nowhere but step C's header); CD1-CD3 join it

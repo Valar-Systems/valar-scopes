@@ -5,6 +5,7 @@
 #include <Preferences.h>
 
 #include "WiFiManagerHelpers.h"  // ForgetFastAp() and the FAST_NS name
+#include "HostWifiCopyEsp.h"     // REG-WIFI-HOST D4: the P4's own copy of the credentials
 
 namespace factoryreset
 {
@@ -92,6 +93,12 @@ namespace factoryreset
         // on a network the device no longer has credentials for.
         WiFiManagerHelpers::ForgetFastAp();
         note(WiFiManagerHelpers::detail::FAST_NS);
+        // REG-WIFI-HOST D4: on a P4 its own copy of the credentials is part of "the network". Left behind, the next
+        // boot would seed it straight back into the radio and rejoin the network just forgotten. Nothing on an S3.
+        if constexpr (variant::WIFI_CREDS_ON_HOST) {
+            if (hostwifi::Forget())
+                note(hostwifi::esp::NS);
+        }
 
         // ---- factory only: everything the owner put here ------------------
         String preserved;
