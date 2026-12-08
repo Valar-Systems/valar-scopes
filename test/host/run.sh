@@ -2109,6 +2109,34 @@ fi
 )
 note_block $? "WX frame check (WD5e's analysis, selftest)"
 
+# The frame check's highlight test ports include/BadgePlace.h to Python (a THIRD copy of the rule, REG-BADGE-128
+# Correction 11). The port is held to the rule itself here: badge_place_dump.cpp is BadgePlace.h with no other logic,
+# fed the port's own cases -- every position on the 240 square times every badge set -- and the two are compared WHOLE
+# line by whole line. Its sabotage (that the comparison can fail): python -I test/host/sabotage_badge_port.py
+echo
+echo "== badge port parity: wx-fb-check.py's port of BadgePlace.h against the C++ (every position, every badge set) =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the badge port's parity cannot run."
+  exit 2
+fi
+if ! "$CXX" $FLAGS "$ROOT/test/host/badge_place_dump.cpp" -o "$OUT/badge_place_dump.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-place dump did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$PY" -I "$ROOT/scripts/wx-fb-check.py" --parity "$OUT/badge_place_dump.exe"
+rc=$?
+if [ "$rc" -gt 1 ]; then
+  echo "FAIL: the parity could not run (exit $rc). This is the RIG, not the port."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "badge port parity: wx-fb-check.py's port of BadgePlace.h against the C++ (every position, every badge set)"
+
 # Weatherscope's feed interfaces (src/weatherscope/WxFeeds.h) against fakes, with no Arduino core and no stored
 # implementation (docs/weatherscope-stage3.md A6.2, D1). Its sabotage: python -I tools/weatherscope/s32/s32.py d1host --sabotage
 echo
