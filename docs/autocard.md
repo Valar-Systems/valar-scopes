@@ -49,7 +49,11 @@ it, because `SaveToggle` writes "false" only for names the page's `cfg-toggles` 
 (`test/host/fixtures/v20_form_checkboxes.txt`, generated from the v20 tag by `gen_v20_form_checkboxes.py`). **Changing
 `DEFAULT_ON` later needs a ConfigMigration entry.**
 
-## The sizing (proposed, pending the owner)
+## The sizing (decided by the owner, 2026-12-08)
+
+**Decided by the owner 2026-12-08: distance 3 / 30 s / 2 min; web and kiosk on** ("auto card: as proposed" and "auto
+card on the web and kiosk: on"). The distance is 3 in the radar's own unit, the Look up! default (`lookup-dist` is
+entered in the radar's unit): 3 km on a km radar, 3 mi on a mile one. The count below measured 3 km.
 
 Real passes were counted through Blipscope Cloud on 2026-12-08, 04:56-13:45Z, at three public places in UK daylight,
 by rules frozen before any daylight data existed. A pass is one aircraft's run of positions with no gap over 10
@@ -66,7 +70,7 @@ The presence check (at least 20 airport passes at 3 km in every hour) held in al
 capped, and the data was a median 1.3 s old. Two predictions missed: the suburb at 3 km (23.4 against 2-15) and at 5 km
 (32.4 against 5-30) carries far more traffic than expected.
 
-The proposals, by those frozen rules:
+The proposals, by those frozen rules, which the owner took as proposed:
 
 - **Distance: 3** (unchanged). Moving to 5 needed both a quiet town (0.5 < 1: yes) and a quiet suburb (32.4 <= 12: no).
 - **Card time (`DWELL_MS`): 30 s.** A suburban pass spends a median 41.8 s inside 3 km (117 passes); rounded to 40
@@ -77,13 +81,16 @@ The proposals, by those frozen rules:
 
 `TOUCH_QUIET_MS` (15 s) is not sized: it is about the hand, not the sky.
 
-## For the owner (listed, not decided on the branch)
+## Decided by the owner
 
 - **Altitude.** The 2026-10-08 review said a card that is on for everyone should come with an altitude filter or
   ceiling, so cruise traffic does not trigger it. The 12-07 ruling says "same trigger, same distance", so this card has
   no altitude term, exactly like the ring.
-- **Website and kiosk.** The web build is this firmware compiled to WebAssembly, so the card travels with it and
-  would be on there too. Whether it should be is his call; nothing under `tools/web-renderer` changed.
+- **Website and kiosk: on** (2026-12-08). The web build is this firmware compiled to WebAssembly: it compiles this
+  code, and its config map (`tools/web-renderer/web/web_config.cpp`) leaves `lookup-card` unset, so `DEFAULT_ON`
+  applies. `tools/web-renderer/check_autocard_on.mjs`, run by `build.sh` with its selftest before anything compiles,
+  refuses a config entry that turns it off and refuses `DEFAULT_ON` becoming false. Not covered by it: a page passing
+  `lookup-card` at runtime (`web_config_set`); the website's page code lives in another repo.
 - **Lookups.** An auto card makes the lookups a tapped card makes (its photo, and `/enrich` for a contact not yet
   enriched): at most one photo request per card shown, and at most 3600 / (GAP + DWELL) cards per daylight hour.
 

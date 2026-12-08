@@ -18,16 +18,19 @@ namespace autocard {
 /** The firmware default for the lookup-card switch: ON for everyone, existing owners included. The key is new (no
  *  release image ever wrote it), so this default reaches every device with no ConfigMigration step; read it through
  *  configmigration::ResolveToggle and nothing else, on the device and on the config page alike. A later change of
- *  this default needs a ConfigMigration entry (a default only reaches keys that were never saved). */
+ *  this default needs a ConfigMigration entry (a default only reaches keys that were never saved).
+ *  Web and kiosk on, decided by the owner 2026-12-08: the web build compiles this code and leaves lookup-card unset,
+ *  so this default applies there too. tools/web-renderer/check_autocard_on.mjs (run by build.sh) refuses a web stub
+ *  that turns it off, and refuses this default becoming false. */
 constexpr bool DEFAULT_ON = true;
 
-/** How long an untouched auto card stays open, at most. PROPOSED by the pass count of 2026-12-08 (rule P-T, see
- *  docs/autocard.md): a suburban pass spends a median 41.8 s inside 3 km, rounded to 40 and held to the registered
- *  10-30 s, so 30 s. Pending the owner's word. */
+/** How long an untouched auto card stays open, at most: 30 s, decided by the owner 2026-12-08 as the pass count of
+ *  that day proposed it (rule P-T, see docs/autocard.md): a suburban pass spends a median 41.8 s inside 3 km, rounded
+ *  to 40 and held to the registered 10-30 s, so 30 s. */
 constexpr uint32_t DWELL_MS = 30000;
-/** The minimum gap between one auto card closing and the next opening. PROPOSED by the same count (rule P-G): the
- *  smallest gap at which cards fill at most 20% of a daylight hour next to a big airport (16.5% at 120 s, 24.3% at
- *  60 s). Pending the owner's word. */
+/** The minimum gap between one auto card closing and the next opening: 2 min, decided by the owner 2026-12-08 as the
+ *  same count proposed it (rule P-G): the smallest gap at which cards fill at most 20% of a daylight hour next to a
+ *  big airport (16.5% at 120 s, 24.3% at 60 s). */
 constexpr uint32_t GAP_MS = 120000;
 /** "Not while touching": no auto card until this long after the last touch sample (assumption A4, not sized). */
 constexpr uint32_t TOUCH_QUIET_MS = 15000;

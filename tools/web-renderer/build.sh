@@ -34,6 +34,9 @@ OBJ=${OBJ:-$HERE/.obj/$SKU-$(basename "$SRC_ROOT")}
 # check that cannot fail is caught here too. Before anything is compiled.
 node "$HERE/check_wx_off.mjs" "$HERE"
 node "$HERE/check_wx_off.mjs" --selftest
+# The auto card (#427) stays ON on the website and the kiosk (the owner, 2026-12-08; docs/autocard.md): the same pair.
+node "$HERE/check_autocard_on.mjs" "$HERE"
+node "$HERE/check_autocard_on.mjs" --selftest
 FW=$(sed -n 's/^constexpr int FW_VERSION = \([0-9][0-9]*\);.*/\1/p' "$SRC_ROOT/src/OtaUpdater.h")
 [ -n "$FW" ] || { echo "no FW_VERSION in $SRC_ROOT/src/OtaUpdater.h"; exit 3; }
 if ! command -v em++ >/dev/null 2>&1; then
