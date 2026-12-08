@@ -73,6 +73,21 @@ constexpr int S = SHARP_SCALE;
 constexpr int Stroke() { return S; }
 }  // namespace ui
 
+// THE CAP HEIGHT, a parameter (REG-SHARP-CAPS, 2026-12-08). The owner's rulings of 16:52Z for every bigger screen:
+// planes are the 240 design times S (the 1.28's share of the screen); text is the smooth font only, never Font0
+// enlarged; and the cap gets an upper limit in mm, picked by him from host pictures at 2.0 / 2.5 / 3.0 mm on the
+// 4-inch. That limit supersedes the 3.8 mm in CapPx above once he picks. Until then the default is today's: Font0's
+// 7-px cap times S (14 at 480, 21 at 720), so nothing drawn today moves. The cell has Font0's proportions,
+// round(6c/7) x round(8c/7) -- the same formula as cell_for in tools/fonts/make_sharp_mono.py.
+#ifndef SHARP_CAP_PX
+#define SHARP_CAP_PX (7 * SHARP_SCALE)
+#endif
+namespace ui {
+constexpr int kCapPx = SHARP_CAP_PX;
+constexpr int kCellW = (6 * kCapPx + 3) / 7;
+constexpr int kCellH = (8 * kCapPx + 3) / 7;
+}  // namespace ui
+
 // SharpMono (include/SharpMonoFont.h, generated): anti-aliased glyphs on cells of exactly 6S x 8S px, so textWidth is
 // 6S per character and fontHeight 8S -- Font0's metrics times S, and the layout code's boxes scale with it.
 // On only where a cell exists (S = 2, 3) and the build links the real LovyanGFX (a device, or the host render); the
@@ -91,25 +106,30 @@ constexpr bool kSharpText = UI_SHARP_TEXT && (S == 2 || S == 3);
 #include <LovyanGFX.hpp>
 #include "SharpMonoFont.h"
 namespace ui {
-// The font, loaded once from flash. Its line metrics are pinned to the cell after loading -- yAdvance 8S, ascent 7S,
-// descent S -- because the loader widens them to the tallest glyph, and the layout's line height is the cell's.
+// The font, loaded once from flash, chosen by the cap (kCapPx: 14 and 21 are the S = 2 and S = 3 fonts, so the
+// defaults draw exactly as before). Its line metrics are pinned to the cell after loading -- yAdvance kCellH, ascent
+// kCapPx, descent kCellH - kCapPx (8S, 7S and S at the defaults) -- because the loader widens them to the tallest
+// glyph, and the layout's line height is the cell's.
 // Glyph ink may overhang the cell above and below, as any font's ascenders and descenders do.
 // The first-call statics below are NOT synchronised: right while only the loop task draws text (true of every edition
 // today). A second task that draws text needs a guard here first.
 inline const lgfx::IFont* SharpFont()
 {
+    static_assert(kCapPx == 14 || kCapPx == 18 || kCapPx == 21,
+                  "no SharpMono font at this SHARP_CAP_PX: add it to tools/fonts/make_sharp_mono.py");
     static lgfx::PointerWrapper data;
     static lgfx::VLWfont font;
     static bool tried = false, ok = false;
     if (!tried) {
         tried = true;
-        if constexpr (S == 3) data.set(kSharpMono3, sizeof kSharpMono3);
+        if constexpr (kCapPx == 21) data.set(kSharpMono3, sizeof kSharpMono3);
+        else if constexpr (kCapPx == 18) data.set(kSharpMonoCap18, sizeof kSharpMonoCap18);
         else data.set(kSharpMono2, sizeof kSharpMono2);
         ok = font.loadFont(&data);
         if (ok) {
-            font.yAdvance = (uint16_t)(8 * S);
-            font.maxAscent = (uint16_t)(7 * S);
-            font.maxDescent = (uint16_t)S;
+            font.yAdvance = (uint16_t)kCellH;
+            font.maxAscent = (uint16_t)kCapPx;
+            font.maxDescent = (uint16_t)(kCellH - kCapPx);
         }
     }
     return ok ? static_cast<const lgfx::IFont*>(&font) : static_cast<const lgfx::IFont*>(&lgfx::fonts::Font0);

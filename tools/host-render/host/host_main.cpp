@@ -2,7 +2,7 @@
 // order, the same boot calls (tft.init, a 16-bit full-screen backbuffer, appManager.Initialise), and a frame that is
 // loop()'s draw cycle line for line -- run on a virtual clock, then the last frame's backbuffer written out.
 //
-//   host-render <out.ppm> <serial.log> <IATA> <seconds> <fps>
+//   host-render <out.ppm> <serial.log> <IATA> <seconds> <fps> [default-range]
 //
 // <IATA> picks the scene's centre from the firmware's own baked airport table (include/Airports.h), so the scene
 // is on a public airport and no position is typed anywhere. Prints counts only.
@@ -51,8 +51,13 @@ static void Frame()
 
 int main(int argc, char** argv)
 {
-    if (argc != 6) {
-        std::printf("usage: host-render <out.ppm> <serial.log> <IATA> <seconds> <fps>\n");
+    // An optional 6th argument, "default-range" (REG-SHARP-CAPS): leave radius and radius-unit unset so the firmware
+    // takes its OWN default (AircraftManager.cpp reads "" as 100, include/DisplayUnits.h's DefaultUnit is "mi"), and
+    // scale the scene's distances by that range over the 40 km the scene was laid out for, so the same sky fills it.
+    // Without it, the run is the one every earlier frame came from.
+    const bool defaultRange = argc == 7 && std::strcmp(argv[6], "default-range") == 0;
+    if (argc != 6 && !defaultRange) {
+        std::printf("usage: host-render <out.ppm> <serial.log> <IATA> <seconds> <fps> [default-range]\n");
         return 2;
     }
     const char* iata = argv[3];
@@ -74,8 +79,13 @@ int main(int argc, char** argv)
     scene::SetCentre(std::atof(la), std::atof(lo));
     host_config_set("latitude", la);
     host_config_set("longitude", lo);
-    host_config_set("radius", "40");
-    host_config_set("radius-unit", "km");
+    if (defaultRange) {
+        scene::SetScale(100.0 * 1.609344 / 40.0);   // the firmware's default range (100 mi) over the scene's 40 km
+        std::printf("range: the firmware's default (radius and radius-unit unset); scene scale 100 mi / 40 km\n");
+    } else {
+        host_config_set("radius", "40");
+        host_config_set("radius-unit", "km");
+    }
     host_config_commit();
 
     // setup()'s radar half (web_main.cpp's web_start).

@@ -10,6 +10,7 @@
 
 namespace {
 double g_lat = 0, g_lon = 0;
+double g_k = 1.0;   // SetScale: every distance times k (x * 1.0 is exact, so the default run is unchanged)
 
 struct Plane {
     const char *hex, *cs, *type, *typeName, *op, *from, *to;
@@ -44,11 +45,12 @@ struct Fix { bool on; double lat, lon; int altFt; };
 Fix FixAt(const Plane& p, double t)
 {
     const double v = p.gsKt * KT_TO_KMS;
-    const double s = p.alongKm + t * v;
-    if (std::sqrt(s * s + p.crossKm * p.crossKm) > DISC_KM) return {false, 0, 0, 0};
+    const double cross = p.crossKm * g_k;
+    const double s = p.alongKm * g_k + t * v;
+    if (std::sqrt(s * s + cross * cross) > DISC_KM * g_k) return {false, 0, 0, 0};
     const double h = p.hdg * M_PI / 180.0;
     const double ex = std::sin(h), ny = std::cos(h);
-    const double x = -ny * p.crossKm + ex * s, y = ex * p.crossKm + ny * s;
+    const double x = -ny * cross + ex * s, y = ex * cross + ny * s;
     const double lat = g_lat + y / KM_PER_DEG;
     const double lon = g_lon + x / (KM_PER_DEG * std::cos(g_lat * M_PI / 180.0));
     int alt = p.altFt + (int)(p.vrateFpm * (t / 60.0));
@@ -61,6 +63,11 @@ void scene::SetCentre(double lat, double lon)
 {
     g_lat = lat;
     g_lon = lon;
+}
+
+void scene::SetScale(double k)
+{
+    g_k = k;
 }
 
 std::string scene::Blips(long nowEpoch, double nowSec)

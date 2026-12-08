@@ -8,6 +8,8 @@
 #                           include/LGFX.h is replaced there by host/LGFX.h; the tree itself is never written.
 #   LIBDEPS=<dir>           LovyanGFX, ArduinoJson and QRCode at platformio.ini's pins (default: .pio/libdeps/
 #                           blipscope-s3-128 in this checkout).
+#   CAP_PX=<n>              480 and 720 only: the smooth font's cap height in px (-DSHARP_CAP_PX; include/UiScale.h
+#                           lists the caps that have a font). Unset: the layer's default, 7 x the scale.
 #
 # Built and run on Linux (WSL Ubuntu-24.04, g++ 13.3, is where it was written). Nothing here is on any PlatformIO
 # env's path, so a device image is the same with or without this directory.
@@ -24,6 +26,12 @@ case "$SIZE" in
   480|720) VARIANT=BLIPSCOPE_VARIANT_S3_21 ;;
   *) echo "size must be 240, 480 or 720"; exit 2 ;;
 esac
+CAP_DEF=()
+if [ -n "${CAP_PX:-}" ]; then
+  [ "$SIZE" != 240 ] || { echo "CAP_PX is for 480 and 720 only: the 1.28 has no smooth font"; exit 2; }
+  case "$CAP_PX" in ''|*[!0-9]*) echo "CAP_PX must be a whole number of px"; exit 2 ;; esac
+  CAP_DEF=(-DSHARP_CAP_PX="$CAP_PX")
+fi
 for lib in LovyanGFX/src ArduinoJson/src QRCode/src; do
   [ -d "$LIBDEPS/$lib" ] || { echo "missing $LIBDEPS/$lib (set LIBDEPS)"; exit 3; }
 done
@@ -85,7 +93,7 @@ DEFS=(-D"$VARIANT" -DSHARP_SCALE=$((SIZE / 240)) -DBOARD_HAS_PSRAM -DFEATURE_CLO
       -DBLIPSCOPE_TLS_PSRAM -DBLIPSCOPE_EXPECT_BIG_NVS '-DBUILD_ENV="host-render"' -DBLIPSCOPE_WEB_RENDERER
       -DBLIPSCOPE_HOST_RENDER -DLGFX_LINUX_FB -DLGFX_HOST_STRING
       -DARDUINOJSON_ENABLE_ARDUINO_STRING=1 -DARDUINOJSON_ENABLE_ARDUINO_STREAM=0
-      -DARDUINOJSON_ENABLE_ARDUINO_PRINT=0 -DARDUINOJSON_ENABLE_PROGMEM=1)
+      -DARDUINOJSON_ENABLE_ARDUINO_PRINT=0 -DARDUINOJSON_ENABLE_PROGMEM=1 ${CAP_DEF[@]+"${CAP_DEF[@]}"})
 # The real LovyanGFX comes BEFORE the web renderer's shims, so <LovyanGFX.hpp> is the library, not the recorder.
 INCS=(-I"$HERE/host" -I"$LGFX_SRC" -I"$WEB/shim" -I"$WEB/web" -I"$STAGE/include" -I"$STAGE/src"
       -I"$LIBDEPS/ArduinoJson/src" -I"$LIBDEPS/QRCode/src")

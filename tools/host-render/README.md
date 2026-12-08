@@ -17,8 +17,13 @@ canvas replay draws with the browser's anti-aliasing, which would flatter a shar
 
 ```sh
 tools/host-render/build.sh <240|480|720> <new-out-dir>
-<out-dir>/host-render <out.ppm> <serial.log> <IATA> <seconds> <fps>
+<out-dir>/host-render <out.ppm> <serial.log> <IATA> <seconds> <fps> [default-range]
 ```
+
+- `CAP_PX=<n>` (480 and 720 only) builds with the smooth font at a cap height of n px (`-DSHARP_CAP_PX`;
+  include/UiScale.h lists the caps that have a font). Unset, the layer's default: 7 x the scale.
+- `default-range` leaves `radius` and `radius-unit` unset, so the firmware takes its own default range (100 mi),
+  and scales the scene's distances to fill it. Without it the radius is 40 km, as every earlier frame was.
 
 - 240 builds the 1.28's variant, 480 the 2.1's, and 720 is the 2.1's variant with `SCREEN_SIZE` set to 720
   in the staged copy only (a host-only size; no env has it).
