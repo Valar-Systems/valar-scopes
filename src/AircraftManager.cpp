@@ -8,6 +8,7 @@
 #include "LocalOffset.h"
 #include "FollowLabel.h"
 #include "DiscGeometry.h"
+#include "BadgePlace.h"        // a radar badge near the edge goes to its aircraft's inner side (REG-BADGE-128)
 #include "DisplayUnits.h"
 #include "RouteLabel.h"
 #include "ConfigMigration.h"
@@ -4761,13 +4762,54 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // work on any data source. Drawn as an overlay (not a marker replacement)
         // so altitude colour, emergency styling, and the highlight/watchlist/pin
         // rings all still stack on top.
-        if (const SpecialAircraft::Class sc = SpecialClassOf(tracked); sc != SpecialAircraft::Class::None) {
+        //
+        // EVERY BADGE STAYS INSIDE THE ROUND EDGE (include/BadgePlace.h; REG-BADGE-128). Each side's badges are one
+        // group, so a stack stays a stack: the special tag and NEW on the right, the highlight tags on the left. Both
+        // groups are placed AS ONE: where they always have wherever both fit -- everywhere but near the edge --
+        // otherwise both on the aircraft's other side (their mirror), moved toward the centre together if that still
+        // leaves the disc. Placed one at a time, the group that moved landed on the one that stayed.
+        const float discC = (float)(SCREEN_SIZE / 2), discR = (float)SCREEN_SIZE * 0.5f;
+        const int discInset = discgeom::DISC_TEXT_INSET_PX / 2;   // the disc's text rule: 4 px off the bezel
+        const SpecialAircraft::Class sc = SpecialClassOf(tracked);
+        const bool special = sc != SpecialAircraft::Class::None;
+        const bool claimFlag = logbookEnabled && tracked.claimable;
+        const char* tags[3];   // the highlight tags, left of the aircraft
+        int n = 0;
+        if (displayHighlight) {
+            if (icao == nearestIcao) tags[n++] = "NEAR";
+            if (icao == highestIcao) tags[n++] = "HIGH";
+            if (icao == fastestIcao) tags[n++] = "FAST";
+        }
+        badgeplace::Placement at{ false, 0, 0 };
+        int fh = 0, specialW = 0, newW = 0, tagsW = 0;
+        if (special || claimFlag || n > 0) {
+            // setTextSize BEFORE textWidth: the width is measured in the font the badge is drawn in.
+            backbuffer.setTextSize(1);
+            fh = (int)backbuffer.fontHeight();
+            if (special) specialW = (int)backbuffer.textWidth(SpecialAircraft::Tag(sc));
+            if (claimFlag) newW = (int)backbuffer.textWidth("NEW");
+            for (int i = 0; i < n; ++i) {
+                const int tw = (int)backbuffer.textWidth(tags[i]);
+                if (tw > tagsW) tagsW = tw;
+            }
+            badgeplace::Box groups[2];
+            int ng = 0;
+            if (special || claimFlag)   // right: the special tag at (x + 11, y - 3), NEW at (x + 11, y + 6)
+                groups[ng++] = badgeplace::Box{ x + 11, special ? y - 3 : y + 6,
+                                                x + 11 + (specialW > newW ? specialW : newW), (claimFlag ? y + 6 : y - 3) + fh };
+            if (n > 0)                  // left: tag i right-aligned at x - 9, its top at y - 4 - 9 i
+                groups[ng++] = badgeplace::Box{ x - tagsW - 9, y - 4 - 9 * (n - 1), x - 9, y - 4 + fh };
+            at = badgeplace::PlaceAll(groups, ng, x, discC, discR, discInset);
+        }
+
+        if (special) {
             const uint32_t col = SpecialColor(sc);
             backbuffer.drawLine(x,     y - 9, x + 9, y,     col);
             backbuffer.drawLine(x + 9, y,     x,     y + 9, col);
             backbuffer.drawLine(x,     y + 9, x - 9, y,     col);
             backbuffer.drawLine(x - 9, y,     x,     y - 9, col);
-            badge(SpecialAircraft::Tag(sc), x + 11, y - 3, col);
+            const badgeplace::Box b = badgeplace::Apply(at, badgeplace::Box{ x + 11, y - 3, x + 11 + specialW, y - 3 + fh }, x);
+            badge(SpecialAircraft::Tag(sc), b.x0, b.y0, col);
         }
 
         // Claimable: a gold NEW flag plus a ring, meaning "this TYPE is not in your
@@ -4778,8 +4820,9 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // real limit rather than an oversight: the type arrives from enrichment,
         // so on a board where enrichment is heap-gated (the C3) most blips carry
         // no badge and the reveal-on-tap path is what makes the mechanic work.
-        if (logbookEnabled && tracked.claimable) {
-            badge("NEW", x + 11, y + 6, lgfx::color888(255, 215, 0));
+        if (claimFlag) {
+            const badgeplace::Box b = badgeplace::Apply(at, badgeplace::Box{ x + 11, y + 6, x + 11 + newW, y + 6 + fh }, x);
+            badge("NEW", b.x0, b.y0, lgfx::color888(255, 215, 0));
             backbuffer.drawCircle(x, y, 7, lgfx::color888(255, 215, 0));
         }
 
@@ -4787,21 +4830,18 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         if (showOverhead && IsOverhead(tracked))
             DrawOverheadAlert(backbuffer, x, y);
 
-        // ring the standout contacts; tags stack up-left to avoid the info text
-        if (displayHighlight) {
+        // ring the standout contacts; tags stack up-left to avoid the info text (up-right, with the other group, near
+        // the left edge). The tags were chosen and measured above, where both groups were placed.
+        if (n > 0) {
             const uint32_t HL = lgfx::color888(255, 0, 255); // magenta: not an altitude or emergency color
-            int tagY = y - 4;
-            auto highlight = [&](const String& tag) {
+            for (int i = 0; i < n; ++i) {
                 backbuffer.drawCircle(x, y, 7, HL);
-                // setTextSize BEFORE textWidth: the width is measured in the
-                // font the tag will actually be drawn in.
                 backbuffer.setTextSize(1);
-                badge(tag.c_str(), x - (int)backbuffer.textWidth(tag) - 9, tagY, HL);
-                tagY -= 9;
-            };
-            if (icao == nearestIcao) highlight("NEAR");
-            if (icao == highestIcao) highlight("HIGH");
-            if (icao == fastestIcao) highlight("FAST");
+                const int tw = (int)backbuffer.textWidth(tags[i]);
+                const badgeplace::Box b = badgeplace::Apply(
+                    at, badgeplace::Box{ x - tw - 9, y - 4 - 9 * i, x - 9, y - 4 - 9 * i + fh }, x);
+                badge(tags[i], b.x0, b.y0, HL);
+            }
         }
 
         // watchlisted contact: amber ring + always-on callsign
