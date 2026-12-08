@@ -103,7 +103,7 @@ inline void Decide(const F& f, int count, const char** keys, bool* willDraw)
     if (fb >= 0 && !f.Format(fb).isEmpty()) willDraw[fb] = true;
 }
 
-#if UI_SCALE > 1   // the sharp layer's scale; the 1.28 (UI_SCALE 1) compiles today's offsets below
+#if SHARP_SCALE > 1   // the sharp layer's scale; the 1.28 (SHARP_SCALE 1) compiles today's offsets below
 // The sharp layer's scale for an F (include/UiScale.h): F::Scale() when it has one, else 1 -- so an F written before
 // the layer (the host tests' fakes) lays out exactly as it did. C++11 on purpose: the host tests build this header
 // at -std=c++11 (test/host/run.sh), so no if constexpr and no std::void_t here.
@@ -133,7 +133,7 @@ inline int LayoutToday(const F& f, int x, int y, int* idxOut, int* xOut, int* yO
     int placed = 0;
     for (int k = 0; k < n; ++k) {
         const auto text = f.Format(chosen[k]);
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
         const int rowY = y + 5 * ScaleOf(f) + lineHeight * k;
 #else
         const int rowY = y + 5 + lineHeight * k;
@@ -144,7 +144,7 @@ inline int LayoutToday(const F& f, int x, int y, int* idxOut, int* xOut, int* yO
         if (w > avail) continue;                        // cannot fit at this height
         const int xMin = f.Half() - avail / 2;
         const int xMax = f.Half() + avail / 2;
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
         int lx = x + 5 * ScaleOf(f);
 #else
         int lx = x + 5;
@@ -214,7 +214,7 @@ inline int PlaceCached(const F& f, const Entry& e, int x, int y, int* idxOut, in
     const int lineHeight = f.LineHeight();
     int placed = 0;
     for (int k = 0; k < e.n; ++k) {
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
         const int rowY = y + 5 * ScaleOf(f) + lineHeight * k;
 #else
         const int rowY = y + 5 + lineHeight * k;
@@ -225,7 +225,7 @@ inline int PlaceCached(const F& f, const Entry& e, int x, int y, int* idxOut, in
         if (w > avail) continue;
         const int xMin = f.Half() - avail / 2;
         const int xMax = f.Half() + avail / 2;
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
         int lx = x + 5 * ScaleOf(f);
 #else
         int lx = x + 5;

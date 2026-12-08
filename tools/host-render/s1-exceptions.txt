@@ -1,6 +1,6 @@
-# check_s1_values.py's exceptions: the lines that still differ from the base after the UI_SCALE 1 rewrite, each with
+# check_s1_values.py's exceptions: the lines that still differ from the base after the SHARP_SCALE 1 rewrite, each with
 # its reason. Format: path<TAB>+ (head only) or - (base only)<TAB>the normalised line<TAB>reason.
 # Every entry must be used by a run, or the run fails (stale). Rewritten 2026-12-08 for REG-SHARP-LAYER Correction 17
 # (S == 1 by construction), BEFORE the checker first ran on it, so a wrong prediction here shows as a failure.
-src/AircraftManager.cpp	+	#include "UiScaleMacros.h"	the layer's macros: no includes, and at UI_SCALE 1 no token (UiScale.h itself is included only above 1, Correction 19)
-include/BandCanvas.h	+	#include "UiScaleMacros.h"	the same macros, for the call sites; at UI_SCALE 1 no token
+src/AircraftManager.cpp	+	#include "UiScaleMacros.h"	the layer's macros: no includes, and at SHARP_SCALE 1 no token (UiScale.h itself is included only above 1, Correction 19)
+include/BandCanvas.h	+	#include "UiScaleMacros.h"	the same macros, for the call sites; at SHARP_SCALE 1 no token

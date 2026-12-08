@@ -3,15 +3,15 @@
 // THE SHARP LAYER: how the 240 px design is drawn on a bigger panel at the panel's own pixels, instead of being drawn
 // at 240 and doubled (the big-screens plan, section 2; REG-SHARP-LAYER, 2026-12-08).
 //
-// One number does the work: UI_SCALE, the 240 design's scale on this panel -- 1 on the 1.28, 2 at 480 (the 2.1 and
-// 2.8), 3 at 720. It is a PREPROCESSOR number: the env sets it (-DUI_SCALE=2 on blipscope-pro-s3-21; the host render
+// One number does the work: SHARP_SCALE, the 240 design's scale on this panel -- 1 on the 1.28, 2 at 480 (the 2.1 and
+// 2.8), 3 at 720. It is a PREPROCESSOR number: the env sets it (-DSHARP_SCALE=2 on blipscope-pro-s3-21; the host render
 // sets it per size), it is 1 when unset, and the static_assert below holds it to SCREEN_SIZE / 240, so a big panel
 // that forgets it does not compile. The rules (below) decide text, strokes and touch from the panel's diameter in mm;
 // on every panel built so far the "share of today's screen" term is the smaller one for text and strokes, so they
-// come out at exactly UI_SCALE times today's -- which is what the code draws.
+// come out at exactly SHARP_SCALE times today's -- which is what the code draws.
 //
-// THE 1.28 COMPILES TODAY'S SOURCE. At UI_SCALE 1 every macro (include/UiScaleMacros.h) expands to the token the code had before the
-// layer -- UI_PX(9) is 9, .UI_LINE( is .drawLine( -- and every other change is an `#if UI_SCALE > 1` whose #else is
+// THE 1.28 COMPILES TODAY'S SOURCE. At SHARP_SCALE 1 every macro (include/UiScaleMacros.h) expands to the token the code had before the
+// layer -- UI_PX(9) is 9, .UI_LINE( is .drawLine( -- and every other change is an `#if SHARP_SCALE > 1` whose #else is
 // the old line, verbatim. So the compiler is handed today's code, not code an optimiser has to fold back into it.
 // The first version relied on `if constexpr (S == 1)` branches inside new BandCanvas helpers, value for value the
 // old calls, and the 1.28's image still moved by 400 B: new functions change inlining even when no value changes
@@ -19,19 +19,19 @@
 // B2 checks the built image. This comment is not the proof.
 //
 // AND AT 1 THIS HEADER IS NOT INCLUDED AT ALL. BandCanvas.h and AircraftManager.cpp take UiScaleMacros.h, which has
-// no includes and hands the compiler no token at 1, and include this file only `#if UI_SCALE > 1`: the macro-only
+// no includes and hands the compiler no token at 1, and include this file only `#if SHARP_SCALE > 1`: the macro-only
 // version still moved the 1.28's code (9 functions' fill and encodings, REG-SHARP-LAYER Correction 18), and the
 // rule functions and the static_assert below were the only tokens it still added. So at 1 the static_assert runs
 // from src/ui_scale_check.cpp, a translation unit of its own compiled in every env whose filter starts from +<*>:
-// a 480 env that forgets -DUI_SCALE still does not compile (Correction 20).
+// a 480 env that forgets -DSHARP_SCALE still does not compile (Correction 20).
 //
 // The retired 412 and 466 px SKUs (s3-146, s3-175) divide to 1 and draw as they did.
 
-#include "UiScaleMacros.h"   // UI_SCALE (1 when unset) and the call-site macros; no includes of its own
+#include "UiScaleMacros.h"   // SHARP_SCALE (1 when unset) and the call-site macros; no includes of its own
 #include "Layout.h"
 
-static_assert(UI_SCALE == ((SCREEN_SIZE / 240) > 0 ? (SCREEN_SIZE / 240) : 1),
-              "UI_SCALE must be this panel's SCREEN_SIZE / 240: set -DUI_SCALE in the env");
+static_assert(SHARP_SCALE == ((SCREEN_SIZE / 240) > 0 ? (SCREEN_SIZE / 240) : 1),
+              "SHARP_SCALE must be this panel's SCREEN_SIZE / 240: set -DSHARP_SCALE in the env");
 
 
 namespace ui {
@@ -63,12 +63,12 @@ constexpr double SwipePx(int screenPx, double pxPerMm)
 
 }  // namespace ui
 
-// ---- above 1 only: the scale as a C++ constant, and smooth text. At UI_SCALE 1 none of this exists, so a ui::S left
+// ---- above 1 only: the scale as a C++ constant, and smooth text. At SHARP_SCALE 1 none of this exists, so a ui::S left
 // in the 1.28's code is a compile error rather than a constant an optimiser has to fold. ----------------------------
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
 
 namespace ui {
-constexpr int S = UI_SCALE;
+constexpr int S = SHARP_SCALE;
 // A stroke on this panel: S px (the rule above gives exactly that on the 2.1, the 2.8 and the 4-inch).
 constexpr int Stroke() { return S; }
 }  // namespace ui
@@ -117,4 +117,4 @@ inline const lgfx::IFont* SharpFont()
 }  // namespace ui
 #endif  // UI_SHARP_TEXT
 
-#endif  // UI_SCALE > 1
+#endif  // SHARP_SCALE > 1

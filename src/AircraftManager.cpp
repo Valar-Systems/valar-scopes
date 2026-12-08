@@ -1,6 +1,6 @@
 #include "AircraftManager.h"
 #include "UiScaleMacros.h"
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
 #include "UiScale.h"
 #endif
 #include "RadarProjection.h"   // ProjectAt's rule, shared with the weather layer
@@ -5834,7 +5834,7 @@ void AircraftManager::DrawAirports(BandCanvas& backbuffer) const
         // so a name cannot drift onto a code. The same pixels as before: drawRect(x - 2, y - 2, 5, 5), the code at
         // (x + 5, y - 3).
         radarbox::Box mark, codeBox;
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
         radarbox::Airport(x, y, (int)strlen(code), &mark, &codeBox, ui::S);
 #else
         radarbox::Airport(x, y, (int)strlen(code), &mark, &codeBox);
@@ -6083,7 +6083,7 @@ int AircraftManager::LabelLayout(const TrackedAircraft& tracked, int x, int y,
         String Format(int i) const { return AIRCRAFT_INFO_FIELDS[i].format(t); }
         int Width(const String& s) const { return (int)m.tft.textWidth(s); }
         int LineHeight() const { return m.tft.fontHeight() + UI_PX(1); }
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
         int Chord(int rowY, int lineH) const { return ChordWidthPx(rowY, lineH, SCREEN_SIZE, UI_PX(discgeom::DISC_TEXT_INSET_PX)); }
         int Scale() const { return ui::S; }
 #else

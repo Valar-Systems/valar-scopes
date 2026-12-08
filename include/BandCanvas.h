@@ -2,7 +2,7 @@
 
 #include "LGFX.h"
 #include "UiScaleMacros.h"
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
 #include "UiScale.h"
 #endif
 
@@ -63,7 +63,7 @@ public:
 
     // text/state setters and queries: no coordinates -> forward unchanged
     template <typename T> void setTextColor(const T& color) { s_.setTextColor(color); }
-#if UI_SCALE > 1
+#if SHARP_SCALE > 1
     // Today's text: Font0 at a size. Where the sharp layer has its own font, Font0 is selected again here, so a screen
     // the layer has not converted yet draws exactly as it did (the font is sprite state, and a converted screen sets
     // SharpMono).
@@ -73,7 +73,7 @@ public:
         s_.setTextSize(size);
     }
 
-    // ---- the sharp layer (include/UiScale.h), compiled ONLY where UI_SCALE > 1. The 1.28's call sites name today's
+    // ---- the sharp layer (include/UiScale.h), compiled ONLY where SHARP_SCALE > 1. The 1.28's call sites name today's
     // calls through UiScale.h's macros (.UI_LINE( is .drawLine( there), so none of these is in its image. ----
 
     // Text by its size on the 240 design (1 = today's setTextSize(1)). On a big screen: SharpMono, whose cells are

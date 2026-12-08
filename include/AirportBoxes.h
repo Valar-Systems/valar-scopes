@@ -13,8 +13,8 @@ struct Box {
 
 // The mark: drawRect(x - 2, y - 2, 5, 5), a 5 x 5 outline. The code: drawString(code, x + 5, y - 3) in the default
 // 6 x 8 font, so codeLen x 6 px wide and 8 px tall.
-#if UI_SCALE > 1
-// s: the sharp layer's scale (UI_SCALE, include/UiScale.h). Compiled only above 1: the 1.28 compiles today's
+#if SHARP_SCALE > 1
+// s: the sharp layer's scale (SHARP_SCALE, include/UiScale.h). Compiled only above 1: the 1.28 compiles today's
 // function, in the #else, and its callers (MapPlaces.h too) pass no s.
 inline void Airport(int x, int y, int codeLen, Box* mark, Box* code, int s = 1)
 {

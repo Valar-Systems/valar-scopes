@@ -1,16 +1,16 @@
-"""B1 of the sharp layer's 1.28 proof: at UI_SCALE 1 the compiler is handed TODAY's source, token for token.
+"""B1 of the sharp layer's 1.28 proof: at SHARP_SCALE 1 the compiler is handed TODAY's source, token for token.
 
 The layer writes each scaled number as UI_PX(n) / UI_PXF(n), each converted draw as a method macro, and every other
-change as an `#if UI_SCALE > 1` block whose #else is the old line (include/UiScale.h). This checker does what the
-preprocessor does at UI_SCALE 1, and nothing else:
+change as an `#if SHARP_SCALE > 1` block whose #else is the old line (include/UiScale.h). This checker does what the
+preprocessor does at SHARP_SCALE 1, and nothing else:
 
     UI_PX(n) / UI_PXF(n) -> n, with NO added parentheses (the macro adds none)
     .UI_TEXT( -> .setTextSize(   .UI_LINE( -> .drawLine(   .UI_CIRCLE( -> .drawCircle(
     .UI_RECT( -> .drawRect(      .UI_DOT(  -> .fillCircle(
-    #if UI_SCALE > 1 ... #else ... #endif -> the #else lines; with no #else, nothing
+    #if SHARP_SCALE > 1 ... #else ... #endif -> the #else lines; with no #else, nothing
 
 and then the head must equal the base's source line for line. There is deliberately no rule for ui::S or ui::Px: at
-UI_SCALE 1 they do not exist (UiScale.h compiles them only above 1), so one left in the head is a difference here and a
+SHARP_SCALE 1 they do not exist (UiScale.h compiles them only above 1), so one left in the head is a difference here and a
 compile error in the build.
 
 Comments are dropped and whitespace is collapsed on both sides, so a reworded comment or a re-aligned argument list is
@@ -26,7 +26,7 @@ the "taken from today's source" of REG-SHARP-LAYER B1.
                                                                                  only if that is reported
     python -I tools/host-render/check_s1_values.py --selftest                     synthetic cases, no git
 
-Run from the repository's root. What it does NOT prove: anything outside FILES, and that the build defines UI_SCALE
+Run from the repository's root. What it does NOT prove: anything outside FILES, and that the build defines SHARP_SCALE
 as this file assumes (UiScale.h's static_assert does that). B2's image comparison is the proof; this is the
 construction check.
 """
@@ -41,7 +41,7 @@ PLANT_FILE, PLANT_FROM, PLANT_TO = "src/AircraftManager.cpp", "UI_PX(9)", "UI_PX
 MACROS = ("UI_PXF", "UI_PX")   # UI_PXF first: "UI_PX(" is not a prefix of "UI_PXF(", but keep the order explicit
 METHODS = [(".UI_TEXT(", ".setTextSize("), (".UI_LINE(", ".drawLine("), (".UI_CIRCLE(", ".drawCircle("),
            (".UI_RECT(", ".drawRect("), (".UI_DOT(", ".fillCircle(")]
-IF_UI = "#if UI_SCALE > 1"
+IF_UI = "#if SHARP_SCALE > 1"
 
 
 def strip_comments(text):
@@ -67,7 +67,7 @@ def strip_comments(text):
 
 
 def unwrap(line, name):
-    """Replace every name( X ) with X, exactly as the UI_SCALE 1 macro does. Returns the line and the count."""
+    """Replace every name( X ) with X, exactly as the SHARP_SCALE 1 macro does. Returns the line and the count."""
     count = 0
     pat = re.compile(r"(?<![A-Za-z_0-9])" + re.escape(name) + r"\(")
     while True:
@@ -103,13 +103,13 @@ def rewrite(line, tally):
 
 
 def select_s1(lines, tally):
-    """Keep what the preprocessor keeps at UI_SCALE 1 from `#if UI_SCALE > 1` blocks: the #else lines. Other
-    directives are ordinary lines (compared with the base). Any other test of UI_SCALE is refused."""
+    """Keep what the preprocessor keeps at SHARP_SCALE 1 from `#if SHARP_SCALE > 1` blocks: the #else lines. Other
+    directives are ordinary lines (compared with the base). Any other test of SHARP_SCALE is refused."""
     out, stack = [], []   # stack entries: [kind, keeping] -- kind "ui" or "other"
     for plain in lines:
         d = plain.startswith("#")
-        if d and "UI_SCALE" in plain and plain != IF_UI:
-            raise ValueError("a directive tests UI_SCALE in a way this checker does not model: %s" % plain)
+        if d and "SHARP_SCALE" in plain and plain != IF_UI:
+            raise ValueError("a directive tests SHARP_SCALE in a way this checker does not model: %s" % plain)
         skipping = any(k == "ui" and not keep for k, keep in stack)
         if d and plain == IF_UI:
             stack.append(["ui", False]); tally[IF_UI] = tally.get(IF_UI, 0) + 1
@@ -118,7 +118,7 @@ def select_s1(lines, tally):
             stack.append(["other", True])
         elif d and re.match(r"#\s*(else|elif)\b", plain) and stack and stack[-1][0] == "ui":
             if plain.split()[0] != "#else":
-                raise ValueError("#elif in a UI_SCALE block: %s" % plain)
+                raise ValueError("#elif in a SHARP_SCALE block: %s" % plain)
             stack[-1][1] = True
             continue
         elif d and re.match(r"#\s*endif\b", plain):
@@ -136,7 +136,7 @@ def select_s1(lines, tally):
 
 def norm_lines(text, head):
     """The comparable lines of a file: comments dropped, whitespace collapsed, blanks removed. For the head, also the
-    UI_SCALE 1 selection and rewrite, and how many lines the rewrite changed."""
+    SHARP_SCALE 1 selection and rewrite, and how many lines the rewrite changed."""
     tally, lines, rewritten = {}, [], 0
     plain_lines = [" ".join(raw.split()) for raw in strip_comments(text).split(chr(10))]
     plain_lines = [p for p in plain_lines if p]
@@ -262,7 +262,7 @@ def selftest():
         "    const int r = UI_PX(4 + static_cast<int>(phase * 16.0f));",
         "    backbuffer.UI_DOT(x, y, UI_PX(3), c);",
         "    tft.setTextSize(UI_PX(1));",
-        "#if UI_SCALE > 1",
+        "#if SHARP_SCALE > 1",
         "    int Chord(int a, int b) const { return ChordWidthPx(a, b, SCREEN_SIZE, UI_PX(INSET)); }",
         "    int Scale() const { return ui::S; }",
         "#ifdef NESTED",
@@ -294,7 +294,7 @@ def selftest():
         except ValueError:
             cases.append(True); print("  ok  %s: refused" % name)
 
-    case("clean head: macros, a UI_SCALE block, a nested #ifdef inside it", head, [], 0)
+    case("clean head: macros, a SHARP_SCALE block, a nested #ifdef inside it", head, [], 0)
     case("CONTROL: one UI_PX moved by 1 px", head.replace("UI_PX(9)", "UI_PX(10)", 1), [], 2)
     case("CONTROL: a dot radius moved", head.replace("UI_PX(3)", "UI_PX(4)"), [], 2)
     case("CONTROL: the #else line differs from the base", head.replace("return ChordWidthPx(a, b); }",
@@ -302,7 +302,7 @@ def selftest():
     case("CONTROL: a sum in UI_PX loses its brackets", head.replace("x - (a + b);", "x - UI_PX(a + b);"), [], 2)
     case("CONTROL: a ui::S outside any block", head.replace("tft.setTextSize(UI_PX(1));", "tft.setTextSize(ui::S);"),
          [], 2)
-    case("CONTROL: a UI_SCALE block with no #else drops the base line",
+    case("CONTROL: a SHARP_SCALE block with no #else drops the base line",
          head.replace("#else" + chr(10) + "    int Chord(int a, int b) const { return ChordWidthPx(a, b); }" + chr(10),
                       ""), [], 1)
     case("CONTROL: a stale exception", head, ["+\tnothing like this"], 0, want_stale=1)
@@ -310,8 +310,8 @@ def selftest():
         unwrap("a UI_PX(3", "UI_PX"); cases.append(False); print("  BAD unbalanced UI_PX( not refused")
     except ValueError:
         cases.append(True); print("  ok  unbalanced UI_PX( refused")
-    refused("#if UI_SCALE == 1", head.replace(IF_UI, "#if UI_SCALE == 1"))
-    refused("an unclosed UI_SCALE block", head.replace(chr(10) + "#endif" + chr(10) + "    const int t", chr(10) + "    const int t"))
+    refused("#if SHARP_SCALE == 1", head.replace(IF_UI, "#if SHARP_SCALE == 1"))
+    refused("an unclosed SHARP_SCALE block", head.replace(chr(10) + "#endif" + chr(10) + "    const int t", chr(10) + "    const int t"))
     bad = cases.count(False)
     print("S1-VALUES SELFTEST %s" % ("PASSED" if not bad else "FAILED: %d case(s)" % bad))
     return 0 if not bad else 1
