@@ -12,10 +12,12 @@
 // THE ANSWER when nothing fresh enough exists is a 503 (blips.ts): every board keeps its current picture on any
 // non-2xx. A 200 with an empty list would be merged as a fresh, empty sky.
 
-/** The oldest picture /v1/blips serves, in whole seconds.
- *  PLACEHOLDER: the owner fixes the number (30, 60 or 120). The board carries the same name and value
- *  (kMaxPictureAgeS). The var BLIPS_MAX_PICTURE_AGE_S overrides it (the staging test; a rollback knob). */
-export const MAX_PICTURE_AGE_S = 60;
+/** The oldest picture /v1/blips serves, in whole seconds: 120, the owner's number (2026-12-08), the limit for what
+ *  the server hands out and what the board merges. The board carries the same name and value (kMaxPictureAgeS).
+ *  It sits above the chain's own freshness threshold (BLIPS_FEED_MAX_AGE_MS, 85 s in both envs) plus the 12 s a
+ *  stored picture is served STALE before an in-band refresh, so no picture the chain counts as fresh is refused.
+ *  The var BLIPS_MAX_PICTURE_AGE_S overrides it (the staging test; a rollback knob). */
+export const MAX_PICTURE_AGE_S = 120;
 
 /** The picture's own time in ms (`t` x 1000), or null when the body carries no readable `t`. */
 export function pictureTimeMs(body: string): number | null {
