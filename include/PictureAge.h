@@ -1,0 +1,82 @@
+#pragma once
+// The ghosts rule (owner 2026-12-08: "ghosts: start now"), the board half. Pure, so test/host/test_picture_age.cpp
+// can hold every number in it; AircraftManager wires it in two places (ConsumeFetchResult and IsOverhead), and
+// test/host/check_picture_age_wired.py proves both are wired.
+//
+// THE CASE IT CLOSES. A cloud picture carries t, the upstream snapshot time. On 2026-12-07 one poll on the bench board
+// carried a picture about 27 minutes old (lag 1,609 s in the minute ending 21:04:42Z) between two fresh ones. It
+// merged like any other: its 40 contacts joined the 40 current ones, the grace hold kept the union (75 on screen), and
+// the ones only the old picture held stayed drawn for 30-45 s at positions that were not true. Nothing on the board
+// asked whether a picture was older than the one already on screen.
+//
+// THREE RULES, each one function below:
+//   1. Snapshot time only moves forward (RefuseOlder, Advance). A picture older than the newest one merged is refused
+//      onto the keep path -- the same path as a 503: no merge, no eviction, and the stale ladder keeps counting from
+//      the picture actually on screen. No number is involved: older than what is shown is refused at any age.
+//   2. "Look up!" (and the auto card) never fire from a picture older than MAX_PICTURE_AGE_S WHEN IT ARRIVED
+//      (FreshForAlert's lag). Its age at arrival, not its age now: the night poll is 60 s, so an age-now check would
+//      switch Look up! off at the end of every night minute on healthy data (ruled 2026-12-08, fe).
+//   3. ...and never while the board is already past its own Aging point (75 s, "STALE Nm", the sweep stopped).
+//      That is what covers an outage, where no new picture arrives and the one on screen only gets older.
+//      Rules 2 and 3 together leave no gap when MAX_PICTURE_AGE_S >= 75.
+//
+// Cloud only. OpenSky and a local receiver send no snapshot time and have no server-side cache, so they keep exactly
+// the behaviour they had (t = 0 merges; the alert gate is not consulted for them).
+#include <cstdint>
+
+namespace pictureage {
+
+// THE AGE LIMIT, in seconds. A picture older than this when it reaches the board cannot raise "Look up!" or an auto
+// card, and the Worker refuses to serve one (proxy/src/pictureage.ts, the SAME name, MAX_PICTURE_AGE_S, answering 503
+// "no_fresh_picture"). PENDING THE OWNER'S NUMBER: 60 is the placeholder both halves agreed on 2026-12-08; the
+// recommendation in front of him is 120 (the server counts a picture up to about 77 s old as healthy). Change it here
+// and in the Worker together.
+constexpr uint32_t MAX_PICTURE_AGE_S = 60;
+
+// How far ahead of this board's clock a picture's t may be and still move the newest-merged mark. A t from the future
+// is impossible on two synced clocks; if one arrived and moved the mark, every honest picture after it would be
+// refused until real time caught up. With this slack the worst such stall is about 30 s, and a board whose own clock
+// runs behind simply never moves the mark -- which is today's behaviour, not a refusal.
+constexpr long FUTURE_SLACK_S = 30;
+
+// The "the clock is set" test the merge and CloudFeed::ParseBlips already use.
+inline bool ClockSynced(long nowEpoch) { return nowEpoch > 1600000000L; }
+
+// How old the picture already was when it arrived, in ms: the merge's dataLagAtMergeMs. 0 when it cannot be known
+// (no clock, no t) or t is not in the past -- as before. SATURATES rather than wrapping: the old
+// (unsigned long)(now - t) * 1000UL wraps on a 32-bit long past 49.7 days, and a wrapped age can read as fresh, the
+// one direction a freshness check must never err in.
+inline uint32_t LagMs(long nowEpoch, long t)
+{
+    if (t <= 0 || !ClockSynced(nowEpoch) || nowEpoch <= t)
+        return 0;
+    const unsigned long long ms = (unsigned long long)(nowEpoch - t) * 1000ULL;
+    return ms > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)ms;
+}
+
+// Rule 1: is this picture older than the newest one already merged? newestT 0 = nothing merged yet (the first picture
+// always merges); t 0 = no snapshot time (not the cloud). The same t again is the same picture and merges.
+inline bool RefuseOlder(long newestT, long t)
+{
+    return t > 0 && newestT > 0 && t < newestT;
+}
+
+// The newest-merged mark after merging a picture with time t. Only a t the clock can vouch for moves it: with no
+// clock, or more than FUTURE_SLACK_S ahead of it, the mark stays (and the picture still merges, as it always did).
+inline long Advance(long newestT, long t, long nowEpoch)
+{
+    if (t <= newestT)
+        return newestT;
+    if (!ClockSynced(nowEpoch) || t > nowEpoch + FUTURE_SLACK_S)
+        return newestT;
+    return t;
+}
+
+// Rules 2 and 3: may a contact whose picture arrived lagMs old raise "Look up!" or an auto card, given whether the
+// board is past its Aging point?
+inline bool FreshForAlert(uint32_t lagMs, bool aging)
+{
+    return !aging && lagMs <= MAX_PICTURE_AGE_S * 1000UL;
+}
+
+}  // namespace pictureage

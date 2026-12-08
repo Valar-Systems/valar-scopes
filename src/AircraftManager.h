@@ -68,6 +68,7 @@
 #include "RadarZoom.h" // swipe-to-zoom: the ladder, one step, the idle test (pure)
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
+#include "PictureAge.h"   // the ghosts rule: never merge an older picture, never alert from an old one (pure)
 
 class AircraftManager
 {
@@ -902,6 +903,9 @@ private:
     // part of the honest total data age. Non-cloud sources leave the lag at 0.
     unsigned long lastGoodDataMs = 0;   // millis() at merge; 0 = no data yet
     unsigned long dataLagAtMergeMs = 0; // (device epoch - snapshot t) * 1000 at merge
+    // The ghosts rule (include/PictureAge.h): the newest snapshot t merged. A picture older than this is refused onto
+    // the keep path. Moves only through pictureage::Advance; 0 = nothing merged yet, or no clock to vouch for a t.
+    long newestPictureT = 0;
 
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION -- a cloud 401/403 that has persisted, which is the one
@@ -1261,6 +1265,10 @@ public:
         NoData, // past the dead-reckoning cap: stop presenting a plausible picture
     };
 
+    // The ladder's Aging point (see CurrentStaleStage for why 75 s). A class constant so the ghosts rule's alert gate
+    // (PictureFreshForAlert) reads the same number as the banner and the sweep, never a copy of it.
+    static constexpr unsigned long STALE_AGING_MS = 75000UL;
+
     // Age of the newest data we have merged, including the lag the snapshot
     // already carried. 0 before the first merge.
     unsigned long DataAgeMs() const;
@@ -1396,6 +1404,9 @@ private:
         return ClassifyWatchlist(tracked) != WatchClass::None;
     }
     bool IsOverhead(const TrackedAircraft& tracked) const; // within overheadKm of the centre
+    // The ghosts rule's alert gate (include/PictureAge.h, rules 2 and 3): may this contact raise "Look up!" (or an
+    // auto card)? Cloud only; OpenSky and a local receiver always may, as before.
+    bool PictureFreshForAlert(const TrackedAircraft& tracked) const;
     // Score a freshly-enriched contact for "aircraft of the day" and adopt it if
     // it beats the day's current holder.
     void ConsiderAircraftOfDay(const TrackedAircraft& tracked, bool newType, bool newOperator);
