@@ -99,11 +99,10 @@ int main(int argc, char** argv)
     for (int y = 0; y < SCREEN_SIZE; ++y)
         for (int x = 0; x < SCREEN_SIZE; ++x) {
             // Through the fields: get() loads 4 bytes of this 3-byte value (ASan: a 1-byte stack overread).
-            // The order written here is (b, g, r), exactly what `get() >> 16, >> 8, & 255` wrote before, so this
-            // commit's frames are byte-identical. It is red/blue SWAPPED, and the next commit corrects it
-            // (REG-SHARP-LAYER Correction 6).
+            // PPM wants (r, g, b). Until this commit the writer emitted (b, g, r), from `get() >> 16, >> 8, & 255`
+            // on a value whose get() is r | g << 8 | b << 16, so every earlier frame had red and blue swapped.
             const auto c = backbuffer.readPixelRGB(x, y);   // RGBColor, LovyanGFX's bgr888_t: fields r, g, b
-            const unsigned char px[3] = { c.b, c.g, c.r };
+            const unsigned char px[3] = { c.r, c.g, c.b };
             std::fwrite(px, 1, 3, o);
         }
     std::fclose(o);
