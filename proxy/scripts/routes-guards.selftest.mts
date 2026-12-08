@@ -319,8 +319,10 @@ const clone = (m: Map<string, Set<string>>) => new Map([...m].map(([k, v]) => [k
   } finally {
     fs.rmSync(D, { recursive: true, force: true });
   }
-  // BK2s (the reviewer's condition): ingest-routes.ts calls writeBackup( exactly once, with exactly two arguments, so
-  // the hook -- a function parameter only -- is never reached from a flag or an environment variable.
+  // BK2s (the reviewer's condition): every writeBackup( call in ingest-routes.ts passes exactly two arguments, so the
+  // hook -- a function parameter only -- is never reached from a flag or an environment variable. There are exactly two
+  // callers: keyLevelMain's backup for a writing run (2q), and repairMain's RM6 backup (F1, --repair-missing). The count
+  // is pinned at TWO on purpose: a third caller must edit this row, visibly, and say why (Amendment 4, 2026-12-01).
   const src = fs.readFileSync("scripts/ingest-routes.ts", "utf8");
   const calls: string[] = [];
   for (let at = src.indexOf("writeBackup("); at >= 0; at = src.indexOf("writeBackup(", at + 1)) {
@@ -333,7 +335,7 @@ const clone = (m: Map<string, Set<string>>) => new Map([...m].map(([k, v]) => [k
     }
     calls.push(String(commas + 1));
   }
-  row("BK2s", calls.length === 1 && calls[0] === "2", `writeBackup( calls in ingest-routes.ts: ${calls.length}, argument counts [${calls.join(", ")}] (want exactly one call with 2)`);
+  row("BK2s", calls.length === 2 && calls.every((c) => c === "2"), `writeBackup( calls in ingest-routes.ts: ${calls.length}, argument counts [${calls.join(", ")}] (want exactly two calls, each with 2: the key-level write and the repair)`);
 }
 
 // ---- BK0g, BK0e, BK0n, BK0s, RO1 (2r items 5 and 2) ---------------------------------------------------------------
@@ -379,6 +381,16 @@ const clone = (m: Map<string, Set<string>>) => new Map([...m].map(([k, v]) => [k
   const iJ = body.search(/kvChunks\([^\n]*META_PENDING_KEY/);
   const iMeta = body.indexOf("{ key: META_KEY, value: bk.meta }");
   row("RO1", iDel >= 0 && iJ > iDel && iMeta > iJ, `restoreMain: the data delete at ${iDel}, the journal's own kvChunks at ${iJ}, meta at ${iMeta} (want delete < journal < meta)`);
+}
+
+// ---- N6p, N6p-ctl (N6, Amendment 1): the data plan's PFX1 counts every planned key outside the mirror's shape -------
+// A FUNCTION-level row, as ruled: the writer can meet a meta key in its plan only through the journal, which JN2 refuses
+// at read, so no writer path reaches this check; the function is graded directly.
+{
+  const m = G.planOutside(["rt:ABC1", "meta:routes"]), p = G.planOutside(["rt:ABC1", "meta:routes-pending"]);
+  row("N6p", m === 1 && p === 1, `planOutside counts meta:routes ${m} and meta:routes-pending ${p} (want 1 and 1)`);
+  const c = G.planOutside(["rt:ABC1", "rt:ZZ1234AS"]);
+  row("N6p-ctl", c === 0, `(control) a mirror key and a sentinel count ${c} (want 0)`);
 }
 
 console.log(off ? `SELFTEST: ${off} row(s) off` : "SELFTEST PASSED");
