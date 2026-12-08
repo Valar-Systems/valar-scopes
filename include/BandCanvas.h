@@ -101,7 +101,9 @@ public:
         if constexpr (ui::S == 1) s_.drawLine(x0, y0 - oy_, x1, y1 - oy_, color);
         else s_.drawWideLine(x0, y0 - oy_, x1, y1 - oy_, ui::S * 0.5f, color);
     }
-    // A circle outline of radius r (in this panel's px) and the layout's stroke, centred on r.
+    // A circle outline of radius r (in this panel's px) and the layout's stroke, centred on r. Its outer edge is
+    // r + S/2, so a ring of radius SCREEN_SIZE/2 - 1 (the radar's outer ring) reaches one pixel past the panel's left
+    // and top edges at 480 and 720; the sprite clips it.
     template <typename T>
     void strokeCircle(int32_t x, int32_t y, int32_t r, const T& color)
     {

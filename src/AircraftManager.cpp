@@ -4757,11 +4757,10 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // rings all still stack on top.
         if (const SpecialAircraft::Class sc = SpecialClassOf(tracked); sc != SpecialAircraft::Class::None) {
             const uint32_t col = SpecialColor(sc);
-            const int d = ui::Px(9);
-            backbuffer.strokeLine(x,     y - d, x + d, y,     col);
-            backbuffer.strokeLine(x + d, y,     x,     y + d, col);
-            backbuffer.strokeLine(x,     y + d, x - d, y,     col);
-            backbuffer.strokeLine(x - d, y,     x,     y - d, col);
+            backbuffer.strokeLine(x,              y - ui::Px(9), x + ui::Px(9), y,              col);
+            backbuffer.strokeLine(x + ui::Px(9), y,              x,              y + ui::Px(9), col);
+            backbuffer.strokeLine(x,              y + ui::Px(9), x - ui::Px(9), y,              col);
+            backbuffer.strokeLine(x - ui::Px(9), y,              x,              y - ui::Px(9), col);
             badge(SpecialAircraft::Tag(sc), x + ui::Px(11), y - ui::Px(3), col);
         }
 
@@ -6077,9 +6076,7 @@ int AircraftManager::LabelLayout(const TrackedAircraft& tracked, int x, int y,
         String Format(int i) const { return AIRCRAFT_INFO_FIELDS[i].format(t); }
         int Width(const String& s) const { return (int)m.tft.textWidth(s); }
         int LineHeight() const { return m.tft.fontHeight() + ui::S; }
-        int Chord(int rowY, int lineH) const {
-            return ChordWidthPx(rowY, lineH, SCREEN_SIZE, discgeom::DISC_TEXT_INSET_PX * ui::S);
-        }
+        int Chord(int rowY, int lineH) const { return ChordWidthPx(rowY, lineH, SCREEN_SIZE, ui::Px(discgeom::DISC_TEXT_INSET_PX)); }
         int Scale() const { return ui::S; }
         int Half() const { return SCREEN_SIZE_DIV_2; }
         void MakeKey(labelcache::KeyBuf& k) const { LabelKey(t, k); }
@@ -6152,9 +6149,8 @@ void AircraftManager::DrawAircraftTriangle(BandCanvas& backbuffer, int x, int y,
     // rotorcraft: a hub with two crossed rotor blades. Non-directional, since
     // helicopters routinely hover and yaw independently of their ground track.
     if (cat == 8) {
-        const int r = ui::Px(5);
-        backbuffer.strokeLine(x - r, y - r, x + r, y + r, color);
-        backbuffer.strokeLine(x - r, y + r, x + r, y - r, color);
+        backbuffer.strokeLine(x - ui::Px(5), y - ui::Px(5), x + ui::Px(5), y + ui::Px(5), color);
+        backbuffer.strokeLine(x - ui::Px(5), y + ui::Px(5), x + ui::Px(5), y - ui::Px(5), color);
         backbuffer.dot(x, y, ui::Px(2), color);
         return;
     }
@@ -6176,7 +6172,6 @@ void AircraftManager::DrawAircraftTriangle(BandCanvas& backbuffer, int x, int y,
 
     // a dart pointing along the heading: tip ahead of the point, base behind it
     auto dart = [&](float tip, float base, float halfWidth) {
-        if constexpr (ui::S != 1) { tip *= (float)ui::S; base *= (float)ui::S; halfWidth *= (float)ui::S; }
         const float tipX  = x + dx * tip,                 tipY  = y + dy * tip;
         const float leftX = x - dx * base + px * halfWidth, leftY = y - dy * base + py * halfWidth;
         const float rightX= x - dx * base - px * halfWidth, rightY= y - dy * base - py * halfWidth;
@@ -6185,7 +6180,7 @@ void AircraftManager::DrawAircraftTriangle(BandCanvas& backbuffer, int x, int y,
 
     // glider: a long, slender dart.
     if (cat == 9) {
-        dart(9.0f, 2.0f, 1.0f);
+        dart(ui::Pxf(9.0f), ui::Pxf(2.0f), ui::Pxf(1.0f));
         return;
     }
 
@@ -6193,14 +6188,13 @@ void AircraftManager::DrawAircraftTriangle(BandCanvas& backbuffer, int x, int y,
     // stub cross-wing so the airliners stand out from light traffic.
     const bool heavy = (cat == 4 || cat == 5 || cat == 6);
     if (heavy) {
-        dart(8.0f, 4.0f, 2.5f);
-        const float w = 4.0f * (float)ui::S;
-        backbuffer.strokeLine(x + px * w, y + py * w, x - px * w, y - py * w, color);
+        dart(ui::Pxf(8.0f), ui::Pxf(4.0f), ui::Pxf(2.5f));
+        backbuffer.strokeLine(x + px * ui::Pxf(4.0f), y + py * ui::Pxf(4.0f), x - px * ui::Pxf(4.0f), y - py * ui::Pxf(4.0f), color);
         return;
     }
 
     // everything else (light, small, high-performance, unknown): the standard dart
-    dart(6.0f, 3.0f, 1.5f);
+    dart(ui::Pxf(6.0f), ui::Pxf(3.0f), ui::Pxf(1.5f));
 }
 
 void AircraftManager::DrawEmergencyAlert(BandCanvas& backbuffer, int x, int y, const TrackedAircraft& tracked) const

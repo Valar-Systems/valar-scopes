@@ -21,8 +21,11 @@ namespace ui {
 
 constexpr int S = (SCREEN_SIZE / 240) > 0 ? (SCREEN_SIZE / 240) : 1;
 
-// A length on the 240 design, in this panel's pixels.
+// A length on the 240 design, in this panel's pixels. Pxf for the float lengths (the darts). Every scaled number in a
+// call site is written as Px(literal) / Pxf(literal), so tools/host-render/check_s1_values.py can rewrite the call
+// back to its S == 1 form and compare it with the base, line for line.
 constexpr int Px(int designPx) { return designPx * S; }
+constexpr float Pxf(float designPx) { return designPx * (float)S; }
 
 // ---- the rules (big-screens section 2), as numbers a test can hold -------------------------------------------------
 // Text: the smaller of a 3.8 mm cap and today's share of the screen (7.3 px of cap per 240 px of diameter), floored
@@ -76,6 +79,8 @@ namespace ui {
 // The font, loaded once from flash. Its line metrics are pinned to the cell after loading -- yAdvance 8S, ascent 7S,
 // descent S -- because the loader widens them to the tallest glyph, and the layout's line height is the cell's.
 // Glyph ink may overhang the cell above and below, as any font's ascenders and descenders do.
+// The first-call statics below are NOT synchronised: right while only the loop task draws text (true of every edition
+// today). A second task that draws text needs a guard here first.
 inline const lgfx::IFont* SharpFont()
 {
     static lgfx::PointerWrapper data;

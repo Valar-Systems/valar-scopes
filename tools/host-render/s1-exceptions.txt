@@ -1,0 +1,34 @@
+# check_s1_values.py's exceptions: the lines that still differ from the base after the S == 1 rewrite, each with
+# its reason. Format: path<TAB>+ (head only) or - (base only)<TAB>the normalised line<TAB>reason.
+# Every entry must be used by a run, or the run fails (stale). Written 2026-12-08 from the diff, BEFORE the checker
+# first ran on the real base/head pair (REG-SHARP-LAYER B1), so a wrong prediction here shows as a failure.
+src/AircraftManager.cpp	+	#include "UiScale.h"	the layer's header: constants only at S == 1, no code
+src/AircraftManager.cpp	-	int Chord(int rowY, int lineH) const { return ChordWidthPx(rowY, lineH); }	the call's two defaults (Layout.h ChordWidthPx: screenSize = SCREEN_SIZE, inset = DISC_TEXT_INSET_PX), now written out so the inset can scale
+src/AircraftManager.cpp	+	int Chord(int rowY, int lineH) const { return ChordWidthPx(rowY, lineH, SCREEN_SIZE, discgeom::DISC_TEXT_INSET_PX); }	the base line with ChordWidthPx's two default arguments written out; equal at S == 1
+src/AircraftManager.cpp	+	int Scale() const { return 1; }	new: LabelCache's ScaleOf reads it; 1 at S == 1, so the label offsets are the base's 5
+src/AircraftManager.cpp	-	const int ringRadius = 4 + static_cast<int>(phase * 16.0f);	the emergency ping's radius, now one Px() of the whole expression
+src/AircraftManager.cpp	+	const int ringRadius = (4 + static_cast<int>(phase * 16.0f));	the base expression in parentheses (the whole initializer): the same value
+src/AircraftManager.cpp	-	const int ringRadius = 6 + static_cast<int>(phase * 18.0f);	the overhead ping's radius, now one Px() of the whole expression
+src/AircraftManager.cpp	+	const int ringRadius = (6 + static_cast<int>(phase * 18.0f));	the base expression in parentheses (the whole initializer): the same value
+src/AircraftManager.cpp	-	radarbox::Airport(x, y, (int)strlen(code), &mark, &codeBox);	the airport boxes now take the scale
+src/AircraftManager.cpp	+	radarbox::Airport(x, y, (int)strlen(code), &mark, &codeBox, 1);	s = 1 is AirportBoxes' default, so this is the base call
+include/AirportBoxes.h	-	inline void Airport(int x, int y, int codeLen, Box* mark, Box* code)	gains the scale parameter
+include/AirportBoxes.h	+	inline void Airport(int x, int y, int codeLen, Box* mark, Box* code, int s = 1)	s defaults to 1, so every base caller (MapPlaces.h too) is unchanged
+include/AirportBoxes.h	-	*mark = Box{x - 2, y - 2, x + 2, y + 2};	the mark box, now times s
+include/AirportBoxes.h	+	*mark = Box{x - 2 * s, y - 2 * s, x + 2 * s, y + 2 * s};	at s = 1: x - 2, y - 2, x + 2, y + 2, the base box
+include/AirportBoxes.h	-	*code = Box{x + 5, y - 3, x + 5 + 6 * codeLen - 1, y + 4};	the code box, now times s
+include/AirportBoxes.h	+	*code = Box{x + 5 * s, y - 3 * s, x + 5 * s + 6 * s * codeLen - 1, y - 3 * s + 8 * s - 1};	at s = 1: y - 3 + 8 - 1 = y + 4, the base box
+include/LabelCache.h	+	template <class F>	ScaleOfImpl (the Scale() overload)
+include/LabelCache.h	+	template <class F>	ScaleOfImpl (the fallback)
+include/LabelCache.h	+	template <class F>	ScaleOf
+include/LabelCache.h	+	inline auto ScaleOfImpl(const F& f, int) -> decltype(f.Scale()) { return f.Scale(); }	new: F::Scale() where F has one (AircraftManager's: ui::S, 1 at S == 1)
+include/LabelCache.h	+	inline int ScaleOfImpl(const F&, long) { return 1; }	new: 1 for an F without Scale() (the host tests' fakes)
+include/LabelCache.h	+	inline int ScaleOf(const F& f) { return (int)ScaleOfImpl(f, 0); }	new: 1 at S == 1 for every F
+include/LabelCache.h	-	const int rowY = y + 5 + lineHeight * k;	LayoutToday's row offset, now times ScaleOf(f)
+include/LabelCache.h	-	const int rowY = y + 5 + lineHeight * k;	PlaceCached's row offset, now times ScaleOf(f)
+include/LabelCache.h	+	const int rowY = y + 5 * ScaleOf(f) + lineHeight * k;	ScaleOf(f) is 1 at S == 1: y + 5 + lineHeight * k (LayoutToday)
+include/LabelCache.h	+	const int rowY = y + 5 * ScaleOf(f) + lineHeight * k;	ScaleOf(f) is 1 at S == 1: y + 5 + lineHeight * k (PlaceCached)
+include/LabelCache.h	-	int lx = x + 5;	LayoutToday's label x offset, now times ScaleOf(f)
+include/LabelCache.h	-	int lx = x + 5;	PlaceCached's label x offset, now times ScaleOf(f)
+include/LabelCache.h	+	int lx = x + 5 * ScaleOf(f);	ScaleOf(f) is 1 at S == 1: x + 5 (LayoutToday)
+include/LabelCache.h	+	int lx = x + 5 * ScaleOf(f);	ScaleOf(f) is 1 at S == 1: x + 5 (PlaceCached)
