@@ -4,6 +4,10 @@
 
 #include "variants/Variant.h"
 
+// LGFX_Sprite is named by Present below, and its inline branch calls into it, so the type must be complete here. Board.h
+// includes it itself: a TU that includes Board.h first (the web renderer's web_board.cpp) must still compile.
+#include <LovyanGFX.hpp>
+
 class LGFX; // defined in LGFX.h; only referenced by-reference below
 
 // Optional on-board peripherals (IMU, buzzer) that only some SKUs carry, behind the
