@@ -18,6 +18,13 @@
 // graded the same way (S1p-S3p), and the two groups' badges must not overlap (S5). S5's control is the same overlap
 // counter over the groups placed one at a time (badgeplace::Place, called directly), which did overlap (S5c).
 //
+// THE OWNER'S TWO EDGE CASES (REG-BADGE-128 Correction 8): a HIGH+FAST aircraft at the very top and the very bottom
+// of the screen, panel (120, 0) and (120, 239). Those are the 240 panel's first and last rows, both on the disc in its
+// centre column, where an aircraft due north or south of home lands. Each is placed as DrawRadar places it and counted
+// in BOX pixels (the tags' 24 x 8 text cells, including any off the panel) past the round edge (120 px) and past the
+// 4 px text rule (116 px). Today's placement, through the same counter, is the control: it put tags past the edge in
+// both cases (rows E1/E2, E1c/E2c).
+//
 // -DBADGE_TEST_SABOTAGE: the test uses today's placement instead of badgeplace::Place and badgeplace::PlaceAll, and
 // must then FAIL (row SR).
 //
@@ -276,6 +283,33 @@ int main()
     if (pt.overlapJoint != 0) { printf("FAIL S5: %ld pairs overlap\n", pt.overlapJoint); fail = 1; }
     if (pt.overlapPerGroup == 0) { printf("FAIL S5c: the control found no overlap -- the counter is blind\n"); fail = 1; }
     if (pt.groupOutside != 0) { printf("FAIL pairs: %ld badges outside their group's box\n", pt.groupOutside); fail = 1; }
+
+    // The owner's two edge cases (header): tag 0 is HIGH and tag 1 FAST, DrawRadar's order with NEAR absent.
+    struct EdgeCase { const char* name; int ax, ay; };
+    const EdgeCase edges[] = { { "E-TOP", 120, 0 }, { "E-BOTTOM", 120, SCREEN - 1 } };
+    const char* const tagName[2] = { "HIGH", "FAST" };
+    for (const EdgeCase& e : edges) {
+        const Group g = Left(e.ax, e.ay, 2);
+        const Placement p = PlaceAllHere(&g.box, 1, e.ax);
+        printf("  %s aircraft (%d, %d): placement %s, dx %d, dy %d\n", e.name, e.ax, e.ay,
+               p.mirrored ? "mirrored" : "as today", p.dx, p.dy);
+        long fix120 = 0, fix116 = 0, today120 = 0;
+        for (int i = 0; i < 2; ++i) {
+            const Box b = badgeplace::Apply(p, g.badge[i], e.ax), t = g.badge[i];
+            const long f120 = PixelsBeyond(b, RD), f116 = PixelsBeyond(b, RD - INSET);
+            const long t120 = PixelsBeyond(t, RD), t116 = PixelsBeyond(t, RD - INSET);
+            printf("    %s fix (%d,%d)-(%d,%d): past 120 %ld box px, past 116 %ld box px | today (%d,%d)-(%d,%d): past 120 "
+                   "%ld box px, past 116 %ld box px\n", tagName[i], b.x0, b.y0, b.x1, b.y1, f120, f116, t.x0, t.y0, t.x1,
+                   t.y1, t120, t116);
+            fix120 += f120;
+            fix116 += f116;
+            today120 += t120;
+        }
+        printf("    %s: fix past the edge %ld box px (past the 4 px rule %ld box px) | today past the edge %ld box px\n",
+               e.name, fix120, fix116, today120);
+        if (fix120 != 0 || fix116 != 0) { printf("FAIL %s: tags past the edge\n", e.name); fail = 1; }
+        if (today120 == 0) { printf("FAIL %s: the control found nothing -- the counter is blind\n", e.name); fail = 1; }
+    }
     printf("%s\n", fail ? "badge sweep: FAIL" : "badge sweep: PASS");
     return fail;
 }
