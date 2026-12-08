@@ -57,9 +57,19 @@ String IPAddress::toString() const
     return String(b);
 }
 
-static std::string serialLine;
+// The line being assembled. Built on first use and NEVER destroyed: the firmware logs from destructors that run at
+// exit (~AircraftManager -> ~follow::Track -> Disable() -> Serial.printf), and a file-scope std::string was destroyed
+// before them, so those writes landed in freed memory (ASan: heap-use-after-free at this line). A real defect, but NOT
+// the exit-time "free(): invalid pointer" abort: that was host_main writing into a closed g_log (see its comment). A
+// device never runs these destructors: its globals are never destroyed.
+static std::string& SerialLine()
+{
+    static std::string* line = new std::string;
+    return *line;
+}
 static void serialEmit(const char* s)
 {
+    std::string& serialLine = SerialLine();
     for (; *s; ++s) {
         if (*s == '\n') {
             if (host::g_log) std::fprintf(host::g_log, "%s\n", serialLine.c_str());

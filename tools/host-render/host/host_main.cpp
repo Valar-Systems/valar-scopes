@@ -98,12 +98,21 @@ int main(int argc, char** argv)
     std::fprintf(o, "P6\n%d %d\n255\n", SCREEN_SIZE, SCREEN_SIZE);
     for (int y = 0; y < SCREEN_SIZE; ++y)
         for (int x = 0; x < SCREEN_SIZE; ++x) {
-            const uint32_t c = backbuffer.readPixelRGB(x, y).get();
-            const unsigned char px[3] = { (unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c };
+            // Through the fields: get() loads 4 bytes of this 3-byte value (ASan: a 1-byte stack overread).
+            // The order written here is (b, g, r), exactly what `get() >> 16, >> 8, & 255` wrote before, so this
+            // commit's frames are byte-identical. It is red/blue SWAPPED, and the next commit corrects it
+            // (REG-SHARP-LAYER Correction 6).
+            const auto c = backbuffer.readPixelRGB(x, y);   // RGBColor, LovyanGFX's bgr888_t: fields r, g, b
+            const unsigned char px[3] = { c.b, c.g, c.r };
             std::fwrite(px, 1, 3, o);
         }
     std::fclose(o);
     std::fclose(host::g_log);
+    // Null it, so the firmware's exit-time logging (destructors a device never runs) is dropped instead of written
+    // into the FILE fclose just freed. That stray write corrupted glibc's heap and aborted about 1 run in 4 during
+    // static destruction; ASan cannot see it, since the write is inside libc. serialEmit and EspClass::restart both
+    // test for null.
+    host::g_log = nullptr;
     std::printf("host-render size=%d frames=%d blips=%u enrich=%u local404=%u posts=%u\n", SCREEN_SIZE, frames,
                 host::g_net.blips, host::g_net.enrich, host::g_net.local404, host::g_net.posts);
     return 0;
