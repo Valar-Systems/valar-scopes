@@ -449,6 +449,26 @@ fi
 note_block $? "radar swipe-to-zoom: the ladder, one step, the idle test (RadarZoom.h)"
 
 echo
+echo "== radar badges inside the round edge: every position on the disc, every badge group (BadgePlace.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_badge_edge.cpp" -o "$OUT/test_badge_edge.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-edge test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_badge_edge.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "radar badges inside the round edge: every position on the disc, every badge group (BadgePlace.h)"
+
+echo
 echo "== long press to toggle zoom: ring start, threshold, rejoin, consumed release (LongPressPolicy.h) =="
 (
   fail=0
