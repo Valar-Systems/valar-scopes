@@ -2,5 +2,5 @@
 # its reason. Format: path<TAB>+ (head only) or - (base only)<TAB>the normalised line<TAB>reason.
 # Every entry must be used by a run, or the run fails (stale). Rewritten 2026-12-08 for REG-SHARP-LAYER Correction 17
 # (S == 1 by construction), BEFORE the checker first ran on it, so a wrong prediction here shows as a failure.
-src/AircraftManager.cpp	+	#include "UiScale.h"	the layer's header: at UI_SCALE 1 only Layout.h, the macros, the constexpr rule functions and a static_assert, so no code
-include/BandCanvas.h	+	#include "UiScale.h"	the same header, for the call sites' macros; at UI_SCALE 1 it brings no code
+src/AircraftManager.cpp	+	#include "UiScaleMacros.h"	the layer's macros: no includes, and at UI_SCALE 1 no token (UiScale.h itself is included only above 1, Correction 19)
+include/BandCanvas.h	+	#include "UiScaleMacros.h"	the same macros, for the call sites; at UI_SCALE 1 no token

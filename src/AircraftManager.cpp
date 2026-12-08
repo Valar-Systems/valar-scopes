@@ -1,5 +1,8 @@
 #include "AircraftManager.h"
+#include "UiScaleMacros.h"
+#if UI_SCALE > 1
 #include "UiScale.h"
+#endif
 #include "RadarProjection.h"   // ProjectAt's rule, shared with the weather layer
 #include "AirportBoxes.h"      // an airport's mark and code: the one rule the map's names avoid (CB8)
 #include "DrawHelpers.h"       // DrawRadarSweepBeam: today's beam over the weather sweep (WD6)

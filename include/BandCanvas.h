@@ -1,7 +1,10 @@
 #pragma once
 
 #include "LGFX.h"
+#include "UiScaleMacros.h"
+#if UI_SCALE > 1
 #include "UiScale.h"
+#endif
 
 // Banded-rendering facade over a single band-height LGFX_Sprite.
 //

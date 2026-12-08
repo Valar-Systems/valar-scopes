@@ -10,7 +10,7 @@
 // on every panel built so far the "share of today's screen" term is the smaller one for text and strokes, so they
 // come out at exactly UI_SCALE times today's -- which is what the code draws.
 //
-// THE 1.28 COMPILES TODAY'S SOURCE. At UI_SCALE 1 every macro below expands to the token the code had before the
+// THE 1.28 COMPILES TODAY'S SOURCE. At UI_SCALE 1 every macro (include/UiScaleMacros.h) expands to the token the code had before the
 // layer -- UI_PX(9) is 9, .UI_LINE( is .drawLine( -- and every other change is an `#if UI_SCALE > 1` whose #else is
 // the old line, verbatim. So the compiler is handed today's code, not code an optimiser has to fold back into it.
 // The first version relied on `if constexpr (S == 1)` branches inside new BandCanvas helpers, value for value the
@@ -18,37 +18,21 @@
 // (REG-SHARP-LAYER Correction 16). tools/host-render/check_s1_values.py checks the token rewrite against the base;
 // B2 checks the built image. This comment is not the proof.
 //
+// AND AT 1 THIS HEADER IS NOT INCLUDED AT ALL. BandCanvas.h and AircraftManager.cpp take UiScaleMacros.h, which has
+// no includes and hands the compiler no token at 1, and include this file only `#if UI_SCALE > 1`: the macro-only
+// version still moved the 1.28's code (9 functions' fill and encodings, REG-SHARP-LAYER Correction 18), and the
+// rule functions and the static_assert below were the only tokens it still added. The cost, written down: the
+// static_assert runs only where UI_SCALE > 1 (firmware and host render alike), so a 480 env that forgets -DUI_SCALE
+// compiles at 1 (Correction 19).
+//
 // The retired 412 and 466 px SKUs (s3-146, s3-175) divide to 1 and draw as they did.
 
+#include "UiScaleMacros.h"   // UI_SCALE (1 when unset) and the call-site macros; no includes of its own
 #include "Layout.h"
 
-#ifndef UI_SCALE
-#define UI_SCALE 1
-#endif
 static_assert(UI_SCALE == ((SCREEN_SIZE / 240) > 0 ? (SCREEN_SIZE / 240) : 1),
               "UI_SCALE must be this panel's SCREEN_SIZE / 240: set -DUI_SCALE in the env");
 
-// A length on the 240 design, in this panel's pixels (UI_PXF for the float lengths: the darts), and the draw calls the
-// layer changes. Above 1: the length times UI_SCALE, and BandCanvas's sharp members. At 1: today's tokens exactly.
-// UI_PX(n) is then n with NO added parentheses, as the code had it, so its argument is a literal, a name, or a whole
-// initializer -- never a sum inside a larger expression (check_s1_values.py reports one, since the base had brackets).
-#if UI_SCALE > 1
-#define UI_PX(n)  ((n) * UI_SCALE)
-#define UI_PXF(n) ((n) * (float)UI_SCALE)
-#define UI_LINE   strokeLine
-#define UI_CIRCLE strokeCircle
-#define UI_RECT   strokeRect
-#define UI_DOT    dot
-#define UI_TEXT   setTextRole
-#else
-#define UI_PX(n)  n
-#define UI_PXF(n) n
-#define UI_LINE   drawLine
-#define UI_CIRCLE drawCircle
-#define UI_RECT   drawRect
-#define UI_DOT    fillCircle
-#define UI_TEXT   setTextSize
-#endif
 
 namespace ui {
 
