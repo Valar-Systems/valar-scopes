@@ -23,7 +23,7 @@ No fact below has been checked on hardware yet. The last column names the bench 
 | silicon revision | unknown. Waveshare quotes "up to 360 MHz", which is the pre-v3 figure (v3.x runs 400 MHz) | wiki | **B0** |
 | panel | 4 in round IPS, 720 x 720, JD9365 on 2-lane MIPI-DSI | wiki; BSP `BSP_LCD_TYPE_720_720_4_INCH` | B2 |
 | DSI link | 2 lanes at 1500 Mbit/s; D-PHY powered from LDO channel 3 at 2500 mV | BSP `display.h` | B2 |
-| DPI timing | 80 MHz pixel clock; h porch 20/20/40 (back/pulse/front), v porch 12/4/24 | BSP `bsp_display_new_with_handles` | B2 |
+| DPI timing | **40 MHz** pixel clock (~66 Hz); h porch 20/20/40 (back/pulse/front), v porch 12/4/24. The BSP's 80 MHz (~132 Hz) gave a full-screen blue flash every 2-3 s on this panel; 40 MHz did not (REG-P4-FLICKER F1, REG-P4-DPI40, the owner's ruling of 2026-12-06) | BSP `bsp_display_new_with_handles` (porches; the clock is ours) | B2 |
 | panel reset | GPIO 27, active low | BSP `BSP_LCD_RST` | B2 |
 | backlight | GPIO 26, LEDC PWM **inverted** (`output_invert = 1`), 5 kHz in the BSP | BSP `bsp_display_brightness_init` | B2, B3 |
 | colour order | RGB, so MADCTL = 0x00 | BSP `BSP_LCD_COLOR_SPACE` = RGB; the driver writes MADCTL 0 for RGB | B2 |

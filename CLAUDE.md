@@ -46,6 +46,7 @@ bench Missileer, and it was the photo unit.
 | `missileer-photo` | **Missileer**, photo unit | `E7:94` (VID:PID `303A:1001`) | **YKUSH port 1.** Any firmware, flashing and power cycles, Blipscope builds included (the owner, 2026-11-22). Reserve it first; log every flash and switch. Product photos still use `env:missileer-photo` ([docs/missileer-photo-mode.md](docs/missileer-photo-mode.md)). |
 | `weatherscope` | **Weatherscope**, bench | `6E:64` (VID:PID `303A:1001`) | **YKUSH port 2.** Any firmware, flashing and power cycles (the owner, 2026-11-22). Reserve it first; log every flash and switch. Its last Blipscope state before 2026-10-20 is in [docs/v18-reboot-cap.md](docs/v18-reboot-cap.md). |
 | `blipscope-bench` | **Blipscope**, bench | `E2:08` | **YKUSH port 3.** Any firmware, flashing and power cycles (the owner, 2026-11-22). Reserve it first; log every flash and switch. |
+| `p4-40` | **Blipscope 4-inch (ESP32-P4)**, bench | `74:28` (VID:PID `303A:1001`) | The P4 session's board, for bring-up and the 4-inch shipping work (since 2026-12-01). P4 envs only (`blipscope-p4-40*`), flashed on the owner's go (`-DanielApproved`). **Never on E2:08's YKUSH**: it is on its own hub (Port_#0008.Hub_#0002 on 2026-12-01). |
 
 The Blipscope and Weatherscope boards are separate units, and so are the two Missileers (Daniel, 2026-10-12; the Weatherscope row since 2026-10-20).
 
@@ -58,7 +59,7 @@ name carries the MAC's last three bytes. A board is named here by its label. The
 every repo, `~/.config/blipscope/boards` or the path in `BLIPSCOPE_BOARDS_FILE`, and `scripts/board-port.py` refuses with
 exit 4 without it. `scripts/check_macs.py` refuses a full MAC or a device-name suffix in a tracked file.
 `scripts/board-port.py` (`BOARDS`) and `scripts/bench-flash.ps1` (`-Board`) carry the
-same four rows; change all three together. `board-port.py --selftest` compares the three
+same five rows; change all three together. `board-port.py --selftest` compares the three
 name sets whole, so a row added to one of them alone fails it, whatever the row is called.
 
 **A COM number is not an identity.** Windows numbers a port per USB interface layout, so

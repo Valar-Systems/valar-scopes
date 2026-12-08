@@ -10,7 +10,7 @@
 //   - display/touch/backlight CONFIG MACROS consumed by LGFX.h (pins, driver selection
 //     via BLIPSCOPE_PANEL_* / BLIPSCOPE_TOUCH_*, SPI/I2C params)
 //   - typed values in `namespace variant` consumed by the app logic:
-//       SCREEN_SIZE, BANDED_RENDER, HAS_AUDIO, HAS_IMU, TOUCH_WATCHDOG, SLUG, NAME
+//       SCREEN_SIZE, BANDED_RENDER, HAS_AUDIO, HAS_IMU, TOUCH_WATCHDOG, WIFI_CREDS_ON_HOST, SLUG, NAME
 //
 // Every SKU here is a dual-core S3 with PSRAM. The single-core ESP32-C3 Kit was
 // retired 2026-08-09 and its variant deleted. Two capability flags went with it:
@@ -43,3 +43,13 @@
 #else
   #error "No BLIPSCOPE_VARIANT_* defined. Select a SKU via the PlatformIO env build_flags (see platformio.ini)."
 #endif
+
+// REG-U: the UI is drawn at SCREEN_SIZE and shown UI_SCALE times larger on a PANEL_SIZE panel. 1 on every SKU
+// but the 4-inch, which shows the 1.28" UI (240) 3x on its 720 glass (include/variants/p4_40.h).
+#ifndef BLIPSCOPE_UI_SCALE
+#define BLIPSCOPE_UI_SCALE 1
+#endif
+namespace variant {
+    constexpr int UI_SCALE = BLIPSCOPE_UI_SCALE;
+    constexpr int PANEL_SIZE = SCREEN_SIZE * UI_SCALE;
+}
