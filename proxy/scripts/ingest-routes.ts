@@ -158,6 +158,7 @@ interface Args {
   allowRemoved: string[];
   outWritten?: string;
   outDeleted?: string;
+  outPlan?: string;   // CNT2 (2026-12-08): the planned writes and deletes, written before the first KV write
   sourceDate?: string;
   replay: boolean;
   backup?: string;    // 2q: the file a writing run saves every touched key's pre-run value to, before any write
@@ -229,6 +230,7 @@ function parseArgs(argv: string[]): Args {
     else if (argv[i] === "--allow-removed") a.allowRemoved.push(shardNameArg("--allow-removed", val("--allow-removed")));
     else if (argv[i] === "--out-written") a.outWritten = val("--out-written");
     else if (argv[i] === "--out-deleted") a.outDeleted = val("--out-deleted");
+    else if (argv[i] === "--out-plan") a.outPlan = val("--out-plan");
     else if (argv[i] === "--source-date") a.sourceDate = val("--source-date");
     else if (argv[i] === "--replay") a.replay = true;
     else if (argv[i] === "--backup") a.backup = val("--backup");
@@ -707,7 +709,7 @@ function restoreMain(args: Args) {
   kvChunks("delete", dels, env, tmp);
   kvChunks(bk.journal === null ? "delete" : "put", bk.journal === null ? [META_PENDING_KEY] : [{ key: META_PENDING_KEY, value: bk.journal }], env, tmp);
   kvChunks("put", [{ key: META_KEY, value: bk.meta }], env, tmp);   // meta last, as in every write here
-  console.log(`restore: re-put ${puts.length} key(s), deleted ${dels.length} key(s) (added by the run, or the sentinel), journal ${bk.journal === null ? "removed (there was none)" : "restored"}, meta:routes restored`);
+  console.log(`restore: re-put ${puts.length} key(s), deleted ${dels.length} key(s) (added by the run, or the sentinel), journal ${bk.journal === null ? "removed (there was none)" : "restored"}, meta:routes restored (accepted by KV, not read back)`);
 }
 
 /**
@@ -1121,6 +1123,11 @@ async function keyLevelMain(args: Args) {
     console.log(`backup: ${touched.length} key(s) (${dels.length} to delete, ${writes.length} to write), meta and journal saved, sha256 ${digest}`);
   }
 
+  // CNT2 (the read-after-write fix, 2026-12-08): the PLAN -- every route write (key -> new value) and every delete --
+  // goes to a local file BEFORE the first KV write, so a failed run's report can count what READ BACK of it
+  // (routes-count.ts) and never prints the plan's own numbers. Never printed: it holds keys.
+  if (args.outPlan) writeFileSync(args.outPlan, JSON.stringify({ v: 1, env, runId, writes: Object.fromEntries(writes), deletes: dels }));
+
   // D1 (2n), WRITE-AHEAD: before the first data write, the journal names every key this run may touch, plus a current
   // journal's keys. If the run then dies or never seals, the next run still knows them. A stale journal is overwritten.
   const journalKeys = [...new Set([...pendingKeys, ...writes.map(([k]) => k), ...dels])].sort();
@@ -1151,7 +1158,7 @@ async function keyLevelMain(args: Args) {
   const retries = kvChunks("put", toWrite.map(([key, value]) => ({ key, value })), env, tmp)
     + kvChunks("delete", dels, env, tmp);
   if (retries > 0) console.log(`(${retries} chunk retries were needed)`);
-  console.log(`wrote ${writes.length} route keys${live ? " (+1 sentinel)" : ""}; deleted ${dels.length}`);
+  console.log(`wrote ${writes.length} route keys${live ? " (+1 sentinel)" : ""}; deleted ${dels.length} (accepted by KV, not read back)`);
 
   if (live) {
     const want = JSON.parse(sentinelVal) as { o: string; d: string };
@@ -1270,10 +1277,10 @@ async function main() {
   if (args.keyLevel || args.sealOnly) return keyLevelMain(args);
   const keyLevelOnly = args.noSeal || args.prev || args.prevAlso || args.prevManifest || args.receipt || args.readback === "off"
     || args.maxDeletes !== undefined || args.allowShards.length > 0 || args.allowRemoved.length > 0
-    || args.outWritten || args.outDeleted || args.sourceDate !== undefined || args.replay
+    || args.outWritten || args.outDeleted || args.outPlan || args.sourceDate !== undefined || args.replay
     || args.backup !== undefined || args.restore !== undefined
     || args.repairMissing !== undefined || args.maxRepairs !== undefined;
-  if (keyLevelOnly) refuse(2, "REFUSING: --no-seal, --prev, --prev-also, --prev-manifest, --receipt, --readback, --out-written, --out-deleted, --source-date, --replay, --backup, --restore, --repair-missing, --max-repairs and the overrides belong to --key-level.");
+  if (keyLevelOnly) refuse(2, "REFUSING: --no-seal, --prev, --prev-also, --prev-manifest, --receipt, --readback, --out-written, --out-deleted, --out-plan, --source-date, --replay, --backup, --restore, --repair-missing, --max-repairs and the overrides belong to --key-level.");
   if (!args.dryRun && !args.env) {
     console.error("refusing to run: pass --env <staging|production> or --dry-run");
     process.exit(2);
