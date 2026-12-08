@@ -531,3 +531,29 @@ Labels overlapping airport codes or each other: **on the v22 list** (his words).
 so it predates the sharp layer.
 
 The implementation of both rules in the layer is the 2.1/2.8 session's. This file records the rules and their numbers.
+
+### Text and plane size are STEPS, read from one place (his addition, 17:40Z)
+
+His words (relayed by the orchestrator):
+
+> "3. Build for what comes later: I will give customers control over text size and plane size. In the sharp layer both
+> are values read from one place, in fixed steps, never numbers fixed per board. Today's defaults are the first step:
+> text at the 2.0 mm limit, planes at the 1.28's share of the screen. No setting ships in v21."
+
+and for v22: "two settings, 'Text size' and 'Plane size', each Standard, Large and Larger, with Standard the default. Each
+step gets approved pictures on every screen size. Taps stay sized in millimetres whatever the plane size."
+
+So the rules above are written as steps:
+
+| step | name (v22) | text cap | planes | ships |
+|---|---|---|---|---|
+| **0** | Standard (the default) | the rule above: the smaller of the target and the share, at most **2.0 mm** on the 2.1, 2.8 and 4-inch, never under the 12.7 px floor | **the 1.28's share of the screen** (S = SCREEN_SIZE / 240) | v21, as the only step, with no setting |
+| 1 | Large | a larger step, to be approved in pictures on every screen size | a larger step, the same way | v22 |
+| 2 | Larger | the same, one step more | the same, one step more | v22 |
+
+- **Both values are read from ONE place in the sharp layer**, as a step index into a table, never a number fixed per
+  board. Step 0's table entry is today's defaults above, and no board carries its own text or plane number.
+- **Taps and swipes stay in millimetres whatever the plane size**: rule 3 (tap 7 mm, swipe 10 mm, or 28/40 per 240 px
+  under 60 mm) does not scale with the plane step. A bigger plane does not mean a bigger tap target, and a smaller one does
+  not mean a smaller one.
+- Steps 1 and 2 have no numbers yet: each step gets approved pictures on every screen size before it has one.
