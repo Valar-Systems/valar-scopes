@@ -21,7 +21,9 @@ const KV_CLI = process.env.ROUTES_KV_CLI ?? "scripts/wrangler-run.mjs";
 const argv = process.argv.slice(2);
 const val = (f: string) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
 const env = val("--env"), planPath = val("--plan");
-const fail = (why: string): never => { console.log(`read-back count: FAILED (${why})`); process.exit(1); };
+// A function DECLARATION, not a const arrow: TypeScript's control-flow analysis ends a path at a `never` call only when
+// the callee is explicitly typed, so `catch { fail(...) }` must end here for `plan` below to read as assigned (TS2454).
+function fail(why: string): never { console.log(`read-back count: FAILED (${why})`); process.exit(1); }
 if ((env !== "staging" && env !== "production") || !planPath || argv.length !== 4) fail("usage: --env <staging|production> --plan <file>");
 const fk1 = process.env.ROUTES_KV_CLI ? fk1Refusal(process.env, env as string, existsSync) : null;
 if (fk1) fail("FK1: the fake KV is refused where a real credential is in reach");
