@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Host render: the radar's own translation units built natively against the REAL LovyanGFX rasteriser, for pictures
+# of the radar at any panel size from a fixed scene on a virtual clock. See README.md.
+#
+#   tools/host-render/build.sh <size> <out-dir>      size: 240 (the 1.28's variant), 480 (the 2.1's), 720
+#
+#   SRC_ROOT=<a checkout>   renders another tree (default: this one). The tree is COPIED to <out-dir>/stage and
+#                           include/LGFX.h is replaced there by host/LGFX.h; the tree itself is never written.
+#   LIBDEPS=<dir>           LovyanGFX, ArduinoJson and QRCode at platformio.ini's pins (default: .pio/libdeps/
+#                           blipscope-s3-128 in this checkout).
+#
+# Built and run on Linux (WSL Ubuntu-24.04, g++ 13.3, is where it was written). Nothing here is on any PlatformIO
+# env's path, so a device image is the same with or without this directory.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+SRC_ROOT=$(cd "${SRC_ROOT:-$ROOT}" && pwd)
+SIZE=${1:?size: 240, 480 or 720}
+OUT=${2:?out-dir}
+LIBDEPS=${LIBDEPS:-$ROOT/.pio/libdeps/blipscope-s3-128}
+WEB=$HERE/../web-renderer
+case "$SIZE" in
+  240) VARIANT=BLIPSCOPE_VARIANT_S3_128 ;;
+  480|720) VARIANT=BLIPSCOPE_VARIANT_S3_21 ;;
+  *) echo "size must be 240, 480 or 720"; exit 2 ;;
+esac
+for lib in LovyanGFX/src ArduinoJson/src QRCode/src; do
+  [ -d "$LIBDEPS/$lib" ] || { echo "missing $LIBDEPS/$lib (set LIBDEPS)"; exit 3; }
+done
+
+# ---- LovyanGFX for the host: its Linux platform, sprites only (built once per out-dir parent) ----
+# A COPY of the library's src with one patch: the Arduino-String overloads in LGFXBase.hpp also compile under
+# LGFX_HOST_STRING (host/LovyanGFX.hpp explains why). Asserted to apply exactly twice, or the build stops.
+LGFX_OBJ=$(dirname "$OUT")/lgfx-host-1.2.21-p2
+LGFX_SRC=$LGFX_OBJ/src
+if [ -d "$LGFX_OBJ" ] && { [ ! -f "$LGFX_OBJ/liblgfx.a" ] || [ ! -d "$LGFX_SRC" ]; }; then
+  echo "$LGFX_OBJ is incomplete; nothing is deleted here -- move it aside by hand"; exit 3
+fi
+if [ ! -f "$LGFX_OBJ/liblgfx.a" ]; then
+  mkdir -p "$LGFX_OBJ"
+  cp -r "$LIBDEPS/LovyanGFX/src" "$LGFX_SRC"
+  python3 - "$LGFX_SRC/lgfx/v1/LGFXBase.hpp" <<'PY'
+import sys
+NL = chr(10)
+p = sys.argv[1]; s = open(p, encoding="utf-8").read()
+a = "  #if defined (ARDUINO)" + NL + "    inline int32_t textLength(const String& string"
+b = "#ifdef ARDUINO" + NL + "    void qrcode(const String &string"
+assert s.count(a) == 1 and s.count(b) == 1, "LGFXBase.hpp patch anchors not found exactly once"
+before = s
+s = s.replace(a, a.replace("#if defined (ARDUINO)", "#if defined (ARDUINO) || defined (LGFX_HOST_STRING)"))
+s = s.replace(b, b.replace("#ifdef ARDUINO", "#if defined (ARDUINO) || defined (LGFX_HOST_STRING)"))
+assert s != before and s.count("defined (LGFX_HOST_STRING)") == 2, "the patch did not apply"
+open(p, "w", encoding="utf-8", newline=NL).write(s)
+print("LGFXBase.hpp patched (2 sites)")
+PY
+  ( cd "$LGFX_SRC" &&
+    { find lgfx -name '*.c' -o -name '*.cpp' | grep -v '/platforms/'; ls lgfx/v1/platforms/framebuffer/*.cpp; } ) |
+  while read -r f; do
+    o="$LGFX_OBJ/$(echo "$f" | tr '/' '_').o"
+    case "$f" in
+      *.c)   gcc -O2 -DLGFX_LINUX_FB -I"$LGFX_SRC" -c "$LGFX_SRC/$f" -o "$o" ;;
+      *.cpp) g++ -std=gnu++17 -O2 -DLGFX_LINUX_FB -I"$LGFX_SRC" -c "$LGFX_SRC/$f" -o "$o" ;;
+    esac
+  done
+  ar rcs "$LGFX_OBJ/liblgfx.a" "$LGFX_OBJ"/*.o
+fi
+
+# ---- the staged tree ----
+STAGE=$OUT/stage
+# Never reused and never cleaned: a build writes a NEW out-dir (nothing on this drive is deleted by a build).
+[ ! -e "$OUT" ] || { echo "$OUT exists: give a new out-dir"; exit 2; }
+mkdir -p "$STAGE" "$OUT/obj"
+cp -r "$SRC_ROOT/include" "$SRC_ROOT/src" "$STAGE/"
+cp "$HERE/host/LGFX.host.h" "$STAGE/include/LGFX.h"
+if [ "$SIZE" = 720 ]; then
+  # A host-only 720 variant: the 2.1's header with its size changed, in the STAGED copy. Main has no 720 variant.
+  V=$STAGE/include/variants/s3_21.h
+  before=$(sha256sum "$V")
+  sed -i 's/constexpr int SCREEN_SIZE = 480;/constexpr int SCREEN_SIZE = 720;/' "$V"
+  [ "$(sha256sum "$V")" != "$before" ] && grep -q 'constexpr int SCREEN_SIZE = 720;' "$V" ||
+    { echo "the 720 edit did not apply"; exit 3; }
+fi
+
+DEFS=(-D"$VARIANT" -DBOARD_HAS_PSRAM -DFEATURE_CLOUD_FEED -DWX_LAYER_SHIPS '-DCLOUD_FEED_BASE="https://host.invalid"'
+      -DBLIPSCOPE_TLS_PSRAM -DBLIPSCOPE_EXPECT_BIG_NVS '-DBUILD_ENV="host-render"' -DBLIPSCOPE_WEB_RENDERER
+      -DBLIPSCOPE_HOST_RENDER -DLGFX_LINUX_FB -DLGFX_HOST_STRING
+      -DARDUINOJSON_ENABLE_ARDUINO_STRING=1 -DARDUINOJSON_ENABLE_ARDUINO_STREAM=0
+      -DARDUINOJSON_ENABLE_ARDUINO_PRINT=0 -DARDUINOJSON_ENABLE_PROGMEM=1)
+# The real LovyanGFX comes BEFORE the web renderer's shims, so <LovyanGFX.hpp> is the library, not the recorder.
+INCS=(-I"$HERE/host" -I"$LGFX_SRC" -I"$WEB/shim" -I"$WEB/web" -I"$STAGE/include" -I"$STAGE/src"
+      -I"$LIBDEPS/ArduinoJson/src" -I"$LIBDEPS/QRCode/src")
+CXXFLAGS=(-std=gnu++17 -O1 -fno-exceptions -Wno-unused-function -Wno-unused-variable)
+FIRMWARE=(AircraftManager CloudFeed AircraftInfoFields SpecialAircraft IcaoCountry Logbook SevenSegment
+          ConfigMigration HeapHealth MqttPublisher OpenSkyAuthTokenHandler TouchWatchdog TlsAllocator
+          models/Aircraft anim/Coastlines anim/StateBorders)
+HOST=(host_platform host_rtos host_http host_config host_scene host_main)
+
+compile() {   # src obj
+  g++ "${CXXFLAGS[@]}" "${DEFS[@]}" "${INCS[@]}" -c "$1" -o "$2" 2>"$2.err" || { echo "FAIL $1"; head -20 "$2.err"; return 1; }
+}
+pids=()
+for f in "${FIRMWARE[@]}"; do compile "$STAGE/src/$f.cpp" "$OUT/obj/${f//\//_}.o" & pids+=($!); done
+for f in "${HOST[@]}"; do compile "$HERE/host/$f.cpp" "$OUT/obj/$f.o" & pids+=($!); done
+for f in web_board web_ota; do compile "$WEB/web/$f.cpp" "$OUT/obj/$f.o" & pids+=($!); done
+gcc -O1 -c "$LIBDEPS/QRCode/src/qrcode.c" -I"$LIBDEPS/QRCode/src" -o "$OUT/obj/qrcode.o" & pids+=($!)
+fail=0
+for p in "${pids[@]}"; do wait "$p" || fail=$((fail + 1)); done
+[ "$fail" -eq 0 ] || { echo "$fail compile step(s) failed"; exit 1; }
+g++ "$OUT"/obj/*.o "$LGFX_OBJ/liblgfx.a" -lpthread -o "$OUT/host-render"
+echo "built $OUT/host-render (size $SIZE, tree $(git -C "$SRC_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo '?'))"

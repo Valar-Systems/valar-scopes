@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LGFX.h"
+#include "UiScale.h"
 
 // Banded-rendering facade over a single band-height LGFX_Sprite.
 //
@@ -59,7 +60,71 @@ public:
 
     // text/state setters and queries: no coordinates -> forward unchanged
     template <typename T> void setTextColor(const T& color) { s_.setTextColor(color); }
-    void setTextSize(float size) { s_.setTextSize(size); }
+    // Today's text: Font0 at a size. Where the sharp layer has its own font, Font0 is selected again here, so a screen
+    // the layer has not converted yet draws exactly as it did (the font is sprite state, and a converted screen sets
+    // SharpMono).
+    void setTextSize(float size)
+    {
+        if constexpr (ui::kSharpText) s_.setFont(&lgfx::fonts::Font0);
+        s_.setTextSize(size);
+    }
+
+    // ---- the sharp layer (include/UiScale.h). On the 1.28 (S == 1) each is the call it replaces, argument for
+    // argument; the big-screen branch is not compiled there. ----
+
+    // Text by its size on the 240 design (1 = today's setTextSize(1)). On a big screen: SharpMono, whose cells are
+    // Font0's times S, so widths and heights measured after this scale with the layout.
+    void setTextRole(int designSize)
+    {
+        if constexpr (ui::S == 1) {
+            s_.setTextSize((float)designSize);
+        }
+#if UI_SHARP_TEXT   // SharpFont() exists only here: a discarded constexpr branch still has to name it
+        else if constexpr (ui::kSharpText) {
+            if (designSize == 1) {
+                s_.setFont(ui::SharpFont());
+                s_.setTextSize(1.0f);
+            } else {   // no SharpMono cell at this size yet: today's font, scaled
+                s_.setFont(&lgfx::fonts::Font0);
+                s_.setTextSize((float)(designSize * ui::S));
+            }
+        }
+#endif
+        else {
+            s_.setTextSize((float)(designSize * ui::S));
+        }
+    }
+    // A line of the layout's stroke: 1 px on the 1.28, S px anti-aliased on a big screen.
+    template <typename T>
+    void strokeLine(int32_t x0, int32_t y0, int32_t x1, int32_t y1, const T& color)
+    {
+        if constexpr (ui::S == 1) s_.drawLine(x0, y0 - oy_, x1, y1 - oy_, color);
+        else s_.drawWideLine(x0, y0 - oy_, x1, y1 - oy_, ui::S * 0.5f, color);
+    }
+    // A circle outline of radius r (in this panel's px) and the layout's stroke, centred on r.
+    template <typename T>
+    void strokeCircle(int32_t x, int32_t y, int32_t r, const T& color)
+    {
+        if constexpr (ui::S == 1) s_.drawCircle(x, y - oy_, r, color);
+        else s_.fillArc(x, y - oy_, r + ui::S / 2, r - (ui::S - 1) / 2, 0.0f, 360.0f, color);
+    }
+    // A rectangle outline of the layout's stroke, drawn inward from (x, y, w, h).
+    template <typename T>
+    void strokeRect(int32_t x, int32_t y, int32_t w, int32_t h, const T& color)
+    {
+        if constexpr (ui::S == 1) {
+            s_.drawRect(x, y - oy_, w, h, color);
+        } else {
+            for (int i = 0; i < ui::S; ++i) s_.drawRect(x + i, y - oy_ + i, w - 2 * i, h - 2 * i, color);
+        }
+    }
+    // A filled dot of radius r (in this panel's px): anti-aliased on a big screen.
+    template <typename T>
+    void dot(int32_t x, int32_t y, int32_t r, const T& color)
+    {
+        if constexpr (ui::S == 1) s_.fillCircle(x, y - oy_, r, color);
+        else s_.fillSmoothCircle(x, y - oy_, r, color);
+    }
     template <typename T> int32_t textWidth(const T& str) { return s_.textWidth(str); }
     int32_t fontHeight() { return s_.fontHeight(); }
 

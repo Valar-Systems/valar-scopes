@@ -23,8 +23,8 @@ inline void DrawRadarSweepBeam(BandCanvas& buf, int cx, int cy, int radius, floa
 {
     const int xLead = cx + (int)(std::cos(angle) * radius);
     const int yLead = cy + (int)(std::sin(angle) * radius);
-    buf.drawLine(cx, cy, xLead, yLead, lgfx::color888(80, 255, 80));
-    buf.fillCircle(xLead, yLead, 2, lgfx::color888(170, 255, 170));
+    buf.strokeLine(cx, cy, xLead, yLead, lgfx::color888(80, 255, 80));
+    buf.dot(xLead, yLead, ui::Px(2), lgfx::color888(170, 255, 170));
 }
 
 inline void DrawRadarSweep(BandCanvas& buf, int cx, int cy, int radius, float angle)

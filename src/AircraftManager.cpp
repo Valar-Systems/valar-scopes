@@ -1,4 +1,5 @@
 #include "AircraftManager.h"
+#include "UiScale.h"
 #include "RadarProjection.h"   // ProjectAt's rule, shared with the weather layer
 #include "AirportBoxes.h"      // an airport's mark and code: the one rule the map's names avoid (CB8)
 #include "DrawHelpers.h"       // DrawRadarSweepBeam: today's beam over the weather sweep (WD6)
@@ -4646,7 +4647,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     // path, because there is only the one call, and it takes the same x/y the
     // string is printed at rather than a re-derivation of them.
     auto badge = [&](const char* text, int bx, int by, uint32_t colour) {
-        backbuffer.setTextSize(1);
+        backbuffer.setTextRole(1);
         backbuffer.setTextColor(colour);
         const int bw = (int)backbuffer.textWidth(text);
         const int bh = (int)backbuffer.fontHeight();
@@ -4740,13 +4741,13 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
                     for (int ox = -1; ox <= 1; ++ox) {
                         if (ox == 0 && oy == 0) continue;
                         if (displayTriangles) DrawAircraftTriangle(backbuffer, x + ox, y + oy, tracked, 0u);
-                        else backbuffer.fillCircle(x + ox, y + oy, 3, 0u);
+                        else backbuffer.dot(x + ox, y + oy, ui::Px(3), 0u);
                     }
 #ifdef WX_LOOK_AB
             if (outline) outlineFrameUs += micros() - outlineT0;
 #endif
             if (displayTriangles) DrawAircraftTriangle(backbuffer, x, y, tracked, markerColor);
-            else backbuffer.fillCircle(x, y, 3, markerColor);
+            else backbuffer.dot(x, y, ui::Px(3), markerColor);
         }
 
         // special contact (military / special callsign / helicopter): a coloured
@@ -4756,11 +4757,12 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // rings all still stack on top.
         if (const SpecialAircraft::Class sc = SpecialClassOf(tracked); sc != SpecialAircraft::Class::None) {
             const uint32_t col = SpecialColor(sc);
-            backbuffer.drawLine(x,     y - 9, x + 9, y,     col);
-            backbuffer.drawLine(x + 9, y,     x,     y + 9, col);
-            backbuffer.drawLine(x,     y + 9, x - 9, y,     col);
-            backbuffer.drawLine(x - 9, y,     x,     y - 9, col);
-            badge(SpecialAircraft::Tag(sc), x + 11, y - 3, col);
+            const int d = ui::Px(9);
+            backbuffer.strokeLine(x,     y - d, x + d, y,     col);
+            backbuffer.strokeLine(x + d, y,     x,     y + d, col);
+            backbuffer.strokeLine(x,     y + d, x - d, y,     col);
+            backbuffer.strokeLine(x - d, y,     x,     y - d, col);
+            badge(SpecialAircraft::Tag(sc), x + ui::Px(11), y - ui::Px(3), col);
         }
 
         // Claimable: a gold NEW flag plus a ring, meaning "this TYPE is not in your
@@ -4772,8 +4774,8 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // so on a board where enrichment is heap-gated (the C3) most blips carry
         // no badge and the reveal-on-tap path is what makes the mechanic work.
         if (logbookEnabled && tracked.claimable) {
-            badge("NEW", x + 11, y + 6, lgfx::color888(255, 215, 0));
-            backbuffer.drawCircle(x, y, 7, lgfx::color888(255, 215, 0));
+            badge("NEW", x + ui::Px(11), y + ui::Px(6), lgfx::color888(255, 215, 0));
+            backbuffer.strokeCircle(x, y, ui::Px(7), lgfx::color888(255, 215, 0));
         }
 
         // overhead: pulsing "look up!" ring when a contact is passing near-overhead
@@ -4783,14 +4785,14 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // ring the standout contacts; tags stack up-left to avoid the info text
         if (displayHighlight) {
             const uint32_t HL = lgfx::color888(255, 0, 255); // magenta: not an altitude or emergency color
-            int tagY = y - 4;
+            int tagY = y - ui::Px(4);
             auto highlight = [&](const String& tag) {
-                backbuffer.drawCircle(x, y, 7, HL);
+                backbuffer.strokeCircle(x, y, ui::Px(7), HL);
                 // setTextSize BEFORE textWidth: the width is measured in the
                 // font the tag will actually be drawn in.
-                backbuffer.setTextSize(1);
-                badge(tag.c_str(), x - (int)backbuffer.textWidth(tag) - 9, tagY, HL);
-                tagY -= 9;
+                backbuffer.setTextRole(1);
+                badge(tag.c_str(), x - (int)backbuffer.textWidth(tag) - ui::Px(9), tagY, HL);
+                tagY -= ui::Px(9);
             };
             if (icao == nearestIcao) highlight("NEAR");
             if (icao == highestIcao) highlight("HIGH");
@@ -4800,13 +4802,13 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // watchlisted contact: amber ring + always-on callsign
         if (MatchesWatchlist(tracked)) {
             const uint32_t AMBER = lgfx::color888(255, 140, 0);
-            backbuffer.drawCircle(x, y, 8, AMBER);
+            backbuffer.strokeCircle(x, y, ui::Px(8), AMBER);
             String cs = tracked.state.callsign;
             cs.trim();
             if (cs.isEmpty()) { cs = icao; cs.toUpperCase(); }
-            backbuffer.setTextSize(1);
+            backbuffer.setTextRole(1);
             backbuffer.setTextColor(AMBER);
-            backbuffer.drawString(cs, x - (int)backbuffer.textWidth(cs) / 2, y - 16);
+            backbuffer.drawString(cs, x - (int)backbuffer.textWidth(cs) / 2, y - ui::Px(16));
         }
 
         // FOLLOWED contact: a distinct ring on the radar, so it is findable
@@ -4833,21 +4835,21 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // rather than needing anyone to remember it here.
         if (!EffectiveFollowTarget().isEmpty() && MatchesFollow(tracked)) {
             const uint32_t FOLLOW_RING = lgfx::color888(0, 170, 255); // the track's blue
-            backbuffer.drawCircle(x, y, 12, FOLLOW_RING);
-            backbuffer.drawCircle(x, y, 13, FOLLOW_RING);
+            backbuffer.strokeCircle(x, y, ui::Px(12), FOLLOW_RING);
+            backbuffer.strokeCircle(x, y, ui::Px(13), FOLLOW_RING);
         }
 
         // pinned ("tracked") contact: white reticle + always-on callsign
         if (icao == pinnedIcao) {
             const uint32_t PIN = lgfx::color888(255, 255, 255);
-            backbuffer.drawCircle(x, y, 9, PIN);
-            backbuffer.drawCircle(x, y, 11, PIN);
+            backbuffer.strokeCircle(x, y, ui::Px(9), PIN);
+            backbuffer.strokeCircle(x, y, ui::Px(11), PIN);
             String cs = tracked.state.callsign;
             cs.trim();
             if (cs.isEmpty()) { cs = icao; cs.toUpperCase(); }
-            backbuffer.setTextSize(1);
+            backbuffer.setTextRole(1);
             backbuffer.setTextColor(PIN);
-            backbuffer.drawString(cs, x - (int)backbuffer.textWidth(cs) / 2, y + 13);
+            backbuffer.drawString(cs, x - (int)backbuffer.textWidth(cs) / 2, y + ui::Px(13));
         }
     }
 
@@ -5469,7 +5471,7 @@ void AircraftManager::DrawConnect(BandCanvas& backbuffer)
 void AircraftManager::DrawScreenIndicator(BandCanvas& backbuffer) const
 {
     constexpr int cx = SCREEN_SIZE_DIV_2;
-    const int y = SCREEN_SIZE - 16;
+    const int y = SCREEN_SIZE - ui::Px(16);
     // Dots for the screens a swipe can REACH, not for the enum. Follow is a
     // modal and is never in the carousel, so it never gets a dot: a dot for a
     // screen no swipe can select is a promise the device does not keep, which
@@ -5485,8 +5487,8 @@ void AircraftManager::DrawScreenIndicator(BandCanvas& backbuffer) const
         if (!InCarousel((Screen)i))
             continue;
         const bool active = (i == (int)screen);
-        backbuffer.fillCircle(cx - (shown - 1) * 6 + slot * 12, y, active ? 3 : 2,
-                              active ? lgfx::color888(0, 255, 0) : lgfx::color888(0, 80, 0));
+        backbuffer.dot(cx - (shown - 1) * ui::Px(6) + slot * ui::Px(12), y, active ? ui::Px(3) : ui::Px(2),
+                       active ? lgfx::color888(0, 255, 0) : lgfx::color888(0, 80, 0));
         ++slot;
     }
 }
@@ -5554,9 +5556,9 @@ void AircraftManager::DrawClock(BandCanvas& backbuffer) const
         }
     }
 
-    backbuffer.setTextSize(1);
+    backbuffer.setTextRole(1);
     const int cw = (int)backbuffer.textWidth(out);
-    const int cy = SCREEN_SIZE - 30;
+    const int cy = SCREEN_SIZE - ui::Px(30);
     // A PLATE ON THE FOLLOW SCREEN, AND ONLY THERE. Every other screen puts this
     // row over the dark background it was designed against. Follow's globe is
     // full-bleed, so at y=210 this row sits over ocean, coastline, terminator or
@@ -5565,9 +5567,9 @@ void AircraftManager::DrawClock(BandCanvas& backbuffer) const
     // face without the treatment, because it is drawn by a function that does
     // not know it is over a planet.
     if (screen == Screen::Follow) {
-        const int lineH = backbuffer.fontHeight() > 0 ? backbuffer.fontHeight() : 8;
-        const int pw = cw + 8;
-        backbuffer.fillRect(SCREEN_SIZE_DIV_2 - pw / 2, cy - 2, pw, lineH + 4,
+        const int lineH = backbuffer.fontHeight() > 0 ? backbuffer.fontHeight() : ui::Px(8);
+        const int pw = cw + ui::Px(8);
+        backbuffer.fillRect(SCREEN_SIZE_DIV_2 - pw / 2, cy - ui::Px(2), pw, lineH + ui::Px(4),
                             lgfx::color888(0, 0, 0));
     }
     backbuffer.setTextColor(ink);
@@ -5776,24 +5778,24 @@ void AircraftManager::DrawRadarCircles(BandCanvas& backbuffer) const
     constexpr int CENTRE = SCREEN_SIZE_DIV_2 - 1;
     constexpr int OUTER = SCREEN_SIZE_DIV_2 - 1;
 
-    backbuffer.drawCircle(CENTRE, CENTRE, OUTER, lgfx::color888(0, 200, 0));
-    backbuffer.drawCircle(CENTRE, CENTRE, (OUTER / 3) * 2, lgfx::color888(0, 64, 0));
-    backbuffer.drawCircle(CENTRE, CENTRE, OUTER / 3, lgfx::color888(0, 32, 0));
+    backbuffer.strokeCircle(CENTRE, CENTRE, OUTER, lgfx::color888(0, 200, 0));
+    backbuffer.strokeCircle(CENTRE, CENTRE, (OUTER / 3) * 2, lgfx::color888(0, 64, 0));
+    backbuffer.strokeCircle(CENTRE, CENTRE, OUTER / 3, lgfx::color888(0, 32, 0));
 
-    backbuffer.setTextSize(1);
+    backbuffer.setTextRole(1);
 
     // range-ring distance labels, stacked just right of the vertical centre line
     backbuffer.setTextColor(lgfx::color888(0, 110, 0));
     const int ringPx[3] = { OUTER, (OUTER / 3) * 2, OUTER / 3 };
     const float ringFrac[3] = { 1.0f, 2.0f / 3.0f, 1.0f / 3.0f };
-    const int inset[3] = { RING_LABEL_OUTER_INSET, 3, 3 }; // push the outer label down off the bezel/N
+    const int inset[3] = { ui::Px(RING_LABEL_OUTER_INSET), ui::Px(3), ui::Px(3) }; // push the outer label down off the bezel/N
     for (int i = 0; i < 3; ++i) {
         // rangeRadiusDisplay is ALREADY in display units (converted at setup),
         // so this formats the number without re-converting.
         const float value = viewRadiusDisplay * ringFrac[i];   // the VIEW radius (zoom)
         String label = String(value, value < 10.0f ? 1 : 0);
         if (i == 0) label += rangeUnit; // unit on the outer ring only
-        backbuffer.drawString(label, CENTRE + 4, CENTRE - ringPx[i] + inset[i]);
+        backbuffer.drawString(label, CENTRE + ui::Px(4), CENTRE - ringPx[i] + inset[i]);
     }
 
     // compass rose at the bezel, rotated for window-up: each cardinal sits at
@@ -5801,12 +5803,12 @@ void AircraftManager::DrawRadarCircles(BandCanvas& backbuffer) const
     backbuffer.setTextColor(lgfx::color888(0, 150, 0));
     const struct { const char* c; int bearing; } cardinals[4] =
         { {"N", 0}, {"E", 90}, {"S", 180}, {"W", 270} };
-    const int labelR = CENTRE - 7;
+    const int labelR = CENTRE - ui::Px(7);
     for (const auto& p : cardinals) {
         const float a = radians((float)(p.bearing - radarUpDeg) - 90.0f);
         const int px = CENTRE + (int)lroundf(labelR * cosf(a));
         const int py = CENTRE + (int)lroundf(labelR * sinf(a));
-        backbuffer.drawString(p.c, px - (int)backbuffer.textWidth(p.c) / 2, py - 4);
+        backbuffer.drawString(p.c, px - (int)backbuffer.textWidth(p.c) / 2, py - ui::Px(4));
     }
 }
 
@@ -5817,7 +5819,7 @@ void AircraftManager::DrawAirports(BandCanvas& backbuffer) const
     // few hundred float compares, cheap even per band on the C3.
     const uint32_t MARK  = lgfx::color888(130, 130, 130);
     const uint32_t LABEL = lgfx::color888(100, 100, 100);
-    backbuffer.setTextSize(1);
+    backbuffer.setTextRole(1);
     backbuffer.setTextColor(LABEL);
 
     // Cull + draw one entry; shared between the two sources below.
@@ -5830,8 +5832,8 @@ void AircraftManager::DrawAirports(BandCanvas& backbuffer) const
         // so a name cannot drift onto a code. The same pixels as before: drawRect(x - 2, y - 2, 5, 5), the code at
         // (x + 5, y - 3).
         radarbox::Box mark, codeBox;
-        radarbox::Airport(x, y, (int)strlen(code), &mark, &codeBox);
-        backbuffer.drawRect(mark.x0, mark.y0, mark.x1 - mark.x0 + 1, mark.y1 - mark.y0 + 1, MARK);
+        radarbox::Airport(x, y, (int)strlen(code), &mark, &codeBox, ui::S);
+        backbuffer.strokeRect(mark.x0, mark.y0, mark.x1 - mark.x0 + 1, mark.y1 - mark.y0 + 1, MARK);
         backbuffer.drawString(code, codeBox.x0, codeBox.y0);
     };
 
@@ -6064,7 +6066,8 @@ int AircraftManager::LabelLayout(const TrackedAircraft& tracked, int x, int y,
                                  int* idxOut, int* xOut, int* yOut, int* wOut,
                                  int* slotOut, const labelcache::Entry** entryOut) const
 {
-    tft.setTextSize(1);
+    // Font0 at size S has Font0x S metrics -- the same box the sharp font is pinned to (UiScale.h).
+    tft.setTextSize(ui::S);
     struct Fields {   // the info fields as LabelCache.h reads them
         const AircraftManager& m;
         const TrackedAircraft& t;
@@ -6073,8 +6076,11 @@ int AircraftManager::LabelLayout(const TrackedAircraft& tracked, int x, int y,
         bool On(int i) const { return (size_t)i < m.infoFieldEnabled.size() && m.infoFieldEnabled[(size_t)i]; }
         String Format(int i) const { return AIRCRAFT_INFO_FIELDS[i].format(t); }
         int Width(const String& s) const { return (int)m.tft.textWidth(s); }
-        int LineHeight() const { return m.tft.fontHeight() + 1; }
-        int Chord(int rowY, int lineH) const { return ChordWidthPx(rowY, lineH); }
+        int LineHeight() const { return m.tft.fontHeight() + ui::S; }
+        int Chord(int rowY, int lineH) const {
+            return ChordWidthPx(rowY, lineH, SCREEN_SIZE, discgeom::DISC_TEXT_INSET_PX * ui::S);
+        }
+        int Scale() const { return ui::S; }
         int Half() const { return SCREEN_SIZE_DIV_2; }
         void MakeKey(labelcache::KeyBuf& k) const { LabelKey(t, k); }
     } const f{*this, tracked};
@@ -6092,7 +6098,7 @@ int AircraftManager::LabelLayout(const TrackedAircraft& tracked, int x, int y,
 
 void AircraftManager::DrawAircraftInfo(BandCanvas& backbuffer, int x, int y, const TrackedAircraft& tracked, float brightness) const
 {
-    backbuffer.setTextSize(1);
+    backbuffer.setTextRole(1);
     // fades with the rest of the contact; scaleColor's brightness floor keeps it legible
     backbuffer.setTextColor(scaleColor(lgfx::color888(0, 128, 0), brightness));
 
@@ -6118,8 +6124,8 @@ bool AircraftManager::AircraftLabelBox(const TrackedAircraft& tracked, int x, in
 
     // Built from the SAME placements the draw loop will use, including the clamp
     // -- so a label pushed right by the curve takes its collision box with it.
-    tft.setTextSize(1);
-    const int lineHeight = tft.fontHeight() + 1;
+    tft.setTextSize(ui::S);
+    const int lineHeight = tft.fontHeight() + ui::S;
     int x0 = lx[0], x1 = lx[0] + lw[0];
     for (int k = 1; k < n; ++k) {
         if (lx[k] < x0) x0 = lx[k];
@@ -6146,15 +6152,16 @@ void AircraftManager::DrawAircraftTriangle(BandCanvas& backbuffer, int x, int y,
     // rotorcraft: a hub with two crossed rotor blades. Non-directional, since
     // helicopters routinely hover and yaw independently of their ground track.
     if (cat == 8) {
-        backbuffer.drawLine(x - 5, y - 5, x + 5, y + 5, color);
-        backbuffer.drawLine(x - 5, y + 5, x + 5, y - 5, color);
-        backbuffer.fillCircle(x, y, 2, color);
+        const int r = ui::Px(5);
+        backbuffer.strokeLine(x - r, y - r, x + r, y + r, color);
+        backbuffer.strokeLine(x - r, y + r, x + r, y - r, color);
+        backbuffer.dot(x, y, ui::Px(2), color);
         return;
     }
 
     // lighter-than-air (balloon / airship): a simple ring, also non-directional.
     if (cat == 10) {
-        backbuffer.drawCircle(x, y, 4, color);
+        backbuffer.strokeCircle(x, y, ui::Px(4), color);
         return;
     }
 
@@ -6169,6 +6176,7 @@ void AircraftManager::DrawAircraftTriangle(BandCanvas& backbuffer, int x, int y,
 
     // a dart pointing along the heading: tip ahead of the point, base behind it
     auto dart = [&](float tip, float base, float halfWidth) {
+        if constexpr (ui::S != 1) { tip *= (float)ui::S; base *= (float)ui::S; halfWidth *= (float)ui::S; }
         const float tipX  = x + dx * tip,                 tipY  = y + dy * tip;
         const float leftX = x - dx * base + px * halfWidth, leftY = y - dy * base + py * halfWidth;
         const float rightX= x - dx * base - px * halfWidth, rightY= y - dy * base - py * halfWidth;
@@ -6186,7 +6194,8 @@ void AircraftManager::DrawAircraftTriangle(BandCanvas& backbuffer, int x, int y,
     const bool heavy = (cat == 4 || cat == 5 || cat == 6);
     if (heavy) {
         dart(8.0f, 4.0f, 2.5f);
-        backbuffer.drawLine(x + px * 4.0f, y + py * 4.0f, x - px * 4.0f, y - py * 4.0f, color);
+        const float w = 4.0f * (float)ui::S;
+        backbuffer.strokeLine(x + px * w, y + py * w, x - px * w, y - py * w, color);
         return;
     }
 
@@ -6198,21 +6207,21 @@ void AircraftManager::DrawEmergencyAlert(BandCanvas& backbuffer, int x, int y, c
 {
     // expanding, fading "ping" ring to draw the eye to the emergency
     const float phase = (millis() % 900) / 900.0f;   // 0..1, ~0.9s period
-    const int ringRadius = 4 + static_cast<int>(phase * 16.0f);
+    const int ringRadius = ui::Px(4 + static_cast<int>(phase * 16.0f));
     const uint8_t ringBrightness = static_cast<uint8_t>((1.0f - phase) * 255.0f);
-    backbuffer.drawCircle(x, y, ringRadius, lgfx::color888(ringBrightness, 0, 0));
+    backbuffer.strokeCircle(x, y, ringRadius, lgfx::color888(ringBrightness, 0, 0));
 
     // steady red marker
-    backbuffer.fillCircle(x, y, 3, lgfx::color888(255, 0, 0));
+    backbuffer.dot(x, y, ui::Px(3), lgfx::color888(255, 0, 0));
 
     // always-visible red label: squawk code + what it means
     const char* descriptor = "EMERG";
     if (tracked.state.squawk == "7500")      descriptor = "HIJACK";
     else if (tracked.state.squawk == "7600") descriptor = "NORDO";
 
-    backbuffer.setTextSize(1);
+    backbuffer.setTextRole(1);
     backbuffer.setTextColor(lgfx::color888(255, 0, 0));
-    backbuffer.drawString(tracked.state.squawk + " " + descriptor, x + 6, y - 10);
+    backbuffer.drawString(tracked.state.squawk + " " + descriptor, x + ui::Px(6), y - ui::Px(10));
 }
 
 void AircraftManager::DrawOverheadAlert(BandCanvas& backbuffer, int x, int y) const
@@ -6220,14 +6229,14 @@ void AircraftManager::DrawOverheadAlert(BandCanvas& backbuffer, int x, int y) co
     // expanding, fading cyan "ping" plus a steady "LOOK UP" label, to pull your
     // eye to the sky as the contact passes near-overhead
     const float phase = (millis() % 1200) / 1200.0f;            // 0..1, ~1.2s period
-    const int ringRadius = 6 + static_cast<int>(phase * 18.0f);
+    const int ringRadius = ui::Px(6 + static_cast<int>(phase * 18.0f));
     const uint8_t b = static_cast<uint8_t>((1.0f - phase) * 255.0f);
-    backbuffer.drawCircle(x, y, ringRadius, lgfx::color888(0, b, b));
+    backbuffer.strokeCircle(x, y, ringRadius, lgfx::color888(0, b, b));
 
-    backbuffer.setTextSize(1);
+    backbuffer.setTextRole(1);
     backbuffer.setTextColor(lgfx::color888(0, 255, 255));
     const char* label = "LOOK UP";
-    backbuffer.drawString(label, x - (int)backbuffer.textWidth(label) / 2, y - 18);
+    backbuffer.drawString(label, x - (int)backbuffer.textWidth(label) / 2, y - ui::Px(18));
 }
 
 // Visual-alert flash burst timing: three ~160 ms pulses on a 500 ms period
@@ -10107,7 +10116,7 @@ void AircraftManager::DrawAircraftTrail(BandCanvas& backbuffer, const TrackedAir
             // doesn't vanish. brightness scales the whole trail with the blip so
             // the contact fades as a unit when paint-and-fade is on.
             const uint8_t g = static_cast<uint8_t>((40 + (180 * i) / n) * brightness);
-            backbuffer.drawLine(prevX, prevY, x, y, lgfx::color888(0, g, 0));
+            backbuffer.strokeLine(prevX, prevY, x, y, lgfx::color888(0, g, 0));
         }
 
         prevX = x;
@@ -10117,7 +10126,7 @@ void AircraftManager::DrawAircraftTrail(BandCanvas& backbuffer, const TrackedAir
 
     // connect the most recent sample to the live aircraft position so the trail
     // stays attached to the marker between samples
-    backbuffer.drawLine(prevX, prevY, headX, headY, lgfx::color888(0, (uint8_t)(220 * brightness), 0));
+    backbuffer.strokeLine(prevX, prevY, headX, headY, lgfx::color888(0, (uint8_t)(220 * brightness), 0));
 }
 
 void AircraftManager::HandleTouch()

@@ -27,6 +27,7 @@
 #include <cstring>
 #include <new>
 #include <type_traits>
+#include <utility>
 
 #include "LabelLines.h"
 
@@ -104,6 +105,16 @@ inline void Decide(const F& f, int count, const char** keys, bool* willDraw)
 }
 
 // TODAY's layout, unchanged (AircraftManager::LabelLayout before P6): the bench's OLD path, and the cache's fallback.
+// The sharp layer's scale for an F (include/UiScale.h): F::Scale() when it has one, else 1 -- so an F written before
+// the layer (the host tests' fakes) lays out exactly as it did.
+template <class F, class = void> struct HasScale : std::false_type {};
+template <class F> struct HasScale<F, std::void_t<decltype(std::declval<const F&>().Scale())>> : std::true_type {};
+template <class F> inline int ScaleOf(const F& f)
+{
+    if constexpr (HasScale<F>::value) return f.Scale();
+    else return 1;
+}
+
 template <class F>
 inline int LayoutToday(const F& f, int x, int y, int* idxOut, int* xOut, int* yOut, int* wOut)
 {
@@ -121,14 +132,14 @@ inline int LayoutToday(const F& f, int x, int y, int* idxOut, int* xOut, int* yO
     int placed = 0;
     for (int k = 0; k < n; ++k) {
         const auto text = f.Format(chosen[k]);
-        const int rowY = y + 5 + lineHeight * k;
+        const int rowY = y + 5 * ScaleOf(f) + lineHeight * k;
         const int avail = f.Chord(rowY, lineHeight);
         if (avail <= 0) continue;                       // row is off the glass entirely
         const int w = f.Width(text);
         if (w > avail) continue;                        // cannot fit at this height
         const int xMin = f.Half() - avail / 2;
         const int xMax = f.Half() + avail / 2;
-        int lx = x + 5;
+        int lx = x + 5 * ScaleOf(f);
         if (lx < xMin) lx = xMin;
         if (lx + w > xMax) lx = xMax - w;
         idxOut[placed] = chosen[k];
@@ -194,14 +205,14 @@ inline int PlaceCached(const F& f, const Entry& e, int x, int y, int* idxOut, in
     const int lineHeight = f.LineHeight();
     int placed = 0;
     for (int k = 0; k < e.n; ++k) {
-        const int rowY = y + 5 + lineHeight * k;
+        const int rowY = y + 5 * ScaleOf(f) + lineHeight * k;
         const int avail = f.Chord(rowY, lineHeight);
         if (avail <= 0) continue;
         const int w = e.width[k];
         if (w > avail) continue;
         const int xMin = f.Half() - avail / 2;
         const int xMax = f.Half() + avail / 2;
-        int lx = x + 5;
+        int lx = x + 5 * ScaleOf(f);
         if (lx < xMin) lx = xMin;
         if (lx + w > xMax) lx = xMax - w;
         idxOut[placed]  = e.idx[k];
