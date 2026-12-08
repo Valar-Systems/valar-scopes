@@ -13,7 +13,13 @@
 // stack and x + 11 / y - 3 / y + 6, and Font0 at size 1 (6 px a character, 8 px high). A transcription is the weaker
 // form; the host-render pictures (REG-BADGE-128 P rows) are the check on the firmware's own drawing.
 //
-// -DBADGE_TEST_SABOTAGE: the test uses today's placement instead of badgeplace::Place, and must then FAIL (row SR).
+// THE PAIRS (REG-BADGE-128 Correction 3). An aircraft can carry both groups; DrawRadar places them AS ONE
+// (badgeplace::PlaceAll), so moving one never lands it on the other. Every LEFT x RIGHT pair is placed jointly and
+// graded the same way (S1p-S3p), and the two groups' badges must not overlap (S5). S5's control is the same overlap
+// counter over the groups placed one at a time (badgeplace::Place, called directly), which did overlap (S5c).
+//
+// -DBADGE_TEST_SABOTAGE: the test uses today's placement instead of badgeplace::Place and badgeplace::PlaceAll, and
+// must then FAIL (row SR).
 //
 // Exit: 0 every property holds and every control is non-vacuous; 1 a property failed.
 
@@ -86,6 +92,71 @@ Placement PlaceHere(const Box& box, int ax)
 #endif
 }
 
+Placement PlaceAllHere(const Box* boxes, int n, int ax)
+{
+#ifdef BADGE_TEST_SABOTAGE
+    (void)boxes; (void)n; (void)ax;
+    return Placement{ false, 0, 0 };
+#else
+    return badgeplace::PlaceAll(boxes, n, ax, CF, RF, INSET);
+#endif
+}
+
+struct PairTally {
+    long pastFix = 0, pastToday = 0, bothFit = 0, notBothFit = 0, idViolations = 0;
+    long mirrorCases = 0, mirrorViolations = 0, todayClear = 0, overlapJoint = 0, overlapPerGroup = 0;
+    long movedForOther = 0, groupOutside = 0;
+};
+
+// Grade one LEFT x RIGHT pair at one position: placed jointly, as DrawRadar places them.
+void GradePair(const Group& L, const Group& R, int ax, PairTally& t)
+{
+    const Box boxes[2] = { L.box, R.box };
+    const Placement p = PlaceAllHere(boxes, 2, ax);
+    const Group* g[2] = { &L, &R };
+    Box placed[2][3];
+    long fpx = 0, tpx = 0;
+    for (int s = 0; s < 2; ++s) {
+        const Box gb = badgeplace::Apply(p, g[s]->box, ax);
+        for (int i = 0; i < g[s]->n; ++i) {
+            placed[s][i] = badgeplace::Apply(p, g[s]->badge[i], ax);
+            fpx += PixelsBeyond(placed[s][i], RD);
+            tpx += PixelsBeyond(g[s]->badge[i], RD);
+            const Box& b = placed[s][i];
+            if (b.x0 < gb.x0 || b.x1 > gb.x1 || b.y0 < gb.y0 || b.y1 > gb.y1) ++t.groupOutside;
+        }
+    }
+    if (fpx) ++t.pastFix;
+    if (tpx) ++t.pastToday;
+    const bool fitL = FitsHere(L.box), fitR = FitsHere(R.box);
+    if (fitL && fitR) {
+        ++t.bothFit;
+        if (!Same(p, false, 0, 0)) ++t.idViolations;
+    } else {
+        ++t.notBothFit;
+        if (FitsHere(MirrorHere(L.box, ax)) && FitsHere(MirrorHere(R.box, ax))) {
+            ++t.mirrorCases;
+            if (!Same(p, true, 0, 0)) ++t.mirrorViolations;
+        }
+        if (!Same(p, false, 0, 0) && (fitL || fitR)) ++t.movedForOther;
+    }
+    // S5: wherever today's badges are clear of each other, the placed ones are too. S5c: the same counter over the
+    // groups placed one at a time (badgeplace::Place directly, never through the sabotage seam).
+    const Placement pl = badgeplace::Place(L.box, ax, CF, RF, INSET), pr = badgeplace::Place(R.box, ax, CF, RF, INSET);
+    bool today = false, joint = false, perGroup = false;
+    for (int i = 0; i < L.n; ++i)
+        for (int j = 0; j < R.n; ++j) {
+            if (Overlap(L.badge[i], R.badge[j])) today = true;
+            if (Overlap(placed[0][i], placed[1][j])) joint = true;
+            if (Overlap(badgeplace::Apply(pl, L.badge[i], ax), badgeplace::Apply(pr, R.badge[j], ax))) perGroup = true;
+        }
+    if (!today) {
+        ++t.todayClear;
+        if (joint) ++t.overlapJoint;
+        if (perGroup) ++t.overlapPerGroup;
+    }
+}
+
 struct Tally {
     long fixCases = 0, fixPx = 0, todayCases = 0, todayPx = 0;
     long fitting = 0, notFitting = 0, idViolations = 0;
@@ -133,6 +204,7 @@ int main()
     const int NC = (int)(sizeof configs / sizeof configs[0]);
     Tally tally[NC];
     long positions = 0, pairOverlapFix = 0, pairOverlapToday = 0, pairs = 0;
+    PairTally pt;
 
     for (int ay = 0; ay < SCREEN; ++ay)
         for (int ax = 0; ax < SCREEN; ++ax) {
@@ -158,6 +230,7 @@ int main()
                         }
                     pairOverlapFix += fix;
                     pairOverlapToday += today;
+                    GradePair(groups[l], groups[r], ax, pt);
                 }
         }
 
@@ -188,6 +261,21 @@ int main()
     if (anyMirror == 0) { printf("FAIL S3: vacuous (no mirror case anywhere)\n"); fail = 1; }
     printf("  S4 LEFT x RIGHT pairs: %ld; badges overlapping each other: fix %ld, today %ld (descriptive)\n",
            pairs, pairOverlapFix, pairOverlapToday);
+    printf("  S1p pairs placed as one, past the edge: %ld cases | S1pc today: %ld cases\n", pt.pastFix, pt.pastToday);
+    printf("  S2p both fit %ld / not both %ld, identity violations %ld | S3p both mirrors fit %ld, violations %ld\n",
+           pt.bothFit, pt.notBothFit, pt.idViolations, pt.mirrorCases, pt.mirrorViolations);
+    printf("  S5 LEFT x RIGHT overlaps, placed as one: %ld (of %ld pairs clear today) | S5c control, placed one at a "
+           "time: %ld | S5d a fitting group moved for the other: %ld (descriptive) | outside own group %ld\n",
+           pt.overlapJoint, pt.todayClear, pt.overlapPerGroup, pt.movedForOther, pt.groupOutside);
+    if (pt.pastFix != 0) { printf("FAIL S1p: %ld pairs past the edge\n", pt.pastFix); fail = 1; }
+    if (pt.pastToday == 0) { printf("FAIL S1pc: the control found nothing -- the counter is blind\n"); fail = 1; }
+    if (pt.idViolations != 0) { printf("FAIL S2p: %ld fitting pairs moved\n", pt.idViolations); fail = 1; }
+    if (pt.bothFit == 0 || pt.notBothFit == 0) { printf("FAIL S2p: vacuous (both fit %ld, not %ld)\n", pt.bothFit, pt.notBothFit); fail = 1; }
+    if (pt.mirrorViolations != 0) { printf("FAIL S3p: %ld pairs not mirrored\n", pt.mirrorViolations); fail = 1; }
+    if (pt.mirrorCases == 0) { printf("FAIL S3p: vacuous (no pair whose mirrors both fit)\n"); fail = 1; }
+    if (pt.overlapJoint != 0) { printf("FAIL S5: %ld pairs overlap\n", pt.overlapJoint); fail = 1; }
+    if (pt.overlapPerGroup == 0) { printf("FAIL S5c: the control found no overlap -- the counter is blind\n"); fail = 1; }
+    if (pt.groupOutside != 0) { printf("FAIL pairs: %ld badges outside their group's box\n", pt.groupOutside); fail = 1; }
     printf("%s\n", fail ? "badge sweep: FAIL" : "badge sweep: PASS");
     return fail;
 }
