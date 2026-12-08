@@ -42,6 +42,11 @@ SIZE2 = "    c.setTextSize(2);\n    box = stalelook::BannerBox("
 ASKS = "    return stalelook::Blip(sweepHidden, PaintAndFadeActive(),"
 FLOOR = "        constexpr float floor = stalelook::kPaintFloor;\n"
 BELOW = "            belowY = strip.y + strip.h + STALE_STRIP_GAP;\n"
+PROJECT = "    if (!h.on) return nowMs - fixMs;\n"
+LATCH = "    if (!h.on) { h.on = true; h.atMs = nowMs; }\n"
+RELEASE = "    if (!sweepHidden) { h.on = false; return; }\n"
+STEP = "    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);\n"
+CLOCK = "        float localElapsed = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;\n"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
 # W ids for the wiring check)
@@ -68,11 +73,20 @@ PLANTS = [
     ("S-FLOOR a second 0.30", TRACKED, [(FLOOR, "        constexpr float floor = 0.30f;\n")], "wired", {"W3"}),
     ("S-BELOW the strip is not asked", SOURCE, [(BELOW, "            belowY = 0; (void)strip;\n")], "wired", {"W7"}),
     ("S-LITERAL the steady value typed in", HEADER, [(DERIVED, "constexpr float kSteady = 0.65f;\n")], "wired", {"W3"}),
+    ("S-HOLDLESS the projection ignores the hold", HEADER, [(PROJECT, "    (void)h; return nowMs - fixMs;\n")],
+     "test", {"H1", "H4", "H5"}),
+    ("S-RELATCH the hold re-latches every stopped frame", HEADER, [(LATCH, "    h.on = true; h.atMs = nowMs;\n")],
+     "test", {"H1", "H4"}),
+    ("S-STUCK fresh data does not release the hold", HEADER, [(RELEASE, "    if (!sweepHidden) return;\n")],
+     "test", {"H3"}),
+    ("S-UNSTEPPED Update never steps the hold", SOURCE, [(STEP, "")], "wired", {"W9"}),
+    ("S-LIVECLOCK the position reads the live clock", TRACKED,
+     [(CLOCK, "        float localElapsed = (millis() - lastSeen) / 1000.0f;\n")], "wired", {"W8"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 8
+TEST_COUNT = 15
 WIRED_READS = (SOURCE, TRACKED, HEADER)
 
 
@@ -91,7 +105,7 @@ def deps(rel, seen=None):
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+(G\d+[a-z]?)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([GH]\d+[a-z]?)\s", output, re.M)}
 
 
 def wired_red(output):

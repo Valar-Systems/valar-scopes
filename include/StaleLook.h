@@ -1,6 +1,6 @@
 #pragma once
 
-// WHAT OLD DATA LOOKS LIKE (the owner, 2026-12-08 21:13Z and 21:17Z; REG_STALEGLOW). Two rules live here, once:
+// WHAT OLD DATA LOOKS LIKE (the owner, 2026-12-08 21:13Z, 21:17Z and 22:48Z; REG_STALEGLOW). Three rules live here, once:
 //
 // 1. THE BRIGHTNESS. On live data a contact's brightness falls from 1.0 at the beam's pass to kPaintFloor one sweep
 //    period later (TrackedAircraft::PaintBrightness), so it lights up as the beam crosses it. Once the data is old the
@@ -14,6 +14,14 @@
 //    box. BannerBox() is the ONE computation of that box: what DrawStaleIndicator fills and outlines is what the badge
 //    placement keeps tags out of (b7's condition (a): two computations of one rect is a second path). It takes the
 //    canvas's own text metrics and padding, so on a panel that scales the UI the box is in that panel's own pixels.
+//
+// 3. THE HOLD. "From the moment the sweep stops, aircraft hold their place until fresh data arrives. Before that they
+//    keep moving as now." A contact is drawn where its last fix projects to (TrackedAircraft::PredictPosition), and
+//    ProjectMs() is how far past the fix. Live, that is now minus the fix, exactly as before. StepHold() latches the
+//    time of the first frame the sweep is hidden; from that frame every contact is projected only to that time, so
+//    the whole picture holds still, and the first frame the sweep is not hidden releases it. A fix that merged AFTER
+//    the hold began (data that arrived but is still too old to bring the sweep back) is drawn at the fix: nothing is
+//    projected past the stop. One hold for the whole sky, so every screen that draws or hit-tests a contact agrees.
 //
 // Header-only, including only DiscGeometry.h (itself pure), so test/host/test_stale_look.cpp compiles it as is.
 
@@ -56,6 +64,28 @@ inline Rect BannerBox(int textW, int textH, int padX, int padY, int belowY, int 
         if (discgeom::ChordWidthPx(y, h, screenSize) >= w) { top = y; break; }
     if (top < 0) top = from > c - h / 2 ? from : c - h / 2;
     return Rect{ c - w / 2, top, w, h };
+}
+
+// The hold (rule 3). on: the sweep is hidden this frame and was on the frame that latched atMs.
+struct Hold {
+    bool on = false;
+    unsigned long atMs = 0;   // millis() on the first frame the sweep was hidden
+};
+
+// Once a frame, on the loop task, before anything reads a position. sweepHidden: the frame's SweepSuppressed().
+inline void StepHold(Hold& h, bool sweepHidden, unsigned long nowMs)
+{
+    if (!sweepHidden) { h.on = false; return; }
+    if (!h.on) { h.on = true; h.atMs = nowMs; }
+}
+
+// How far past its fix, in ms, a contact is drawn this frame. fixMs: the contact's lastSeen. The differences are taken
+// in unsigned arithmetic, as millis() wraps.
+inline unsigned long ProjectMs(const Hold& h, unsigned long nowMs, unsigned long fixMs)
+{
+    if (!h.on) return nowMs - fixMs;
+    const long toStop = (long)(h.atMs - fixMs);
+    return toStop > 0 ? (unsigned long)toStop : 0UL;   // a fix newer than the stop is drawn at the fix
 }
 
 }  // namespace stalelook

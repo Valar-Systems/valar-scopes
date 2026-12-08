@@ -1438,8 +1438,8 @@ fi
 note_block $? "DayNight SY: no product symbol in include/DayNight.h"
 
 # What old data looks like (include/StaleLook.h; registration REG_STALEGLOW): while the sweep is hidden the contacts
-# hold one steady brightness instead of pulsing to an unseen beam, and the stale banner is painted last on its own box,
-# clear of the touch strip. The rule (G rows) and its wiring into AircraftManager (W rows).
+# hold one steady brightness instead of pulsing to an unseen beam and hold their place (the hold, H rows), and the stale
+# banner is painted last on its own box, clear of the touch strip. The rules (G, H rows) and their wiring (W rows).
 # Its plants: python -I test/host/sabotage_stale_look.py
 echo
 echo "== what old data looks like: steady brightness, the banner's box (StaleLook.h) =="

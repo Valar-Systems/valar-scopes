@@ -8,6 +8,11 @@
 //   G3   the banner's box over every string the banner can show, with and without the touch strip: on the glass by
 //        the disc's text rule, and overlapping the strip by 0 px. CONTROL G3c: placed as if the strip were absent
 //        while it shows, the same sweep finds an overlap (> 0), so the overlap count can see one
+//   H0   before the sweep stops, every contact's projection is now minus its fix, as before the hold existed
+//   H1   THE HOLD: across every stopped frame each contact is drawn at one place, the one of the first stopped frame.
+//        CONTROL H1c: before the stop every frame moves every contact, so the distinct count can see motion
+//   H2   the hold latches on the first stopped frame;  H3  the first fresh frame releases it
+//   H4   a fix merged while still stopped is drawn at the fix;  H5  the arithmetic survives millis()'s wrap
 //
 // The fade is TRANSCRIBED here from TrackedAircraft::PaintBrightness (1.0 at the pass, falling linearly to the floor
 // over one period), with the floor read from StaleLook.h -- the one place TrackedAircraft reads it too. The real
@@ -15,6 +20,7 @@
 // Text metrics are Font0's (glcdfont: 6 px advance, 8 px line, times the text size), as the strip test fakes them.
 #include "../../include/StaleLook.h"
 #include "../../include/TouchWedgeCap.h"
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -127,6 +133,67 @@ int main()
     ck(cases == 2 * (int)texts.size() && offGlass == 0, "G3 every banner box is on the glass");
     ck(overlapPx == 0, "G3 no banner box overlaps the touch strip");
     ck(controlPx > 0, "G3c CONTROL: ignoring the strip does overlap it (0 = the overlap count is blind)");
+
+    // ---- H: THE HOLD (rule 3). Frames every FRAME_MS; the sweep is hidden over [STOP_MS, BACK_MS), as the host
+    // render's timeline has it; three contacts whose fixes all predate the stop.
+    const unsigned long STOP_MS = 100200, BACK_MS = 150200, FIRST_MS = 30000, LAST_MS = 152000;
+    const unsigned long fix[3] = { 25000, 27500, 30000 };
+    stalelook::Hold hold;
+    std::set<unsigned long> liveP[3], heldP[3];
+    unsigned long liveFrames = 0, heldFrames = 0, changedBefore = 0, latchedAt = 0, backP[3] = { 0, 0, 0 };
+    bool latched = false, backOn = true;
+    for (unsigned long now = FIRST_MS; now <= LAST_MS; now += FRAME_MS) {
+        const bool hidden = now >= STOP_MS && now < BACK_MS;
+        stalelook::StepHold(hold, hidden, now);
+        if (hidden && !latched) { latched = true; latchedAt = hold.atMs; }
+        if (now < STOP_MS) ++liveFrames;
+        if (hidden) ++heldFrames;
+        if (now == BACK_MS) backOn = hold.on;
+        for (int k = 0; k < 3; ++k) {
+            const unsigned long p = stalelook::ProjectMs(hold, now, fix[k]);
+            if (now < STOP_MS) { liveP[k].insert(p); if (p != now - fix[k]) ++changedBefore; }
+            if (hidden) heldP[k].insert(p);
+            if (now == BACK_MS) backP[k] = p;
+        }
+    }
+    std::printf("  H0  before the stop: %lu frames x 3 contacts, projections not now-minus-fix: %lu\n", liveFrames,
+                changedBefore);
+    std::printf("  H1  stopped frames %lu: distinct projections per contact %u / %u / %u (held at %lu / %lu / %lu ms)\n",
+                heldFrames, (unsigned)heldP[0].size(), (unsigned)heldP[1].size(), (unsigned)heldP[2].size(),
+                heldP[0].empty() ? 0UL : *heldP[0].begin(), heldP[1].empty() ? 0UL : *heldP[1].begin(),
+                heldP[2].empty() ? 0UL : *heldP[2].begin());
+    std::printf("  H1c CONTROL before the stop: distinct per contact %u / %u / %u of %lu frames\n",
+                (unsigned)liveP[0].size(), (unsigned)liveP[1].size(), (unsigned)liveP[2].size(), liveFrames);
+    std::printf("  H2  the hold latched at %lu ms (the first stopped frame is %lu)\n", latchedAt, STOP_MS);
+    std::printf("  H3  first fresh frame %lu: hold %s, projections %lu / %lu / %lu\n", BACK_MS, backOn ? "ON" : "off",
+                backP[0], backP[1], backP[2]);
+    ck(changedBefore == 0, "H0 before the stop every projection is now minus the fix, as before");
+    bool heldOne = heldFrames > 1;
+    for (int k = 0; k < 3; ++k) heldOne = heldOne && heldP[k].size() == 1 && *heldP[k].begin() == STOP_MS - fix[k];
+    ck(heldOne, "H1 every stopped frame draws each contact at one place: its projection on the first stopped frame");
+    bool liveMoves = liveFrames > 1;
+    for (int k = 0; k < 3; ++k) liveMoves = liveMoves && liveP[k].size() == liveFrames;
+    ck(liveMoves, "H1c CONTROL: before the stop every frame moves every contact (1 = the simulation is blind)");
+    ck(latchedAt == STOP_MS, "H2 the hold latches on the first stopped frame, not before or after");
+    ck(!backOn && backP[0] == BACK_MS - fix[0] && backP[1] == BACK_MS - fix[1] && backP[2] == BACK_MS - fix[2],
+       "H3 the first fresh frame releases the hold: projections are now minus the fix again");
+
+    // H4: a fix merged while the sweep is still hidden is drawn at the fix, and stays there while it is hidden.
+    stalelook::Hold h4;
+    stalelook::StepHold(h4, true, STOP_MS);
+    stalelook::StepHold(h4, true, 120000);
+    const unsigned long p4a = stalelook::ProjectMs(h4, 125000, 120000);
+    stalelook::StepHold(h4, true, 140000);
+    const unsigned long p4b = stalelook::ProjectMs(h4, 140000, 120000);
+    std::printf("  H4  a fix at 120000 ms inside a hold from %lu: projections %lu, %lu\n", STOP_MS, p4a, p4b);
+    ck(p4a == 0 && p4b == 0, "H4 a fix newer than the stop is drawn at the fix, nothing projected past the stop");
+
+    // H5: across millis()'s wrap. The fix is 0x1000 ms before the wrap and the stop 0x800 ms after it.
+    stalelook::Hold h5;
+    stalelook::StepHold(h5, true, 0x800UL);
+    const unsigned long p5 = stalelook::ProjectMs(h5, 0x2000UL, ULONG_MAX - 0xFFFUL);
+    std::printf("  H5  across the wrap: %lu ms (want %lu)\n", p5, 0x1800UL);
+    ck(p5 == 0x1800UL, "H5 the hold's arithmetic survives millis()'s wrap");
 
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

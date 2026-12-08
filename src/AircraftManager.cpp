@@ -1672,6 +1672,10 @@ void AircraftManager::Update()
     PollCardBench();
 #endif
 
+    // THE HOLD (include/StaleLook.h, rule 3): before the sweep advances and before anything below reads a position, so
+    // every reader this frame -- the sweep's paint, the merge's blend, the radar, the list, a tap -- sees one sky.
+    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);
+
     // advance the radar sweep + paint the contacts it crossed this frame, before
     // any early-return below, so the beam keeps turning even while a card is open
     AdvanceSweep();

@@ -28,6 +28,11 @@ struct TrackedAircraft {
     // this exact value so the two can never disagree.
     static constexpr float MAX_DR_SECONDS = 600.0f;
 
+    // THE HOLD (include/StaleLook.h, rule 3): one for the whole sky, stepped once a frame by AircraftManager::Update.
+    // Static, because PredictPosition is reached through GetDisplayPosition from every screen that draws or hit-tests
+    // a contact, and all of them must see the same held picture.
+    static inline stalelook::Hold skyHold;
+
     enum class MetadataState : uint8_t { NotFetched, Fetching, Fetched };
     MetadataState metadataState = MetadataState::NotFetched;
     // A transient lookup failure returns the aircraft to NotFetched; without a
@@ -314,7 +319,8 @@ struct TrackedAircraft {
         if (state.timePosition > 0 && state.lastContact > 0)
             dataAgeOnArrival = (float)(state.lastContact - state.timePosition);
 
-        float localElapsed = (millis() - lastSeen) / 1000.0f;
+        // Live: now minus the fix, as always. While the sweep is stopped: only to the frame it stopped (the hold).
+        float localElapsed = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;
         float dt = localElapsed + dataAgeOnArrival;
 
         // Cap the dead-reckoning horizon. Between polls dt is a few seconds (up to

@@ -17,6 +17,12 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
       exactly once in AircraftManager.cpp, inside StaleBanner.
   W6  larger text: StaleBanner sets text size 2 before it measures the box.
   W7  clear of the touch strip: StaleBanner asks touchCap.Box and passes the strip's bottom to BannerBox.
+  W8  the hold reaches the position: TrackedAircraft declares one static stalelook::Hold skyHold, and PredictPosition
+      takes its elapsed time from stalelook::ProjectMs(skyHold, millis(), lastSeen), with no millis() - lastSeen of
+      its own.
+  W9  the hold is stepped once a frame, by the sweep's own test: AircraftManager.cpp calls stalelook::StepHold exactly
+      once, inside Update, as StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now), before Update's
+      AdvanceSweep() and before its ConsumeFetchResult().
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
 so an extractor that reads nothing cannot pass by finding nothing.
@@ -155,13 +161,39 @@ def main():
     w7 = ("touchCap.Box(c," in banner and "belowY = strip.y + strip.h + STALE_STRIP_GAP;" in banner
           and re.search(r"BannerBox\([^;]*\bbelowY\b", banner) is not None)
 
+    pp_at = ta.find("std::pair<float, float> PredictPosition() const {")
+    pp = ""
+    if pp_at >= 0:
+        depth, k0 = 0, ta.find("{", pp_at)
+        for k in range(k0, len(ta)):
+            if ta[k] == "{":
+                depth += 1
+            elif ta[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    pp = ta[k0:k + 1]
+                    break
+    w8 = (ta.count("static inline stalelook::Hold skyHold;") == 1
+          and pp.count("stalelook::ProjectMs(skyHold, millis(), lastSeen)") == 1
+          and re.search(r"millis\(\)\s*-\s*lastSeen", pp) is None)
+
+    upd = body(am, "Update")
+    step = "stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);"
+    w9 = False
+    if upd is not None:
+        s_at, a_at, c_at = upd.find(step), upd.find("AdvanceSweep();"), upd.find("ConsumeFetchResult();")
+        w9 = (am.count("stalelook::StepHold(") == 1 and upd.count(step) == 1
+              and 0 <= s_at < a_at and s_at < c_at)
+
     rows = (("W1 the banner is painted last on the radar, before only the touch strip", w1),
             ("W2 one test hides the sweep and stops the pulse", w2),
             ("W3 one floor, and no literal steady value", w3),
             ("W4 the banner fills its box before its text", w4),
             ("W5 one rect for the drawn box", w5),
             ("W6 the banner measures at text size 2", w6),
-            ("W7 the banner sits below the touch strip", w7))
+            ("W7 the banner sits below the touch strip", w7),
+            ("W8 the hold reaches every drawn position", w8),
+            ("W9 the hold is stepped once a frame by the sweep's own test", w9))
     for name, ok in rows:
         print(f"{name}: {ok}")
     return 0 if all(ok for _, ok in rows) else 1
