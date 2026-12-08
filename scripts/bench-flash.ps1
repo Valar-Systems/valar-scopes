@@ -42,6 +42,8 @@
 #                  missileer-photo  E7:94  Missileer photo     YKUSH port 1: any firmware
 #                  weatherscope     6E:64  Weatherscope bench  YKUSH port 2: any firmware
 #                  blipscope-bench  E2:08  Blipscope bench     YKUSH port 3: any firmware
+#                  pro21b           BC:A0  Blipscope 2.1B      own USB port: blipscope-pro-s3-21* envs only
+#                  pro28c           AA:D0  Blipscope 2.8C      own USB port: blipscope-pro-s3-28c* envs only
 #                (the three YKUSH boards: the owner, 2026-11-22; a reservation first, every
 #                flash and switch logged). A board outside this table is never touched; the
 #                closed set refuses it.
@@ -67,7 +69,7 @@
 # script written to close a second-path defect is not a trade worth making.
 param(
     [Parameter(Mandatory=$true)][string]$PioEnv,
-    [Parameter(Mandatory=$true)][ValidateSet('missileer','missileer-photo','weatherscope','blipscope-bench')][string]$Board,
+    [Parameter(Mandatory=$true)][ValidateSet('missileer','missileer-photo','weatherscope','blipscope-bench','pro21b','pro28c')][string]$Board,
     [Parameter(Mandatory=$true)][string]$Label,
     [Parameter(Mandatory=$true)][string]$By,
     [switch]$DanielApproved,
@@ -97,6 +99,13 @@ function Say($t) { Write-Host "[bench-flash] $t" }
 # So the rules left are the closed -Board set and the reservation (0b, exit 6). A board outside
 # the table is never touched; the closed set refuses it at parameter binding, before this script
 # runs a line. -DanielApproved is accepted and ignored, so an older command line still runs.
+# The 2.1B and 2.8C bench boards (pro21b BC:A0, pro28c AA:D0; the owner's 2.1/2.8 plan, 2026-12-07): each takes
+# only its own size's envs. One-way: the YKUSH boards keep "any firmware" (the owner, 2026-11-22).
+$ownEnv = @{ 'pro21b' = 'blipscope-pro-s3-21*'; 'pro28c' = 'blipscope-pro-s3-28c*' }
+if ($ownEnv.ContainsKey($Board) -and -not ($PioEnv -like $ownEnv[$Board])) {
+    Say "REFUSING: the $Board board takes only $($ownEnv[$Board]) envs (CLAUDE.md, Bench boards)."
+    exit 4
+}
 if ($RulesOnly) {
     Say "RULES OK: $Board may take $PioEnv (the owner's rule of 2026-11-22); a reservation is still required."
     exit 0

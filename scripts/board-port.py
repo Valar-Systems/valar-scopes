@@ -16,11 +16,14 @@ Both are matched after removing the colons.
 
 THE SET IS CLOSED (2026-11-22). BOARDS below is every board a command here may name; a board outside
 it is never touched, and the selftest compares the table whole against bench-flash.ps1 and CLAUDE.md.
+REOPENED DELIBERATELY BY TWO ROWS (2026-12-07): `pro21b` (BC:A0, the 2.1B) and `pro28c` (AA:D0, the 2.8C), for the
+owner's 2.1/2.8 plan. Closed again at six.
 
 FOUR BOARDS, TWO OF EACH PRODUCT (Daniel, 2026-10-12). Two Blipscope units and two
 Missileer units sit on the bench, so a product name is not an identity either: COM16
 was taken for the bench Missileer that day and was E7:94, the photo unit. The
 name below is what a command says; the serial is what it is checked against.
+Since 2026-12-07 also one bench unit each of the 2.1B and the 2.8C.
 
 Usage:
     python scripts/board-port.py missileer            # print its current port
@@ -84,6 +87,11 @@ BOARDS = {
                         'YKUSH port 2: any firmware, flash, power cycle; reserve first, log each (the owner, 2026-11-22)'),
     'blipscope-bench': ('E2:08', 'Blipscope', 'bench',
                         'YKUSH port 3: any firmware, flash, power cycle; reserve first, log each (the owner, 2026-11-22)'),
+    'pro21b':          ('BC:A0', 'Blipscope', '2.1B bench',
+                        "own USB port, off the YKUSH hub: `blipscope-pro-s3-21*` envs only; the 2.1/2.8 bring-up's "
+                        "board (the owner's plan B, 2026-12-07); reserve first, log every flash"),
+    'pro28c':          ('AA:D0', 'Blipscope', '2.8C bench',
+                        'own USB port, off the YKUSH hub: `blipscope-pro-s3-28c*` envs only; the same, for the 2.8C'),
 }
 # Two names on one label would let a rule written for one board reach the other.
 assert len({b[0] for b in BOARDS.values()}) == len(BOARDS), 'a label is registered twice'
@@ -91,8 +99,8 @@ assert len({b[0] for b in BOARDS.values()}) == len(BOARDS), 'a label is register
 # up here and refuses one that is not a row (exit 2), and bench-flash.ps1's -Board set refuses it
 # at parameter binding. So the table is compared WHOLE, never searched for a name it must not
 # hold: a row added here, or there, without the other is a failure, whatever it is called.
-KNOWN_BOARDS = frozenset({'missileer', 'missileer-photo', 'weatherscope', 'blipscope-bench'})
-KNOWN_LABELS = frozenset({'E9:D8', 'E7:94', '6E:64', 'E2:08'})
+KNOWN_BOARDS = frozenset({'missileer', 'missileer-photo', 'weatherscope', 'blipscope-bench', 'pro21b', 'pro28c'})
+KNOWN_LABELS = frozenset({'E9:D8', 'E7:94', '6E:64', 'E2:08', 'BC:A0', 'AA:D0'})
 assert set(BOARDS) == KNOWN_BOARDS, 'BOARDS is not exactly the known bench boards'
 assert {b[0] for b in BOARDS.values()} == KNOWN_LABELS, 'BOARDS does not carry exactly the known labels'
 
@@ -303,7 +311,7 @@ def claude_md_board_set(path):
     for l in lines[start[0] + 1:]:
         if l.startswith('#'):
             break
-        m = re.match(r'^\| `([a-z][a-z-]*)` \| \*\*', l)
+        m = re.match(r'^\| `([a-z][a-z0-9-]*)` \| \*\*', l)   # digits too: the 4-inch's name is p4-40
         if m:
             names.append(m.group(1))
     return names
