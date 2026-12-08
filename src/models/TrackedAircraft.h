@@ -2,6 +2,7 @@
 
 #include "CardCopy.h"
 #include "LabelCache.h"   // P6: the contact's label cache (one pointer here; the entry is in PSRAM)
+#include "StaleLook.h"    // the paint fade's floor, stated once (stalelook::kPaintFloor)
 
 #include "Aircraft.h"
 
@@ -284,8 +285,10 @@ struct TrackedAircraft {
         const float age = (millis() - lastPaintMs) / (float)periodMs;
         float b = 1.0f - age;
         // The whole contact (marker + trail + label) is scaled by this, so the
-        // floor keeps the dimmest state legible rather than only visible.
-        constexpr float floor = 0.30f;
+        // floor keeps the dimmest state legible rather than only visible. It is
+        // stated once, in StaleLook.h, because old data's steady brightness is
+        // derived from it (the midpoint of this fade's range).
+        constexpr float floor = stalelook::kPaintFloor;
         if (b < floor) b = floor;
         if (b > 1.0f) b = 1.0f;
         return b;

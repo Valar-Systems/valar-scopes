@@ -1437,6 +1437,42 @@ fi
 )
 note_block $? "DayNight SY: no product symbol in include/DayNight.h"
 
+# What old data looks like (include/StaleLook.h; registration REG_STALEGLOW): while the sweep is hidden the contacts
+# hold one steady brightness instead of pulsing to an unseen beam, and the stale banner is painted last on its own box,
+# clear of the touch strip. The rule (G rows) and its wiring into AircraftManager (W rows).
+# Its plants: python -I test/host/sabotage_stale_look.py
+echo
+echo "== what old data looks like: steady brightness, the banner's box (StaleLook.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_stale_look.cpp" -o "$OUT/test_stale_look.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the stale-look test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_stale_look.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the stale-look wiring check cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/check_stale_look_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the stale-look wiring check could not read the tree (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "what old data looks like: steady brightness, the banner's box (StaleLook.h)"
+
 # The WXC1 weather-crop decoder (include/WxCrop.h), shared by Weatherscope and the Blipscope weather
 # layer, against crops the weather spike's OWN encoder wrote (test/fixtures/wx/, two references in
 # MANIFEST.json). Its two sabotages run from test/host/sabotage_wx_crop.py.
