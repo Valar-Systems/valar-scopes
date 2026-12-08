@@ -43,6 +43,7 @@ A map of your area now sits under the radar: land and water, rivers and roads, w
 the radar covers 100 miles or less; on a wider view the map steps aside. The map is on after the update, even if you
 have saved your settings before. Town names are off unless you turn them on; they and the shading each have their own
 setting ("Town names" and "Terrain shading").
+After an update or the nightly restart, the map can take up to about two hours to appear.
 
 ### Aircraft without a photo
 When an aircraft has no photo, or while its photo is still loading, its card now shows the route, the aircraft type and
