@@ -89,7 +89,7 @@ The proposals, by those frozen rules:
 
 ## Release note (draft)
 
-> **New: the card opens by itself.** When a plane passes within your Look up! distance, its card now opens for a few
-> seconds, silently, then your screen comes back. Touch it to keep it open. It never opens at night or while you're
+> **New: the card opens by itself.** When a plane passes within your Look up! distance, its card now opens for up to half
+> a minute, silently, then your screen comes back. Touch it to keep it open. It never opens at night or while you're
 > using the screen, and shows each plane only once per pass. It's on for everyone. To turn it off: open your
 > Blipscope's settings page, find **Look up!**, untick **Open the card by itself**, and save.
