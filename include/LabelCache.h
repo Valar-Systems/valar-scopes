@@ -27,7 +27,6 @@
 #include <cstring>
 #include <new>
 #include <type_traits>
-#include <utility>
 
 #include "LabelLines.h"
 
@@ -104,17 +103,17 @@ inline void Decide(const F& f, int count, const char** keys, bool* willDraw)
     if (fb >= 0 && !f.Format(fb).isEmpty()) willDraw[fb] = true;
 }
 
-// TODAY's layout, unchanged (AircraftManager::LabelLayout before P6): the bench's OLD path, and the cache's fallback.
 // The sharp layer's scale for an F (include/UiScale.h): F::Scale() when it has one, else 1 -- so an F written before
-// the layer (the host tests' fakes) lays out exactly as it did.
-template <class F, class = void> struct HasScale : std::false_type {};
-template <class F> struct HasScale<F, std::void_t<decltype(std::declval<const F&>().Scale())>> : std::true_type {};
-template <class F> inline int ScaleOf(const F& f)
-{
-    if constexpr (HasScale<F>::value) return f.Scale();
-    else return 1;
-}
+// the layer (the host tests' fakes) lays out exactly as it did. C++11 on purpose: the host tests build this header
+// at -std=c++11 (test/host/run.sh), so no if constexpr and no std::void_t here.
+template <class F>
+inline auto ScaleOfImpl(const F& f, int) -> decltype(f.Scale()) { return f.Scale(); }
+template <class F>
+inline int ScaleOfImpl(const F&, long) { return 1; }
+template <class F>
+inline int ScaleOf(const F& f) { return (int)ScaleOfImpl(f, 0); }
 
+// TODAY's layout, unchanged (AircraftManager::LabelLayout before P6): the bench's OLD path, and the cache's fallback.
 template <class F>
 inline int LayoutToday(const F& f, int x, int y, int* idxOut, int* xOut, int* yOut, int* wOut)
 {
