@@ -91,6 +91,16 @@ constexpr TextStep kTextSteps[] = {
     {2.0},   // 0, Standard: the owner's pick of 2026-12-08
 };
 constexpr int kTextStep = 0;   // no setting in v21
+
+// THE ONE NAMED EXCEPTION to the capitals' limit (the owner, 2026-12-08 22:48Z and 22:55Z; REG-STALE-CAP): the STALE
+// line -- the radar's "the data is old" banner -- and NOTHING else. Its capitals are about 3 mm on every bigger screen
+// ("big screens: LARGER ... same box"; "STALE on the 2.1: 3 mm"). The rule is CapPx's mm term with a 3.0 mm limit and
+// NO share-of-the-screen term: on the 2.1 the share term holds the tags at 14 px, so 1.5 x the tags would be 2.37 mm,
+// not the 3 mm he asked for. Floored like CapPx, because the limit is an upper one. A cap check reads this as allowed
+// for the STALE line only; any other text above kTextSteps[kTextStep].capMaxMm is a defect. The values per panel
+// (2.1 26 px, 2.8 20 px, 4-inch 21 px) are printed by test/host/test_stale_cap.cpp, never written into code.
+constexpr double kStaleCapMaxMm = 3.0;
+constexpr int StaleCapPx(double pxPerMm) { return (int)(kStaleCapMaxMm * pxPerMm); }
 }  // namespace ui
 
 // SHARP_CAP_PX: a HOST-RENDER override only (tools/host-render/build.sh CAP_PX=), for pictures at a cap no step has.
@@ -108,6 +118,11 @@ constexpr int kCapPx = CapPx(SCREEN_SIZE, SCREEN_SIZE / variant::PANEL_MM, kText
 // tools/fonts/make_sharp_mono.py.
 constexpr int kCellW = (6 * kCapPx + 3) / 7;
 constexpr int kCellH = (8 * kCapPx + 3) / 7;
+// The STALE line's cap on this panel (the named exception above), from the panel's own diameter; its cell by the same
+// formula. No host-render override: a picture of the STALE line shows the device's size.
+constexpr int kStaleCapPx = StaleCapPx(SCREEN_SIZE / variant::PANEL_MM);
+constexpr int kStaleCellW = (6 * kStaleCapPx + 3) / 7;
+constexpr int kStaleCellH = (8 * kStaleCapPx + 3) / 7;
 }  // namespace ui
 
 // SharpMono (include/SharpMonoFont.h, generated): anti-aliased glyphs on cells of Font0's proportions at the cap
@@ -156,6 +171,30 @@ inline const lgfx::IFont* SharpFont()
             font.yAdvance = (uint16_t)kCellH;
             font.maxAscent = (uint16_t)kCapPx;
             font.maxDescent = (uint16_t)(kCellH - kCapPx);
+        }
+    }
+    return ok ? static_cast<const lgfx::IFont*>(&font) : static_cast<const lgfx::IFont*>(&lgfx::fonts::Font0);
+}
+// The STALE line's font (the named exception; REG-STALE-CAP): SharpFont's loader at kStaleCapPx, its metrics pinned to
+// its own cell. Its statics are its own, so loading it never touches the text font. The same threading note applies.
+// Nothing references the font data until a caller draws the STALE line, so no image carries it before then.
+inline const lgfx::IFont* StaleFont()
+{
+    static_assert(kStaleCapPx == 20 || kStaleCapPx == 21 || kStaleCapPx == 26,
+                  "no SharpMono font at the STALE cap (ui::kStaleCapPx): add it to tools/fonts/make_sharp_mono.py");
+    static lgfx::PointerWrapper data;
+    static lgfx::VLWfont font;
+    static bool tried = false, ok = false;
+    if (!tried) {
+        tried = true;
+        if constexpr (kStaleCapPx == 26) data.set(kSharpMonoCap26, sizeof kSharpMonoCap26);
+        else if constexpr (kStaleCapPx == 20) data.set(kSharpMonoCap20, sizeof kSharpMonoCap20);
+        else data.set(kSharpMono3, sizeof kSharpMono3);   // 21 px: the S = 3 font's own cap, cell 18 x 24
+        ok = font.loadFont(&data);
+        if (ok) {
+            font.yAdvance = (uint16_t)kStaleCellH;
+            font.maxAscent = (uint16_t)kStaleCapPx;
+            font.maxDescent = (uint16_t)(kStaleCellH - kStaleCapPx);
         }
     }
     return ok ? static_cast<const lgfx::IFont*>(&font) : static_cast<const lgfx::IFont*>(&lgfx::fonts::Font0);

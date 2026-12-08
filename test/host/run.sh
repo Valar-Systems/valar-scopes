@@ -3059,6 +3059,30 @@ exit "$rc"
 )
 note_block $? "P5 1b: the table blends against wxsweep::Blend and mapsweep::Blend"
 
+# REG-STALE-CAP: the owner's named exception (the STALE line's capitals at 3.0 mm on the big screens), printed per
+# panel by include/UiScale.h's own formula. Its own -std=c++17, not $FLAGS' c++11: UiScale.h's rule functions need
+# C++14 and SharpMonoFont.h's arrays are C++17 inline variables. The web-renderer gate keeps LovyanGFX out.
+echo
+echo "== STALE cap: the owner's 3.0 mm exception, per panel (REG-STALE-CAP) =="
+(
+if ! "$CXX" -std=c++17 -Wall -Wextra -Werror -O1 -static-libgcc -static-libstdc++ \
+      -DBLIPSCOPE_VARIANT_S3_21 -DSHARP_SCALE=2 -DBLIPSCOPE_WEB_RENDERER -I"$ROOT/include" \
+      "$ROOT/test/host/test_stale_cap.cpp" -o "$OUT/test_stale_cap.exe" 2>"$OUT/stale_cap_build.log"; then
+  echo "FAIL: test_stale_cap did not compile"
+  cat "$OUT/stale_cap_build.log"
+  exit 2
+fi
+set +e
+"$OUT/test_stale_cap.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the test binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "STALE cap: the owner's 3.0 mm exception, per panel (REG-STALE-CAP)"
+
 echo
 if [ -n "$RIG_BLOCKS$FAILED_BLOCKS" ]; then
   echo "FAILED BLOCKS:"

@@ -32,8 +32,9 @@ import PIL
 FIRST, LAST = 0x21, 0x7E          # printable ASCII; the space is LovyanGFX's own (spaceWidth)
 SCALES = (2, 3)
 # Cap fonts beyond the S fonts' 14 and 21: 13 px is the 2.8's cap at the owner's 2.0 mm (REG-SHARP-STEP1), 18 px was
-# the 2.5 mm picture at 720 (REG-SHARP-CAPS).
-CAPS = (13, 18)
+# the 2.5 mm picture at 720 (REG-SHARP-CAPS). 20 and 26 px are the STALE line's caps at the owner's 3.0 mm exception
+# (the 2.8 and the 2.1; the 4-inch's 21 is the S = 3 font) -- REG-STALE-CAP, include/UiScale.h's kStaleCapPx.
+CAPS = (13, 18, 20, 26)
 
 
 def cell_for(cap):
