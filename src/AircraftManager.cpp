@@ -1437,6 +1437,11 @@ void AircraftManager::Initialise()
     double lookupDist = configServer.GetStoredString("lookup-dist").toDouble();
     if (lookupDist <= 0.0) lookupDist = 3.0;
     overheadKm = units::ToKm(lookupDist, cfgUnit);
+    // The auto card (#427): its own switch, ON for everyone unless the owner unticked it. Read through ResolveToggle,
+    // as the config page reads it, so a key no page ever wrote (every device before this release) resolves ON with no
+    // migration -- test_autocard_settings.cpp proves no older page can have written it.
+    autoCardEnabled = configmigration::ResolveToggle(configServer.GetStoredString("lookup-card").c_str(),
+                                                     autocard::DEFAULT_ON);
 
     // Home Assistant / MQTT publishing (off by default).
     mqttEnabled = configServer.GetStoredString("mqtt") == "true";
@@ -1849,8 +1854,12 @@ void AircraftManager::Update()
     // `now`, and (unsigned)(now - newer) underflows to ~2^32 -- which fired this
     // auto-close on the first frame of every press while a card was open (closing
     // cards at press via the idle path, killing the photo-page flip and swipe-to-pin).
+    // NOT an untouched auto card (#427): it opens only after a quiet spell, usually far longer than 3 min, so this
+    // clock would shut it on its first frame. It closes by its own rule (UpdateAutoCard, below). Once touched it is
+    // the owner's card, and this idle clock runs from that touch as for any card.
     constexpr unsigned long CARD_IDLE_CLOSE_MS = 3UL * 60UL * 1000UL;
-    if (inDetail && (long)(now - lastTouchActivityMs) >= (long)CARD_IDLE_CLOSE_MS) {
+    if (inDetail && !(autoCardOpen && !autoCard.touched) &&
+        (long)(now - lastTouchActivityMs) >= (long)CARD_IDLE_CLOSE_MS) {
         Serial.println("[card] idle 3 min; auto-closing detail card");
         ExitDetail();
     }
@@ -1862,6 +1871,11 @@ void AircraftManager::Update()
     if (zoomIdx < zoomLadder.Top() &&
         radarzoom::IdleExpired(now, lastTouchActivityMs, ZOOM_IDLE_MS))
         ApplyZoom(zoomLadder.Top(), radarzoom::Edge::None, "idle");
+
+    // THE AUTO CARD (#427), before the inDetail return below: an open auto card must be able to close itself, and that
+    // return is exactly where every frame with a card up ends. Opening one also lands here, so a card it opens this
+    // frame pauses the feed from this frame on, as a tapped card does.
+    UpdateAutoCard(now);
 
     // While the detail card is open the radar isn't visible and the user is
     // interacting, so skip the radar's background network work below (metadata
@@ -10320,6 +10334,14 @@ void AircraftManager::SeedLogbookFromTracked()
 
 void AircraftManager::ExitDetail()
 {
+    // THE AUTO CARD'S GAP STARTS HERE, whoever closes it: its own timer, its contact leaving, the owner's tap or swipe,
+    // or the idle close of a touched one. One place, so no closing path can skip it (CLAUDE.md, second paths); the one
+    // path that clears inDetail without coming here (OpenFollowFromCard) is caught in UpdateAutoCard.
+    if (autoCardOpen) {
+        autoCardOpen = false;
+        haveLastAutoCard = true;
+        lastAutoCardEndMs = millis();
+    }
     inDetail = false;
     detailPage = 0;
 #ifdef CARD_BENCH
@@ -11476,14 +11498,116 @@ AircraftManager::WatchClass AircraftManager::ClassifyWatchlist(const TrackedAirc
     return category ? WatchClass::Category : WatchClass::None;
 }
 
+float AircraftManager::CentreDistanceKm(const TrackedAircraft& tracked) const
+{
+    auto [aLat, aLon] = tracked.GetDisplayPosition();
+    const float dLatKm = (aLat - (float)lat) * 111.0f;
+    const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
+    return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm);
+}
+
 bool AircraftManager::IsOverhead(const TrackedAircraft& tracked) const
 {
     if (tracked.state.onGround)
         return false;
-    auto [aLat, aLon] = tracked.GetDisplayPosition();
-    const float dLatKm = (aLat - (float)lat) * 111.0f;
-    const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
-    return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm) <= (float)overheadKm;
+    return CentreDistanceKm(tracked) <= (float)overheadKm;
+}
+
+// THE AUTO CARD (#427). The rule is include/AutoCard.h (host-tested); this only gathers its inputs and acts on its
+// answer. Called every frame from Update(), before the inDetail return.
+void AircraftManager::UpdateAutoCard(unsigned long now)
+{
+    constexpr uint32_t AUTO_CARD_CHECK_MS = 500;   // the open check; the close check runs every frame
+
+    if (autoCardOpen) {
+        // A CARD CAN CLOSE BY A PATH THAT IS NOT ExitDetail (OpenFollowFromCard sets inDetail = false itself, on
+        // purpose). The auto card ends with the card whatever closed it, and its gap starts then: without this, a
+        // stale autoCardOpen would later time out the OWNER's next tapped card.
+        if (!inDetail) {
+            Serial.println("[autocard] ended: the card closed by another path");
+            autoCardOpen = false;
+            haveLastAutoCard = true;
+            lastAutoCardEndMs = now;
+            return;
+        }
+        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touch sample after it opened (lastTouchActivityMs is the one
+        // touch clock). The logbook claim a tap would have made at open is made now; nothing here closes it again.
+        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {
+            autoCard.touched = true;
+            Serial.println("[autocard] touched: now the owner's card");
+            auto sel = trackedAircraft.find(selectedIcao);
+            if (sel != trackedAircraft.end())
+                ClaimTappedAircraft(sel->second);
+            return;
+        }
+        if (autoCard.touched)
+            return;
+        auto it = trackedAircraft.find(selectedIcao);
+        const bool present = it != trackedAircraft.end();
+        const float distKm = present ? CentreDistanceKm(it->second) : NAN;
+        if (autocard::ShouldClose(autoCard, (uint32_t)now, present, distKm, (float)overheadKm)) {
+            Serial.printf("[autocard] close: %s\n",
+                          !present ? "contact gone" : !(distKm <= (float)overheadKm) ? "left the distance" : "dwell");
+            ExitDetail();
+        }
+        return;
+    }
+
+    if (inDetail)
+        return;   // a card the owner opened: never ours
+    if (autocard::Since((uint32_t)now, lastAutoCardCheckMs) < (int32_t)AUTO_CARD_CHECK_MS)
+        return;
+    lastAutoCardCheckMs = (uint32_t)now;
+    if (screen == Screen::Connect)
+        return;   // A14: never over the set-up screen
+    if (visualAlertActive)
+        return;   // A18: an emergency / military edge ring or flash comes first (docs/v17-overhead-card.md rule 5)
+
+    autocard::Gate g{};
+    const time_t utc = time(nullptr);
+    g.enabled = autoCardEnabled;
+    g.clockSynced = utc > 1600000000;   // the same "NTP has set the clock" test the dimming uses
+    // The dimming's own night: solar night at the radar centre, the bench override applied the same way.
+    g.night = nightoverride::Resolve(g.clockSynced && isNightNow(lat, lon, utc));
+    g.cardOpen = inDetail;
+    g.menuOpen = resetMenu != ResetMenu::Closed;
+    g.followOnScreen = screen == Screen::Follow;
+    g.nowMs = (uint32_t)now;
+    g.lastTouchMs = (uint32_t)lastTouchActivityMs;
+    g.haveLastCard = haveLastAutoCard;
+    g.lastCardEndMs = lastAutoCardEndMs;
+
+    // One candidate per tracked contact, in map order, on the loop task's stack (8 B each, 480 B at the cap).
+    // MAX_AIRCRAFT is the tracked set's cap; were it ever exceeded, the overflow is logged here, never silent.
+    autocard::Candidate cand[MAX_AIRCRAFT];
+    int n = 0;
+    for (const auto& kv : trackedAircraft) {
+        if (n == (int)MAX_AIRCRAFT) {
+            Serial.printf("[autocard] tracked %u > cap %u: the rest not considered\n",
+                          (unsigned)trackedAircraft.size(), (unsigned)MAX_AIRCRAFT);
+            break;
+        }
+        cand[n++] = {CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired};
+    }
+    const int pick = autocard::Pick(g, cand, n, (float)overheadKm);
+    if (pick < 0)
+        return;
+    auto it = std::next(trackedAircraft.begin(), pick);   // the map has not changed since the loop above
+    AutoOpenCard(it->second, it->first, now);
+}
+
+// SILENT, AND NOT THE OWNER'S ACTION (A7): no logbook claim, no usage count, no tone, no ntfy, no MQTT, no NVS write.
+// check_autocard_open.py (S1) reads this body and refuses any of them. It opens the card exactly as a tap does
+// otherwise, so the card itself, its photo and its lookups are the tapped card's.
+void AircraftManager::AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now)
+{
+    tracked.autoCardFired = true;   // once per pass
+    selectedIcao = icao;
+    inDetail = true;
+    detailPage = 0;
+    autoCardOpen = true;
+    autoCard = autocard::Open{(uint32_t)now, false};
+    Serial.printf("[autocard] open d=%.1f km (within %.1f)\n", CentreDistanceKm(tracked), overheadKm);
 }
 
 void AircraftManager::ProcessAlerts()

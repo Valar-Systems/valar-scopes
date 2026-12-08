@@ -11,6 +11,7 @@
 #include "MapSettingsHtml.h" // the map, town names and terrain shading controls (docs/blipscope-map-client-steps.md, (b))
 #endif
 #include "ConfigMigration.h"
+#include "AutoCard.h"         // #427: the auto card's default, resolved here exactly as AircraftManager resolves it
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <lwip/tcpip.h>            // LOCK_TCPIP_CORE / UNLOCK_TCPIP_CORE
@@ -1030,6 +1031,8 @@ R"(
                         <label class="check"><input name="lookup-alert" type="checkbox" %LOOKUP_ALERT%><span>also ntfy</span></label>
                     </div>
                     <span class="hint mt">Cyan &ldquo;LOOK UP&rdquo; ring when a contact passes within that distance.</span>
+                    <label class="check mt"><input name="lookup-card" type="checkbox" %LOOKUP_CARD%><span>Open the card by itself</span></label>
+                    <span class="hint mt">When a contact passes within that distance, its card opens for a few seconds, silently, then the screen comes back. Never at night, while you are touching the screen, or over Follow.</span>
                 </fieldset>
 
                 </div><!-- /sec -->
@@ -2993,6 +2996,10 @@ void ConfigurationWebServer::Initialise() {
         const String lookupOn = HtmlEscape(prefs.isKey("lookup") ? prefs.getString("lookup", "false") : "false");
         const String lookupAlert = HtmlEscape(prefs.isKey("lookup-alert") ? prefs.getString("lookup-alert", "false") : "false");
         const String lookupDist = HtmlEscape(prefs.isKey("lookup-dist") ? prefs.getString("lookup-dist", "3") : "3");
+        // #427: absent means ON (never written: every device before this release), through the same ResolveToggle the
+        // device reads, so the box and the behaviour cannot disagree.
+        const bool lookupCard = configmigration::ResolveToggle(
+            prefs.isKey("lookup-card") ? prefs.getString("lookup-card", "").c_str() : nullptr, autocard::DEFAULT_ON);
         const String mqttOn = HtmlEscape(prefs.isKey("mqtt") ? prefs.getString("mqtt", "false") : "false");
         const String mqttHost = HtmlEscape(prefs.getString("mqtt-host", ""));
         const String mqttPort = HtmlEscape(prefs.isKey("mqtt-port") ? prefs.getString("mqtt-port", "1883") : "1883");
@@ -3247,7 +3254,7 @@ void ConfigurationWebServer::Initialise() {
         AsyncWebServerResponse* response = request->beginResponse(
             200, "text/html",
             (const uint8_t*)CONFIG_HTML, sizeof(CONFIG_HTML) - 1,
-            [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
+            [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, lookupCard, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
 #ifdef FEATURE_CLOUD_FEED
              , cloudUrlCfg, cloudKeyCfg, enrolled, refused, deviceIdCfg
 #endif
@@ -3384,6 +3391,7 @@ void ConfigurationWebServer::Initialise() {
                 if (var == "LOOKUP")         return lookupOn == "true" ? "checked" : "";
                 if (var == "LOOKUP_ALERT")   return lookupAlert == "true" ? "checked" : "";
                 if (var == "LOOKUP_DIST")    return lookupDist;
+                if (var == "LOOKUP_CARD")    return lookupCard ? "checked" : "";
                 if (var == "MQTT")           return mqttOn == "true" ? "checked" : "";
                 if (var == "MQTT_HOST")      return mqttHost;
                 if (var == "MQTT_PORT")      return mqttPort;
@@ -3972,6 +3980,7 @@ void ConfigurationWebServer::Initialise() {
         TrySaveParam("lb-name");
         SaveToggle("lookup");
         SaveToggle("lookup-alert");
+        SaveToggle("lookup-card");   // #427; written "false" only when this page (which declares it) sent it unticked
         SaveToggle("mqtt");
         SaveToggle("mqtt-disco");
 

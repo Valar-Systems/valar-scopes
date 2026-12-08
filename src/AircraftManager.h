@@ -68,6 +68,8 @@
 #include "RadarZoom.h" // swipe-to-zoom: the ladder, one step, the idle test (pure)
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
+#include "ConfigMigration.h" // ResolveToggle: the auto card's switch, read the same way as the config page reads it
+#include "AutoCard.h" // #427: the auto card's rule -- which contact, when it opens, when it closes (pure, host-tested)
 
 class AircraftManager
 {
@@ -545,6 +547,16 @@ private:
     bool showOverhead = false;    // pulsing "LOOK UP" ring on the radar
     bool alertOverhead = false;   // also raise an ntfy alert
     double overheadKm = 3.0;      // how close to the centre counts as "overhead"
+
+    // THE AUTO CARD (#427): a contact passing inside overheadKm opens its own card, silently, and the card closes by
+    // itself. The rule is include/AutoCard.h; these are its inputs and its one piece of state. Its own switch
+    // (lookup-card, default ON through ResolveToggle), independent of the ring and the phone alert above.
+    bool autoCardEnabled = autocard::DEFAULT_ON;
+    bool autoCardOpen = false;             // the card now open was opened by the auto card (touched or not)
+    autocard::Open autoCard{0, false};     // when it opened, and whether the owner has touched it since
+    bool haveLastAutoCard = false;         // an auto card has closed since boot (the gap applies)
+    uint32_t lastAutoCardEndMs = 0;        // when it closed, stamped in ExitDetail whoever closed it
+    uint32_t lastAutoCardCheckMs = 0;      // the open check runs every AUTO_CARD_CHECK_MS, not every frame
 
     // Spotting logbook ("lifelist"): persistent tally of unique types/airlines/
     // countries seen. Opt-in, because it forces an adsbdb lookup on every contact
@@ -1396,6 +1408,11 @@ private:
         return ClassifyWatchlist(tracked) != WatchClass::None;
     }
     bool IsOverhead(const TrackedAircraft& tracked) const; // within overheadKm of the centre
+    // The ONE distance from the radar centre that the ring, the tone, the phone alert and the auto card all read
+    // (dead-reckoned position). IsOverhead is this <= overheadKm, so the four can never disagree about "overhead".
+    float CentreDistanceKm(const TrackedAircraft& tracked) const;
+    void UpdateAutoCard(unsigned long now);     // #427: close an open auto card, or open one (AutoCard.h decides)
+    void AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now); // silent: no claim, no count
     // Score a freshly-enriched contact for "aircraft of the day" and adopt it if
     // it beats the day's current holder.
     void ConsiderAircraftOfDay(const TrackedAircraft& tracked, bool newType, bool newOperator);

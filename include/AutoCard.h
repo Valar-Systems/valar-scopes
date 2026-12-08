@@ -1,0 +1,93 @@
+#pragma once
+#include <stdint.h>
+
+/**
+ * THE AUTO CARD (#427): the card of a contact passing inside the Look up! distance opens by itself, silently, and
+ * closes by itself. The owner's ruling (2026-12-07 04:12Z + 04:13Z) and the registration
+ * (_handoffs/map-client/427-autocard-20261208/REGISTRATION_427_AUTOCARD.txt) are the spec; this header is the rule,
+ * and AircraftManager only gathers its inputs and acts on its answer. Pure: no Arduino type, so the host tests
+ * (test/host/test_autocard.cpp) exercise exactly the code the board runs.
+ *
+ * DEVICE-INITIATED, so it yields to everything the owner is doing (CLAUDE.md: "a rule that fires identically on a
+ * device-initiated and a customer-initiated path is almost certainly wrong on one of them"): never while the owner is
+ * touching, never over a card, the reset menu or the Follow face, never at night, never inside the gap after the last
+ * auto card. A touch on an open auto card makes it the owner's card, and from then on nothing here closes it.
+ */
+namespace autocard {
+
+/** The firmware default for the lookup-card switch: ON for everyone, existing owners included. The key is new (no
+ *  release image ever wrote it), so this default reaches every device with no ConfigMigration step; read it through
+ *  configmigration::ResolveToggle and nothing else, on the device and on the config page alike. A later change of
+ *  this default needs a ConfigMigration entry (a default only reaches keys that were never saved). */
+constexpr bool DEFAULT_ON = true;
+
+/** How long an untouched auto card stays open, at most. PROVISIONAL until the sizing (registration 4.5, P-T). */
+constexpr uint32_t DWELL_MS = 20000;
+/** The minimum gap between one auto card closing and the next opening. PROVISIONAL until the sizing (P-G). */
+constexpr uint32_t GAP_MS = 120000;
+/** "Not while touching": no auto card until this long after the last touch sample (assumption A4, not sized). */
+constexpr uint32_t TOUCH_QUIET_MS = 15000;
+
+/** One contact, as the decision needs it. distKm is IsOverhead()'s distance, from the dead-reckoned position. */
+struct Candidate {
+    float distKm;
+    bool onGround;
+    bool firedThisPass;   // its auto card already opened in this tracking session ("once per pass")
+};
+
+/** Everything that can veto an auto card right now. */
+struct Gate {
+    bool enabled;          // the lookup-card switch
+    bool clockSynced;      // night cannot be judged without a clock: no card until it syncs (A3)
+    bool night;            // isNightNow() at the radar centre
+    bool cardOpen;         // any detail card already up
+    bool menuOpen;         // the reset menu or a destructive confirmation
+    bool followOnScreen;   // the Follow face is showing, whoever raised it (A5)
+    uint32_t nowMs;
+    uint32_t lastTouchMs;  // the one touch clock (lastTouchActivityMs)
+    bool haveLastCard;     // an auto card has closed since boot
+    uint32_t lastCardEndMs;
+};
+
+/** Signed elapsed time, so a millis() wrap between the two stamps reads as the small interval it is. */
+inline int32_t Since(uint32_t now, uint32_t then) { return (int32_t)(now - then); }
+
+/**
+ * The contact whose card opens now, or -1. Closest first among the contacts that qualify: airborne, within
+ * overheadKm (<=, as IsOverhead), and not already shown this pass.
+ */
+inline int Pick(const Gate& g, const Candidate* c, int n, float overheadKm)
+{
+    if (!g.enabled || !g.clockSynced || g.night) return -1;
+    if (g.cardOpen || g.menuOpen || g.followOnScreen) return -1;
+    if (Since(g.nowMs, g.lastTouchMs) < (int32_t)TOUCH_QUIET_MS) return -1;
+    if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return -1;
+    int best = -1;
+    for (int i = 0; i < n; ++i) {
+        if (c[i].onGround || c[i].firedThisPass) continue;
+        if (!(c[i].distKm <= overheadKm)) continue;   // a NaN distance never qualifies
+        if (best < 0 || c[i].distKm < c[best].distKm) best = i;
+    }
+    return best;
+}
+
+/** An open auto card. touched turns true at the first touch sample after it opened, and stays true. */
+struct Open {
+    uint32_t openedMs;
+    bool touched;
+};
+
+/**
+ * Whether an open auto card closes now. Untouched, it closes at DWELL_MS, or sooner when its contact leaves the
+ * distance (present = still tracked; distKm from the dead-reckoned position, since an open card pauses the feed).
+ * Touched, it is the owner's card: never closed here (the ordinary card rules still apply to it).
+ */
+inline bool ShouldClose(const Open& o, uint32_t nowMs, bool present, float distKm, float overheadKm)
+{
+    if (o.touched) return false;
+    if (!present) return true;
+    if (!(distKm <= overheadKm)) return true;
+    return Since(nowMs, o.openedMs) >= (int32_t)DWELL_MS;
+}
+
+}  // namespace autocard

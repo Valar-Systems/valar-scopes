@@ -150,6 +150,54 @@ fi
 note_block $? "ConfigMigration"
 
 echo
+echo "== the auto card (#427): which contact, when it opens, when it closes (AutoCard.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS $INCLUDES \
+      "$ROOT/test/host/test_autocard.cpp" \
+      -o "$OUT/test_autocard.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the auto card tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_autocard.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+elif [ "$rc" -ne 0 ]; then
+  fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card (#427): AutoCard.h"
+
+echo
+echo "== the auto card's switch: on for existing owners, no migration (#427) =="
+(
+  fail=0
+# The fixture is the v20 page's checkbox vocabulary, generated from the v20 TAG (gen_v20_form_checkboxes.py; its
+# --check runs below, where python is found). Exit 2 from the binary means it could not read the fixture: the rig.
+if ! "$CXX" $FLAGS $INCLUDES \
+      "$ROOT/test/host/test_autocard_settings.cpp" \
+      -o "$OUT/test_autocard_settings.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the auto card switch tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_autocard_settings.exe" "$ROOT/test/host/fixtures/v20_form_checkboxes.txt"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run, or could not read its fixture (exit $rc). This is the RIG, not the code."
+  exit 2
+elif [ "$rc" -ne 0 ]; then
+  fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card's switch (#427): ResolveToggle + the v20 vocabulary"
+
+echo
 echo "== FollowState + FollowGeometry =="
 (
   fail=0
@@ -2071,6 +2119,30 @@ fi
   exit "$fail"
 )
 note_block $? "Config save: no toggle counted that the page never renders (the v20 'left unchanged' fix)"
+
+echo
+echo "== the auto card (#427): a silent open, the idle close spares it, and the v20 fixture =="
+(
+  fail=0
+# S1/S3 read AircraftManager.cpp: the auto open makes no claim, count, tone, ntfy, MQTT or NVS write, and Update()'s
+# 3-minute idle close spares an untouched auto card (each with a CONTROL; exit 2 = the rig). The fixture check compares
+# against the v20 tag where it resolves, else against the fixture's pinned sha (CI's checkout carries no tags).
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the auto card's source checks cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/check_autocard_open.py" "$ROOT"
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" -I "$ROOT/test/host/gen_v20_form_checkboxes.py" "$ROOT" --check
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card (#427): silent open, idle close spares it, v20 fixture"
 
 # WD5e's bench analysis (scripts/wx-fb-check.py; docs/wx-device.md, WD5 addendum 4) is graded here on synthetic
 # frames, one verdict each, so it is known to fail, refuse and go blind before it ever reads a real capture.
