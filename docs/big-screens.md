@@ -381,3 +381,98 @@ option, listed for the owner, not decided).
 the web build) is to be decided.
 
 The 1.28", 7" and 15.7" stand as this file has them.
+
+## 2026-12-08: the rules at every size, and what is still in pixels (append only; the plan above is left as written)
+
+Item 3 of the owner's sizes check (his note of 2026-12-07, 16:43Z). Two parts: section 2's rules computed for each of
+his seven screens at his final sizes, and the list of objects still sized in pixels. Nothing here is built or flashed.
+
+### The rules at his seven sizes
+
+Computed by a script from section 2's formulas, not by hand. It reproduced every figure already in this file before
+any new figure was believed. The rules:
+
+- text cap = the smaller of 3.8 mm and today's share (7.3 px per 240 px of diameter), floor 12.7 px (a 2-px stem at
+  0.115 em, cap 0.730 em);
+- line = the smaller of 0.5 mm and 1 px per 240 px, floor 2 px;
+- tap radius = the smaller of 7 mm and 28/240 of the diameter;
+- swipe = the smaller of 10 mm and 40/240 of the diameter.
+
+The floor never applies to the 1.28" (rule 4). In brackets: which term decides.
+
+| screen | px | mm | px/mm | text cap | line | tap radius | swipe |
+|---|---|---|---|---|---|---|---|
+| 1.28" | 240 | 32.5 | 7.38 | 7.3 px, 0.99 mm (today) | 1 px (today) | 28 px, 3.79 mm (today) | 40 px, 5.42 mm (today) |
+| 2.1B | 480 | 54.08 | 8.88 | 14.6 px, 1.64 mm (share) | 2 px (share) | 56 px, 6.31 mm (share) | 80 px, 9.01 mm (share) |
+| 2.8 | 480 | 70.64 | 6.80 | 14.6 px, 2.15 mm (share) | 2 px (share) | **47.6 px, 7 mm (mm)** | **68.0 px, 10 mm (mm)** |
+| 4.0 | 720 | 102.12 | 7.05 | 21.9 px, 3.11 mm (share) | 3 px (share) | **49.4 px, 7 mm (mm)** | **70.5 px, 10 mm (mm)** |
+| 7" | 1080 | 177.8 | 6.07 | 23.1 px, 3.8 mm (mm) | 3.0 px, 0.5 mm (mm) | 42.5 px, 7 mm (mm) | 60.7 px, 10 mm (mm) |
+| 8.2" | 1080 | 208.60 | 5.18 | 19.7 px, 3.8 mm (mm) | 2.6 px, 0.5 mm (mm) | 36.2 px, 7 mm (mm) | 51.8 px, 10 mm (mm) |
+| 15.7" | 960 | ~399 | 2.41 | **12.7 px, 5.28 mm (floor)** | **2 px, 0.83 mm (floor)** | 16.8 px, 7 mm (mm) | 24.1 px, 10 mm (mm) |
+
+- **The 7" is 177.8 mm**, the owner's 2026-11-28 figure, which supersedes the 172.8 mm still printed in section 1's
+  row (rows are left as written). His 2026-12-07 "the 7 stands" is read as that value. At 172.8 mm the same rules
+  would give cap 23.75, line 3.12, tap 43.75, swipe 62.50 px. The 1080 column of rule 1's table (23.8 px) was worked
+  at 172.8 mm.
+- **The 15.7" is ~399 mm**, as its row has it. The floor decides both text and lines there: its mm targets (9.1 px of
+  cap, 1.2 px of line) are under the floor.
+- **Where the 2x/3x shortcut stops matching the rules:** only touch, and only on the 2.8 and the 4.0. Text and lines
+  follow today's share up to 120 mm, so k times the 1.28" is exactly the rule for the 2.1B, the 2.8 and the 4.0.
+
+### What is still in pixels
+
+Read at two places, with counts from a script over each drawing function (read only, `git show`; the counts are the
+script's; the classification by hand):
+
+- the **shortcut path** (option U: the 240 design drawn k times larger; `p4/u-4inch`, `p4/s3-21-2x`);
+- the **sharp path** (the shared sharp layer, `weatherscope/sharp-layer` at `5b6e0d9cd6ff`, not yet on main: the
+  panel drawn natively, with the 240 design's numbers written as `ui::Px(n)`).
+
+**On the shortcut path (2.1B x2, 2.8 x2, 4.0 x3), two things:**
+
+1. **Touch on the 2.8 and the 4.0.** The tap radius (28) and the swipe (40) are compared in UI pixels, so they grow
+   with k instead of following the mm rule. The 2.8 gives 56 px (8.24 mm) against 47.6, and 80 px (11.77 mm) against
+   68.0. The 4.0 gives 84 px (11.91 mm) against 49.4, and 120 px (17.02 mm) against 70.5. The 2.1B is exact.
+2. **The face of the text, on all three:** the 1.28"'s bitmap font drawn k times larger. The size passes the floor,
+   but rule 1 asks for an anti-aliased, smooth font. This is the owner's look; he rejected the 4.0's 3x picture at
+   Sitting 1 (2026-12-07).
+
+**On the sharp path, by object.** The layer converts the radar face's main drawing and two overlays: 115 converted
+calls. Still in pixels:
+
+- **Touch, all four thresholds, in PANEL pixels:**
+  - `TAP_RADIUS = 28` in HandleTap;
+  - `SWIPE_MIN = 40` in ProcessTouchSample and in ClassifyStroke;
+  - `SWIPE_PX = 40` in LongPressPolicy.h.
+
+  Main has no UI scale, so on a natively drawn panel a 28-px tap is 3.15 mm on the 2.1B, 4.12 mm on the 2.8 and
+  3.97 mm on the 4.0, against 6.31 / 7 / 7 mm. A swipe is 4.5 / 5.9 / 5.7 mm against 9.0 / 10 / 10 mm. **This is the
+  first thing any sharp build must fix** before a finger touches it. Writing them as `ui::Px(28)` / `ui::Px(40)` gives
+  the share; the mm rule needs the panel's diameter.
+- **Radar-face overlays still at 1x text:**
+  - the stale marker (2 text);
+  - the weather note (1);
+  - the zoom overlay (3 text, 2 lines);
+  - the hold ring (1 line);
+  - the claim, rank and follow-decline toasts (1 text + 1 line each).
+- **The other screens, untouched:**
+  - List, Stats, Connect, the no-location screen (1 text each; the no-location screen also 2 lines);
+  - the reset menu (1 + 1);
+  - the detail card (10 text, 2 lines, and its fixed 240-px rows);
+  - the aircraft silhouette (2 lines);
+  - Follow: the track, HUD, route strip, local face, route arc, waiting face, route globe, post-flight card and face
+    glyph (13 text, 42 lines);
+  - boot and setup: the name's font ladder (7), the default font (1), the phone-connected screen (1), the splash's fit
+    (5), the join diagnosis (1), and the update bar (1 line).
+
+Converted, for the record:
+
+- DrawRadar (43), DrawAircraftTriangle (28), DrawRadarCircles (10);
+- DrawEmergencyAlert (7), DrawOverheadAlert (4);
+- DrawScreenIndicator (6), DrawClock (6);
+- the beam (3), DrawAirports (2), DrawAircraftInfo (2), DrawAircraftTrail (2), DrawZoomOverlay (2).
+
+DrawRouteGlobe's two hits were a local lambda that happens to be named `strokeLine`, so the globe counts as raw.
+
+These are steps 4-8 of section 3 (text roles, lines, touch, the card on the whole disc). The list is what those steps
+must reach.
