@@ -13,11 +13,20 @@ struct Box {
 
 // The mark: drawRect(x - 2, y - 2, 5, 5), a 5 x 5 outline. The code: drawString(code, x + 5, y - 3) in the default
 // 6 x 8 font, so codeLen x 6 px wide and 8 px tall.
-// s: the sharp layer's scale (include/UiScale.h, ui::S): 1 on the 1.28, where these are today's numbers exactly.
+#if UI_SCALE > 1
+// s: the sharp layer's scale (UI_SCALE, include/UiScale.h). Compiled only above 1: the 1.28 compiles today's
+// function, in the #else, and its callers (MapPlaces.h too) pass no s.
 inline void Airport(int x, int y, int codeLen, Box* mark, Box* code, int s = 1)
 {
     *mark = Box{x - 2 * s, y - 2 * s, x + 2 * s, y + 2 * s};
     *code = Box{x + 5 * s, y - 3 * s, x + 5 * s + 6 * s * codeLen - 1, y - 3 * s + 8 * s - 1};
 }
+#else
+inline void Airport(int x, int y, int codeLen, Box* mark, Box* code)
+{
+    *mark = Box{x - 2, y - 2, x + 2, y + 2};
+    *code = Box{x + 5, y - 3, x + 5 + 6 * codeLen - 1, y + 4};
+}
+#endif
 
 }  // namespace radarbox

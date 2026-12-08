@@ -1,13 +1,17 @@
-"""B1 of the sharp layer's 1.28 proof: at S == 1 every converted call site is TODAY's call, value for value.
+"""B1 of the sharp layer's 1.28 proof: at UI_SCALE 1 the compiler is handed TODAY's source, token for token.
 
-The layer writes each scaled number as ui::Px(n) / ui::Pxf(n), and each converted draw as a BandCanvas helper whose
-S == 1 branch is exactly the call it replaced (include/BandCanvas.h). So the head's source, rewritten to its S == 1
-meaning, must equal the base's source line for line:
+The layer writes each scaled number as UI_PX(n) / UI_PXF(n), each converted draw as a method macro, and every other
+change as an `#if UI_SCALE > 1` block whose #else is the old line (include/UiScale.h). This checker does what the
+preprocessor does at UI_SCALE 1, and nothing else:
 
-    ui::Px(n) / ui::Pxf(n) -> n      (an expression that is not one token keeps its parentheses: (a + b))
-    ui::S                  -> 1
-    .setTextRole( -> .setTextSize(   .strokeLine( -> .drawLine(   .strokeCircle( -> .drawCircle(
-    .strokeRect(  -> .drawRect(      .dot(        -> .fillCircle(
+    UI_PX(n) / UI_PXF(n) -> n, with NO added parentheses (the macro adds none)
+    .UI_TEXT( -> .setTextSize(   .UI_LINE( -> .drawLine(   .UI_CIRCLE( -> .drawCircle(
+    .UI_RECT( -> .drawRect(      .UI_DOT(  -> .fillCircle(
+    #if UI_SCALE > 1 ... #else ... #endif -> the #else lines; with no #else, nothing
+
+and then the head must equal the base's source line for line. There is deliberately no rule for ui::S or ui::Px: at
+UI_SCALE 1 they do not exist (UiScale.h compiles them only above 1), so one left in the head is a difference here and a
+compile error in the build.
 
 Comments are dropped and whitespace is collapsed on both sides, so a reworded comment or a re-aligned argument list is
 not a difference. Every line that still differs must be named in the exceptions file with a written reason, and every
@@ -17,24 +21,27 @@ The table of today's values is therefore not typed by hand: it is the BASE's own
 the "taken from today's source" of REG-SHARP-LAYER B1.
 
     python -I tools/host-render/check_s1_values.py <base-ref> <head-ref>          exit 0 PASS, 1 FAIL, 2 rig
-    python -I tools/host-render/check_s1_values.py <base-ref> <head-ref> --plant  the control: moves one Px(9) to
-                                                                                 Px(10) in the head and exits 0 only
-                                                                                 if that is reported
+    python -I tools/host-render/check_s1_values.py <base-ref> <head-ref> --plant  the control: moves one UI_PX(9) to
+                                                                                 UI_PX(10) in the head and exits 0
+                                                                                 only if that is reported
     python -I tools/host-render/check_s1_values.py --selftest                     synthetic cases, no git
 
-Run from the repository's root. What it does NOT prove: that each BandCanvas helper's S == 1 branch is the old call
-(that is read in review, and B2's image comparison is the proof), and anything outside FILES.
+Run from the repository's root. What it does NOT prove: anything outside FILES, and that the build defines UI_SCALE
+as this file assumes (UiScale.h's static_assert does that). B2's image comparison is the proof; this is the
+construction check.
 """
 import difflib, os, re, subprocess, sys
 
-FILES = ["src/AircraftManager.cpp", "include/DrawHelpers.h", "include/LabelCache.h", "include/AirportBoxes.h"]
+FILES = ["src/AircraftManager.cpp", "include/DrawHelpers.h", "include/LabelCache.h", "include/AirportBoxes.h",
+         "include/BandCanvas.h"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXCEPTIONS = os.path.join(HERE, "s1-exceptions.txt")
-PLANT_FILE, PLANT_FROM, PLANT_TO = "src/AircraftManager.cpp", "ui::Px(9)", "ui::Px(10)"
+PLANT_FILE, PLANT_FROM, PLANT_TO = "src/AircraftManager.cpp", "UI_PX(9)", "UI_PX(10)"
 
-ATOM = re.compile(r"^(?:[A-Za-z_][A-Za-z_0-9]*(?:::[A-Za-z_][A-Za-z_0-9]*)*|\d+(?:\.\d*)?f?)$")
-METHODS = [(".setTextRole(", ".setTextSize("), (".strokeLine(", ".drawLine("), (".strokeCircle(", ".drawCircle("),
-           (".strokeRect(", ".drawRect("), (".dot(", ".fillCircle(")]
+MACROS = ("UI_PXF", "UI_PX")   # UI_PXF first: "UI_PX(" is not a prefix of "UI_PXF(", but keep the order explicit
+METHODS = [(".UI_TEXT(", ".setTextSize("), (".UI_LINE(", ".drawLine("), (".UI_CIRCLE(", ".drawCircle("),
+           (".UI_RECT(", ".drawRect("), (".UI_DOT(", ".fillCircle(")]
+IF_UI = "#if UI_SCALE > 1"
 
 
 def strip_comments(text):
@@ -60,12 +67,14 @@ def strip_comments(text):
 
 
 def unwrap(line, name):
-    """Replace every name( X ) with X (or (X) when X is not one token). Returns the line and how many it replaced."""
+    """Replace every name( X ) with X, exactly as the UI_SCALE 1 macro does. Returns the line and the count."""
     count = 0
+    pat = re.compile(r"(?<![A-Za-z_0-9])" + re.escape(name) + r"\(")
     while True:
-        k = line.find(name + "(")
-        if k < 0:
+        m = pat.search(line)
+        if not m:
             return line, count
+        k = m.start()
         depth, j = 0, k + len(name)
         while j < len(line):
             if line[j] == "(":
@@ -77,17 +86,14 @@ def unwrap(line, name):
             j += 1
         if depth != 0:
             raise ValueError("unbalanced %s( in: %s" % (name, line.strip()))
-        inner = line[k + len(name) + 1:j].strip()
-        line = line[:k] + (inner if ATOM.match(inner) else "(" + inner + ")") + line[j + 1:]
+        line = line[:k] + line[k + len(name) + 1:j] + line[j + 1:]
         count += 1
 
 
 def rewrite(line, tally):
-    for name in ("ui::Pxf", "ui::Px"):
+    for name in MACROS:
         line, c = unwrap(line, name)
         tally[name] = tally.get(name, 0) + c
-    line, c = re.subn(r"\bui::S\b(?![A-Za-z_0-9])", "1", line)
-    tally["ui::S"] = tally.get("ui::S", 0) + c
     for a, b in METHODS:
         c = line.count(a)
         if c:
@@ -96,14 +102,47 @@ def rewrite(line, tally):
     return line
 
 
+def select_s1(lines, tally):
+    """Keep what the preprocessor keeps at UI_SCALE 1 from `#if UI_SCALE > 1` blocks: the #else lines. Other
+    directives are ordinary lines (compared with the base). Any other test of UI_SCALE is refused."""
+    out, stack = [], []   # stack entries: [kind, keeping] -- kind "ui" or "other"
+    for plain in lines:
+        d = plain.startswith("#")
+        if d and "UI_SCALE" in plain and plain != IF_UI:
+            raise ValueError("a directive tests UI_SCALE in a way this checker does not model: %s" % plain)
+        skipping = any(k == "ui" and not keep for k, keep in stack)
+        if d and plain == IF_UI:
+            stack.append(["ui", False]); tally[IF_UI] = tally.get(IF_UI, 0) + 1
+            continue
+        if d and re.match(r"#\s*if(n?def)?\b", plain):
+            stack.append(["other", True])
+        elif d and re.match(r"#\s*(else|elif)\b", plain) and stack and stack[-1][0] == "ui":
+            if plain.split()[0] != "#else":
+                raise ValueError("#elif in a UI_SCALE block: %s" % plain)
+            stack[-1][1] = True
+            continue
+        elif d and re.match(r"#\s*endif\b", plain):
+            if not stack:
+                raise ValueError("#endif with no #if")
+            kind = stack.pop()[0]
+            if kind == "ui":
+                continue
+        if not skipping:
+            out.append(plain)
+    if stack:
+        raise ValueError("an #if is not closed")
+    return out
+
+
 def norm_lines(text, head):
     """The comparable lines of a file: comments dropped, whitespace collapsed, blanks removed. For the head, also the
-    S == 1 rewrite, and how many lines it changed by each rule."""
+    UI_SCALE 1 selection and rewrite, and how many lines the rewrite changed."""
     tally, lines, rewritten = {}, [], 0
-    for raw in strip_comments(text).split(chr(10)):
-        plain = " ".join(raw.split())
-        if not plain:
-            continue
+    plain_lines = [" ".join(raw.split()) for raw in strip_comments(text).split(chr(10))]
+    plain_lines = [p for p in plain_lines if p]
+    if head:
+        plain_lines = select_s1(plain_lines, tally)
+    for plain in plain_lines:
         if head:
             r = " ".join(rewrite(plain, tally).split())
             rewritten += r != plain
@@ -176,7 +215,11 @@ def run(base, head, plant=False):
             assert planted != ht
             ht = planted
             print("plant: the first %s in %s is now %s" % (PLANT_FROM, path, PLANT_TO))
-        v = judge(path, bt, ht, entries)
+        try:
+            v = judge(path, bt, ht, entries)
+        except ValueError as e:
+            print("RIG: %s: %s" % (path, e))
+            return 2
         rules = ", ".join("%s %d" % (k, c) for k, c in sorted(v["tally"].items()) if c)
         print("%s: base %d lines, head %d; rewritten %d (%s); differing %d, unexplained %d"
               % (path, v["base"], v["head"], v["rewritten"], rules or "none", v["loose"], len(v["unexplained"])))
@@ -205,20 +248,34 @@ def selftest():
         "    const int r = 4 + static_cast<int>(phase * 16.0f);",
         "    backbuffer.fillCircle(x, y, 3, c);",
         "    tft.setTextSize(1);",
+        "    int Chord(int a, int b) const { return ChordWidthPx(a, b); }",
+        "    const int t = x - (a + b);",
+        "#ifdef KEEP",
         "    const char* s = \"// not a comment\";",
+        "#endif",
         "}"])
     head = chr(10).join([
         "void f(Canvas& backbuffer) {",
-        "    backbuffer.setTextRole(1); /* reworded */",
-        "    backbuffer.strokeCircle(x, y, ui::Px(7), HL);",
-        "    backbuffer.strokeLine(x,  y - ui::Px(9), x + ui::Px(9), y,  col);",
-        "    const int r = ui::Px(4 + static_cast<int>(phase * 16.0f));",
-        "    backbuffer.dot(x, y, ui::Px(3), c);",
-        "    tft.setTextSize(ui::S);",
+        "    backbuffer.UI_TEXT(1); /* reworded */",
+        "    backbuffer.UI_CIRCLE(x, y, UI_PX(7), HL);",
+        "    backbuffer.UI_LINE(x,  y - UI_PX(9), x + UI_PX(9), y,  col);",
+        "    const int r = UI_PX(4 + static_cast<int>(phase * 16.0f));",
+        "    backbuffer.UI_DOT(x, y, UI_PX(3), c);",
+        "    tft.setTextSize(UI_PX(1));",
+        "#if UI_SCALE > 1",
+        "    int Chord(int a, int b) const { return ChordWidthPx(a, b, SCREEN_SIZE, UI_PX(INSET)); }",
+        "    int Scale() const { return ui::S; }",
+        "#ifdef NESTED",
+        "    nested();",
+        "#endif",
+        "#else",
+        "    int Chord(int a, int b) const { return ChordWidthPx(a, b); }",
+        "#endif",
+        "    const int t = x - (a + b);",
+        "#ifdef KEEP",
         "    const char* s = \"// not a comment\";",
+        "#endif",
         "}"])
-    paren = "+\tconst int r = (4 + static_cast<int>(phase * 16.0f));"
-    paren_base = "-\tconst int r = 4 + static_cast<int>(phase * 16.0f);"
     cases = []
 
     def case(name, h, extra, want_unexplained, want_stale=0):
@@ -230,15 +287,31 @@ def selftest():
         print("  %s %s: unexplained %d (want %d), stale %d (want %d)"
               % ("ok " if ok else "BAD", name, len(v["unexplained"]), want_unexplained, stale, want_stale))
 
-    case("clean head, the non-token Px listed", head, [paren, paren_base], 0)
-    case("CONTROL: one Px moved by 1 px", head.replace("ui::Px(9)", "ui::Px(10)", 1), [paren, paren_base], 2)
-    case("CONTROL: the non-token Px not listed", head, [], 2)
-    case("CONTROL: a stale exception", head, [paren, paren_base, "+\tnothing like this"], 0, want_stale=1)
-    case("CONTROL: a dot radius moved", head.replace("ui::Px(3)", "ui::Px(4)"), [paren, paren_base], 2)
+    def refused(name, h):
+        try:
+            judge("t", base, h, [])
+            cases.append(False); print("  BAD %s: not refused" % name)
+        except ValueError:
+            cases.append(True); print("  ok  %s: refused" % name)
+
+    case("clean head: macros, a UI_SCALE block, a nested #ifdef inside it", head, [], 0)
+    case("CONTROL: one UI_PX moved by 1 px", head.replace("UI_PX(9)", "UI_PX(10)", 1), [], 2)
+    case("CONTROL: a dot radius moved", head.replace("UI_PX(3)", "UI_PX(4)"), [], 2)
+    case("CONTROL: the #else line differs from the base", head.replace("return ChordWidthPx(a, b); }",
+                                                                       "return ChordWidthPx(a, b, 1); }"), [], 2)
+    case("CONTROL: a sum in UI_PX loses its brackets", head.replace("x - (a + b);", "x - UI_PX(a + b);"), [], 2)
+    case("CONTROL: a ui::S outside any block", head.replace("tft.setTextSize(UI_PX(1));", "tft.setTextSize(ui::S);"),
+         [], 2)
+    case("CONTROL: a UI_SCALE block with no #else drops the base line",
+         head.replace("#else" + chr(10) + "    int Chord(int a, int b) const { return ChordWidthPx(a, b); }" + chr(10),
+                      ""), [], 1)
+    case("CONTROL: a stale exception", head, ["+\tnothing like this"], 0, want_stale=1)
     try:
-        unwrap("a ui::Px(3", "ui::Px"); cases.append(False); print("  BAD unbalanced Px( not refused")
+        unwrap("a UI_PX(3", "UI_PX"); cases.append(False); print("  BAD unbalanced UI_PX( not refused")
     except ValueError:
-        cases.append(True); print("  ok  unbalanced Px( refused")
+        cases.append(True); print("  ok  unbalanced UI_PX( refused")
+    refused("#if UI_SCALE == 1", head.replace(IF_UI, "#if UI_SCALE == 1"))
+    refused("an unclosed UI_SCALE block", head.replace(chr(10) + "#endif" + chr(10) + "    const int t", chr(10) + "    const int t"))
     bad = cases.count(False)
     print("S1-VALUES SELFTEST %s" % ("PASSED" if not bad else "FAILED: %d case(s)" % bad))
     return 0 if not bad else 1
