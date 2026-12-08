@@ -545,3 +545,43 @@ describe("/v1/blips age ceiling (MAX_PICTURE_AGE_S)", () => {
     await expectNoFreshPicture(await call(blips(26), env));
   });
 });
+
+// EVERY BODY THE CEILING CAN SEE COMES FROM ONE PRODUCER: buildFresh (blips.ts), whose `t` is
+// floor(upstreamNowMs(json.now) / 1000). pictureTooOld REFUSES a body without a readable `t`, so a
+// branch of upstreamNowMs that ever yielded one would 503 every board on that path -- an outage caused
+// by the ceiling. One test per branch, each at age 0 (registration correction 1; sabotages S8, S9).
+describe("/v1/blips: every producer's picture passes the ceiling at age 0", () => {
+  const tilePath = (lat: number) => `/v2/lat/${lat}.00/lon/120.00/dist/24`;
+  const blips = (lat: number) => apiRequest(`/v1/blips?lat=${lat}&lon=120&r=40`);
+  const ac = (lat: number) => [makeAc({ hex: `d${lat}001`, lat, lon: 120 })];
+
+  async function expectServed(res: Response): Promise<number> {
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Cache")).toBe("MISS");
+    return ((await res.json()) as { t: number }).t;
+  }
+
+  it("PR1: an upstream `now` in epoch ms", async () => {
+    const nowMs = Date.now();
+    fetchMock.get(LOL).intercept({ path: tilePath(27) }).reply(200, pointBody(ac(27), nowMs));
+    expect(await expectServed(await call(blips(27)))).toBe(Math.floor(nowMs / 1000));
+  });
+
+  it("PR2: an upstream `now` in epoch SECONDS", async () => {
+    const nowS = Math.floor(Date.now() / 1000);
+    fetchMock.get(LOL).intercept({ path: tilePath(28) }).reply(200, pointBody(ac(28), nowS));
+    expect(await expectServed(await call(blips(28)))).toBe(nowS);
+  });
+
+  it("PR3: an upstream body with NO `now` (the clock fallback)", async () => {
+    fetchMock.get(LOL).intercept({ path: tilePath(29) }).reply(200, JSON.stringify({ ac: ac(29), msg: "No error", total: 1 }));
+    const t = await expectServed(await call(blips(29)));
+    expect(Math.abs(t * 1000 - Date.now())).toBeLessThan(2_000);
+  });
+
+  it("PR4: an upstream `now` that is not a number (the clock fallback)", async () => {
+    fetchMock.get(LOL).intercept({ path: tilePath(30) }).reply(200, JSON.stringify({ ac: ac(30), msg: "No error", now: "soon", total: 1 }));
+    const t = await expectServed(await call(blips(30)));
+    expect(Math.abs(t * 1000 - Date.now())).toBeLessThan(2_000);
+  });
+});
