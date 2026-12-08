@@ -127,7 +127,7 @@ struct Board
     }
 };
 
-static const char* SSID = "ExampleNet-Doc";
+static const char* SSID = "<test-ssid-p10>";   // a placeholder (docs/wifi-scrub.md), not a network
 static const char* PASS = "Example-Doc-Pass";
 
 int main()
