@@ -32,6 +32,8 @@
 
 #if defined(BLIPSCOPE_VARIANT_S3_21)
   #include "variants/s3_21.h"
+#elif defined(BLIPSCOPE_VARIANT_S3_28C)
+  #include "variants/s3_28c.h"   // Waveshare ESP32-S3-Touch-LCD-2.8C: the 2.1's board with a GT911 and its own ST7701 table
 #elif defined(BLIPSCOPE_VARIANT_S3_128)
   #include "variants/s3_128.h"
 #elif defined(BLIPSCOPE_VARIANT_S3_146)

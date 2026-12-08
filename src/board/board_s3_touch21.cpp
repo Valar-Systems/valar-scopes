@@ -16,8 +16,11 @@
 // All I2C goes through LovyanGFX's own lgfx::i2c (the same owner as the touch driver) so we
 // don't fight Arduino Wire for I2C port 0. Every call here runs on the loop task, in lockstep
 // with the touch poll, so the bus is naturally serialized -- no extra mutex needed.
+//
+// The 2.8C (BLIPSCOPE_VARIANT_S3_28C) shares this file: the same TCA9554 at 0x20 with the same EXIO roles, the same
+// IMU and buzzer, and the same RGB scan-out (include/variants/s3_28c.h).
 
-#if defined(BLIPSCOPE_VARIANT_S3_21)
+#if defined(BLIPSCOPE_VARIANT_S3_21) || defined(BLIPSCOPE_VARIANT_S3_28C)
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp> // lgfx::i2c
@@ -217,4 +220,4 @@ void board::Present(LGFX& tft, LGFX_Sprite& frame, int bandY)
     }
 }
 
-#endif // BLIPSCOPE_VARIANT_S3_21
+#endif // BLIPSCOPE_VARIANT_S3_21 || BLIPSCOPE_VARIANT_S3_28C

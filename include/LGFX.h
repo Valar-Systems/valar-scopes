@@ -334,8 +334,10 @@ public:
 
 #if defined(BLIPSCOPE_TOUCH_GT911)
         {
-            // GT911 on I2C1, shared with the board's ES8311 codec (which nothing here drives). INT and RST
-            // are not wired, so the chip is polled; Touch_GT911 tries 0x5D and 0x14 in turn.
+            // The P4 4-inch: GT911 on I2C1, shared with the board's ES8311 codec (which nothing here drives). INT
+            // and RST are not wired, so the chip is polled; Touch_GT911 tries 0x5D and 0x14 in turn.
+            // The 2.8C (include/variants/s3_28c.h): GT911 on I2C0 with the TCA9554 and the IMU, INT on GPIO16, and
+            // its reset on expander EXIO2, which variant::BoardPreInit() pulses, so pin_rst is -1 here too.
             auto cfg = _touch.config();
             cfg.x_min = 0;
             cfg.x_max = variant::PANEL_SIZE - 1;

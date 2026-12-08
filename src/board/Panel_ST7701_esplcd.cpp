@@ -18,7 +18,7 @@
 // on_frame_buf_complete callback, which fires exactly when the wrap moves the bounce onto B and frees
 // A. Drawing always lands in the truly-idle buffer -> no tearing.
 
-#if defined(BLIPSCOPE_VARIANT_S3_21)
+#if defined(BLIPSCOPE_VARIANT_S3_21) || defined(BLIPSCOPE_VARIANT_S3_28C)
 
 #include "Panel_ST7701_esplcd.hpp"
 
@@ -42,6 +42,10 @@ static bool IRAM_ATTR onFrameComplete(esp_lcd_panel_handle_t, const esp_lcd_rgb_
   return hpw == pdTRUE;
 }
 
+#if defined(BLIPSCOPE_VARIANT_S3_28C)
+// The 2.8C's own ST7701 table, from Espressif's board file for it (the header in the .inc names the source).
+#include "st7701_init_s3_28c.inc"
+#else
 // ST7701 register init, transcribed verbatim from the vendor BSP. Format: <cmd>, <param count>,
 // <params...>, repeated, terminated by the 0xFE sentinel (0xFE is not a real ST7701 command). The
 // sleep-out/display-on tail with its long delays is issued imperatively after this table.
@@ -89,6 +93,7 @@ static const uint8_t ST7701_INIT[] = {
   0x3A, 1, 0x66,                                   // COLMOD (RGB666 over the 16-bit bus)
   0xFE,                                            // terminator
 };
+#endif
 
 bool Panel_ST7701_esplcd::init(bool use_reset)
 {
@@ -217,4 +222,4 @@ void Panel_ST7701_esplcd::display(uint_fast16_t, uint_fast16_t, uint_fast16_t, u
   }
 }
 
-#endif // BLIPSCOPE_VARIANT_S3_21
+#endif // BLIPSCOPE_VARIANT_S3_21 || BLIPSCOPE_VARIANT_S3_28C

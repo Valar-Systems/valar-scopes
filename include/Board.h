@@ -24,7 +24,7 @@ namespace board {
         float ax, ay, az; // acceleration in g
     };
 
-#if defined(BLIPSCOPE_VARIANT_S3_21) || defined(BLIPSCOPE_VARIANT_S3_146)
+#if defined(BLIPSCOPE_VARIANT_S3_21) || defined(BLIPSCOPE_VARIANT_S3_146) || defined(BLIPSCOPE_VARIANT_S3_28C)
     void BuzzerChirp(uint16_t ms); // start a short beep (non-blocking)
     void BuzzerUpdate();           // pump each loop: ends a beep when its time is up
     bool ImuRead(Imu& out);        // read the accelerometer; false if the read failed
@@ -38,7 +38,7 @@ namespace board {
     inline bool ImuRead(Imu&) { return false; }
     inline void DisplayFlush(LGFX&) {}
 #endif
-#if defined(BLIPSCOPE_VARIANT_P4_40) || defined(BLIPSCOPE_VARIANT_S3_21)
+#if defined(BLIPSCOPE_VARIANT_P4_40) || defined(BLIPSCOPE_VARIANT_S3_21) || defined(BLIPSCOPE_VARIANT_S3_28C)
     // REG-U U2: the UI frame shown UI_SCALE times larger on the panel (board_p4_40.cpp, board_s3_touch21.cpp).
     void Present(LGFX& tft, LGFX_Sprite& frame, int bandY);
 #else
