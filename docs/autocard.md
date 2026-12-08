@@ -49,11 +49,33 @@ it, because `SaveToggle` writes "false" only for names the page's `cfg-toggles` 
 (`test/host/fixtures/v20_form_checkboxes.txt`, generated from the v20 tag by `gen_v20_form_checkboxes.py`). **Changing
 `DEFAULT_ON` later needs a ConfigMigration entry.**
 
-## Provisional values
+## The sizing (proposed, pending the owner)
 
-`DWELL_MS` (20 s, how long an untouched card stays) and `GAP_MS` (120 s, the minimum gap) are provisional. They come
-from a count of real passes at 3, 5 and 8 km through Blipscope Cloud, by the rules frozen in the registration
-(section 4.5). `TOUCH_QUIET_MS` (15 s) is not sized: it is about the hand, not the sky.
+Real passes were counted through Blipscope Cloud on 2026-12-08, 04:56-13:45Z, at three public places in UK daylight,
+by rules frozen before any daylight data existed. A pass is one aircraft's run of positions with no gap over 10
+minutes; it counts at a distance if its closest approach (taken along each segment between positions) is within it.
+Daylight is the device's own night rule. Passes per complete daylight hour, mean:
+
+| place | 3 km | 5 km | 8 km | daylight hours |
+|---|---|---|---|---|
+| a big airport (Heathrow) | 80.0 | 81.2 | 87.0 | 5 |
+| a suburb (Watford) | 23.4 | 32.4 | 47.8 | 5 |
+| a country town (Hay-on-Wye) | 0.5 | 1.2 | 3.2 | 4 |
+
+The presence check (at least 20 airport passes at 3 km in every hour) held in all 5 hours; no answer failed, none was
+capped, and the data was a median 1.3 s old. Two predictions missed: the suburb at 3 km (23.4 against 2-15) and at 5 km
+(32.4 against 5-30) carries far more traffic than expected.
+
+The proposals, by those frozen rules:
+
+- **Distance: 3** (unchanged). Moving to 5 needed both a quiet town (0.5 < 1: yes) and a quiet suburb (32.4 <= 12: no).
+- **Card time (`DWELL_MS`): 30 s.** A suburban pass spends a median 41.8 s inside 3 km (117 passes); rounded to 40
+  and held to the registered 10-30 s.
+- **Gap (`GAP_MS`): 120 s**, the smallest of 30/60/120/180/300/600 s at which cards fill at most 20% of a daylight hour
+  next to the airport (16.5%; 24.3% at 60 s). At 120 s the gap skips 299 of 400 airport passes, 55 of 117 suburban
+  ones and none of the town's 2; an owner near the airport sees about 20 cards a daylight hour, in the suburb about 12.
+
+`TOUCH_QUIET_MS` (15 s) is not sized: it is about the hand, not the sky.
 
 ## For the owner (listed, not decided on the branch)
 

@@ -21,9 +21,13 @@ namespace autocard {
  *  this default needs a ConfigMigration entry (a default only reaches keys that were never saved). */
 constexpr bool DEFAULT_ON = true;
 
-/** How long an untouched auto card stays open, at most. PROVISIONAL until the sizing (registration 4.5, P-T). */
-constexpr uint32_t DWELL_MS = 20000;
-/** The minimum gap between one auto card closing and the next opening. PROVISIONAL until the sizing (P-G). */
+/** How long an untouched auto card stays open, at most. PROPOSED by the pass count of 2026-12-08 (rule P-T, see
+ *  docs/autocard.md): a suburban pass spends a median 41.8 s inside 3 km, rounded to 40 and held to the registered
+ *  10-30 s, so 30 s. Pending the owner's word. */
+constexpr uint32_t DWELL_MS = 30000;
+/** The minimum gap between one auto card closing and the next opening. PROPOSED by the same count (rule P-G): the
+ *  smallest gap at which cards fill at most 20% of a daylight hour next to a big airport (16.5% at 120 s, 24.3% at
+ *  60 s). Pending the owner's word. */
 constexpr uint32_t GAP_MS = 120000;
 /** "Not while touching": no auto card until this long after the last touch sample (assumption A4, not sized). */
 constexpr uint32_t TOUCH_QUIET_MS = 15000;
