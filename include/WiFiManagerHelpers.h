@@ -10,6 +10,7 @@
 // NOT inside the diag guard below: the portal ladder ships. (It was briefly put
 // there by an edit whose anchor matched exactly once -- in the wrong block.)
 #include "PortalTimeoutPolicy.h"
+#include "FactoryReset.h"      // REG-WIFI-HOST D5: the portal's /erase goes through Perform on a P4
 #include "JoinFailure.h"       // the setup screen names the last failure
 #ifdef BLIPSCOPE_JOIN_DIAG
 #include "JoinDiagScreen.h"
@@ -206,6 +207,12 @@ namespace WiFiManagerHelpers
 
         // Credentials live in the SDK's own store (WiFiManager put them there); read
         // them back rather than keeping a second copy of the password anywhere.
+        // EXCEPT ON A P4 (variant::WIFI_CREDS_ON_HOST): there the SDK's store is on
+        // the C6, RAM-only and reset at every boot, so it is empty on every boot
+        // until hostwifi::SeedAtBoot() writes the P4's own copy back into it (main.cpp,
+        // before ConfigureWiFiManager). This still reads the SDK's store -- the copy
+        // only refills it. The copy is the S3 store's exposure class: plaintext NVS
+        // on the device's own flash, never sent anywhere, never printed.
         WiFi.mode(WIFI_STA); // starts the driver so the saved config is readable
         wifi_config_t conf = {};
         if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK) return false;
@@ -497,14 +504,34 @@ namespace WiFiManagerHelpers
     /// the body, which carry the customer's Wi-Fi password on /wifisave.
     inline void TimePortalRequests(WiFiManager& wm)
     {
-        wm.setWebServerCallback([&wm]() {
-            wm.server->addMiddleware([](WebServer& srv, Middleware::Callback next) -> bool {
+        WiFiManager* const wmp = &wm;
+        wm.setWebServerCallback([wmp]() {
+            wmp->server->addMiddleware([wmp](WebServer& srv, Middleware::Callback next) -> bool {
                 // Captured BEFORE next(): WebServer::_handleRequest() clears the URI
                 // when the handler returns (WebServer.cpp: _currentUri = ""), and the
                 // first version of this read it afterwards and logged every request
                 // with no path -- unable to tell the captive page from /wifi's scan.
                 const String host = srv.hostHeader();
                 const String path = srv.uri();
+
+                // REG-WIFI-HOST D5: the path around factoryreset::Perform. WiFiManager's
+                // own "Erase WiFi config" (its info-page button, the /erase route)
+                // calls WiFi_eraseConfig() directly -- no reset callback, no Perform.
+                // On a P4 that erases the radio and leaves the P4's own copy, so the
+                // next boot would seed the erased network straight back. Route it
+                // through Perform first; next() then lets WiFiManager's erase page and
+                // reboot run as before. Perform runs on the setup task here (this
+                // WebServer is served from inside autoConnect, and loop() has not
+                // started), so FactoryReset.h's loop-task rule, which guards against
+                // the ASYNC config server racing the loop's NVS writers, is not
+                // crossed. Not done on the S3s: there the same button only leaves the
+                // fast-join pin behind, which TryFastJoin ignores once the store is
+                // empty (a finding for after v20).
+                if constexpr (variant::WIFI_CREDS_ON_HOST) {
+                    if (path == "/erase")
+                        factoryreset::Perform(factoryreset::Tier::Wifi, [wmp]() { wmp->resetSettings(); });
+                }
+
                 const uint32_t t0 = millis();
                 const bool r = next();
                 const uint32_t n = ++ReqSinceAssoc();

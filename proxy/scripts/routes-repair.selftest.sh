@@ -12,6 +12,9 @@ if ! fk1=$(npx --no-install tsx scripts/routes-fk1.ts --check staging 2>&1); the
 fi
 T="$(mktemp -d)"; F="$T/fx"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/tmp"; PT="$(cygpath -w "$T/tmp" 2>/dev/null || echo "$T/tmp")"; export TMPDIR="$T/tmp" TEMP="$PT" TMP="$PT"
+# POLL3 (_handoffs/uk-data/routes-raw-fix-registration-20261208.frozen.md): every read-after-write poll this file reaches
+# waits 1 ms between reads instead of 15 s. Read only with the fake KV (ROUTES_KV_CLI); it never changes the number of reads.
+export ROUTES_POLL_INTERVAL_MS=1
 npx tsx scripts/routes-fixture.mts "$F" > "$T/fixture.out" 2>&1 || { cat "$T/fixture.out"; echo "SELFTEST FAILED: the fixture did not build"; exit 1; }
 
 pass=0; fail=0; failed=""
@@ -114,6 +117,20 @@ back=$(js 'const fs=require("fs"); const s=JSON.parse(fs.readFileSync(process.ar
 const rt=(o)=>Object.keys(o).filter((k)=>k.startsWith("rt:")).sort(); const x=rt(s), y=rt(a);
 process.stdout.write(x.length===y.length && x.every((k,i)=>k===y[i] && s[k]===a[k]) ? "as before the repair" : "differs")' "$T/s.json" "$T/after-removal.json")
 if [ "$rc" = 0 ] && [ "$back" = "as before the repair" ]; then ok RM-u; else bad RM-u "restore exit $rc; the store $back"; fi
+
+# ---- SAW7 (read-after-write; _handoffs/uk-data/routes-raw-fix-registration-20261208.frozen.md section 5): the one
+# repaired key reads not-found twice after its put. The mark arms on the put, so RM2's read before it answers truly.
+# Today: `REFUSING (RM9): 1 repaired key(s) did not read back byte-identical. ...` (RED: the row asserts the repair).
+base; rmkeys 1
+vr "$T/saw7v.out" --env staging --file "$F/new.tar.gz" --out-missing "$T/m-saw7.json" > /dev/null
+q=$(SM_KEY="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))[0]??"")' "$T/removed.json")" \
+  node scripts/routes-stalemark.mjs mark "$T/s.json" staging null 2 write "$F/expect.json")
+if [ "$q" != planted ]; then bad SAW7 "VOID: the plant did not take ($q)"
+else
+  rc=$(wr "$T/saw7.out" "${RM[@]}" --repair-missing "$T/m-saw7.json" --backup "$(nobk saw7)")
+  if [ "$rc" = 0 ] && line_is "$T/saw7.out" "repair-missing: re-put 1 key(s) (missing 1, ttl 0) from the sealed snapshot $NEW12; read back 1/1 byte-identical"; then ok SAW7
+  else bad SAW7 "exit $rc; RM9's refusal printed: $(line_is "$T/saw7.out" "REFUSING (RM9): 1 repaired key(s) did not read back byte-identical. Verify, and do not repair again without a ruling." && echo yes || echo no)"; fi
+fi
 
 # ---- the refusals: each exit 2, its own tag, and the store byte-identical -------------------------------------------
 refused() { # refused <row> <tag> <outfile> <rc> <h0>
