@@ -35,9 +35,18 @@
 //    (Widest), whatever is shown in it. BannerBox is fed that width, so the box moves only when the family changes:
 //    once per stale episode, at NoData. The text is centred in the box.
 //
-// Header-only, including only DiscGeometry.h (itself pure), <cstdint> and <cstdio>, so test/host/test_stale_look.cpp compiles it
-// as is.
+// 5. THE FROM-POINT KEEPS FLYING (pause option 1, accepted by the owner, 2026-12-09; REG-OPT1 O). A fresh fix starts a
+//    blend from where the contact was drawn at the merge. That from-point used to stand still while the blend's
+//    target flew on at the new fix's speed, so the drawn contact first lagged and then surged to catch up (a peak of
+//    1.64-1.71x its speed in the host render). Now TrackedAircraft::GetDisplayPosition carries the from-point on from
+//    the merge at the PREVIOUS fix's speed and track (CarryForward: PredictPosition's own flat-earth step), by the
+//    same ProjectMs and MAX_DR_SECONDS cap as the dead reckoning, so the hold stops it on the same frame. The blend
+//    then eases only the correction between the old track and the new one.
+//
+// Header-only, including only DiscGeometry.h (itself pure), <cmath>, <cstdint> and <cstdio>, so
+// test/host/test_stale_look.cpp compiles it as is.
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 
@@ -158,6 +167,19 @@ inline bool JumpOnRelease(const Hold& before, const Hold& after, unsigned long f
 {
     if (!before.on || after.on) return false;
     return (long)(fixMs - before.atMs) > 0;
+}
+
+// THE FROM-POINT (rule 5). Where a point at (lat, lon), moving at velMs m/s along trkDeg (clockwise from north), is
+// `seconds` later: TrackedAircraft::PredictPosition's flat-earth step (111,320 m per degree, the longitude step divided
+// by cos of the START latitude), worked in double. Pure, so test_stale_look.cpp pins it (rows F1-F5).
+inline void CarryForward(float lat, float lon, float velMs, float trkDeg, float seconds, float& outLat, float& outLon)
+{
+    const double kDegToRad = 0.017453292519943295769236907684886;
+    const double kMetresPerDeg = 111320.0;
+    const double d = (double)velMs * (double)seconds;
+    const double h = (double)trkDeg * kDegToRad;
+    outLat = (float)((double)lat + d * std::cos(h) / kMetresPerDeg);
+    outLon = (float)((double)lon + d * std::sin(h) / (kMetresPerDeg * std::cos((double)lat * kDegToRad)));
 }
 
 }  // namespace stalelook
