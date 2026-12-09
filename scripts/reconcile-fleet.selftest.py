@@ -521,6 +521,26 @@ red = sorted(k for k, v in got.items() if not v)
 off += bool(red)
 print("RC5-RC6 (the real source): %s -- red %s" % ("as predicted" if not red else "OFF-PREDICTION", red or "none"))
 
+# --- RC6-tmp (_handoffs/uk-data/rc6-tempdir-registration-20261209.frozen.md): rc56's fixture folder is gone afterwards. ----
+# rc56 runs with tempfile's directory pointed at a private, empty folder, and what it leaves there is counted. The control
+# makes one folder there itself, so a count that cannot see a leaked folder reads off. Printed apart from the RC5-RC6 line,
+# which the sabotage driver parses.
+with tempfile.TemporaryDirectory() as td:
+    old_tmp = tempfile.tempdir
+    tempfile.tempdir = td
+    try:
+        rc56(load(SRC))
+        left = len(os.listdir(td))
+        probe = tempfile.mkdtemp()
+        counted = len(os.listdir(td)) - left
+        os.rmdir(probe)
+    finally:
+        tempfile.tempdir = old_tmp
+off += left != 0
+print("RC6-tmp (the fixture leaves no folder): %s -- %d left" % ("as predicted" if left == 0 else "OFF-PREDICTION", left))
+off += counted != 1
+print("RC6-tmp-ctl (a leaked folder is counted): %s -- %d counted" % ("as predicted" if counted == 1 else "OFF-PREDICTION", counted))
+
 # --- P-MF7 and MF7-S9: the site feed's malformed-flags line (the malformed-flags registration, Addendum 1) -----------
 # sitefeed_lines is run on /healthz bodies built here: no network. Whole (lines, warnings) pairs are compared, never
 # fragments. On a source without the function every row is graded red by this file's own check, not by a traceback.
