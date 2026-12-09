@@ -335,6 +335,26 @@ int main()
     std::printf("  H5  across the wrap: %lu ms (want %lu)\n", p5, 0x1800UL);
     ck(p5 == 0x1800UL, "H5 the hold's arithmetic survives millis()'s wrap");
 
+    // R: THE JUMP (REG-OPT1 C5). JumpOnRelease(before, after, fix): only on the release frame, only for a fix after
+    // the stop.
+    {
+        stalelook::Hold off, on;
+        on.on = true;
+        on.atMs = 100000UL;
+        ck(!stalelook::JumpOnRelease(off, off, 120000UL), "R1 no hold, no jump");
+        ck(!stalelook::JumpOnRelease(on, on, 120000UL), "R2 the hold still on: no jump, even for a fix after the stop");
+        ck(!stalelook::JumpOnRelease(off, on, 120000UL), "R3 the frame the hold latches: no jump");
+        ck(stalelook::JumpOnRelease(on, off, 120000UL), "R4 the release frame, a fix after the stop: the jump");
+        ck(!stalelook::JumpOnRelease(on, off, 90000UL), "R5 the release frame, a fix before the stop: left as it was");
+        ck(!stalelook::JumpOnRelease(on, off, 100000UL), "R6 the release frame, a fix AT the stop: not after it");
+        stalelook::Hold w;   // the stop 0x1000 ms before millis() wraps
+        w.on = true;
+        w.atMs = ULONG_MAX - 0xFFFUL;
+        ck(stalelook::JumpOnRelease(w, off, 0x10UL) && !stalelook::JumpOnRelease(w, off, ULONG_MAX - 0x1FFFUL),
+           "R7 across the wrap: a fix after the wrap is after the stop; a fix before the stop is not");
+        std::printf("  R   the jump's table: 7 cases" "\n");
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

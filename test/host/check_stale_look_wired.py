@@ -29,6 +29,9 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
       DrawStaleIndicator centres the line in that box.
   W12 the ladder's thresholds that test_stale_look.cpp's enumeration (N1) transcribes: CurrentStaleStage's
       AGING_MS 75000UL and NODATA_MS from TrackedAircraft::MAX_DR_SECONDS, which is 600.0f.
+  W13 the jump (REG-OPT1): Update copies the hold before stepping it (`const stalelook::Hold holdBefore =
+      TrackedAircraft::skyHold;`), and right after StepHold, before AdvanceSweep, completes the blend of every
+      contact stalelook's JumpOnRelease names (`t.blendAlpha = 1.0f`); the file calls it exactly once.
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
 so an extractor that reads nothing cannot pass by finding nothing.
@@ -191,6 +194,14 @@ def main():
         w9 = (am.count("stalelook::StepHold(") == 1 and upd.count(step) == 1
               and 0 <= s_at < a_at and s_at < c_at)
 
+    before = "const stalelook::Hold holdBefore = TrackedAircraft::skyHold;"
+    jump = "if (stalelook::JumpOnRelease(holdBefore, TrackedAircraft::skyHold, t.lastSeen)) t.blendAlpha = 1.0f;"
+    w13 = False
+    if upd is not None:
+        b_at, s_at, j_at, a_at = upd.find(before), upd.find(step), upd.find(jump), upd.find("AdvanceSweep();")
+        w13 = (am.count("stalelook::JumpOnRelease(") == 1 and upd.count(jump) == 1 and upd.count(before) == 1
+               and 0 <= b_at < s_at < j_at < a_at)
+
     w10 = banner.count("stalelook::Wording(rung, ageS, buf)") == 1 and banner.count("snprintf(") == 1
 
     w11 = (re.search(r"BannerBox\(\(int\)c\.textWidth\(stalelook::Widest\(family, buf\)\)", banner) is not None
@@ -212,7 +223,8 @@ def main():
             ("W9 the hold is stepped once a frame by the sweep's own test", w9),
             ("W10 the wording is rule 4's", w10),
             ("W11 the box holds its place: the family's width, the line centred", w11),
-            ("W12 the ladder's thresholds are the ones N1 enumerates", w12))
+            ("W12 the ladder's thresholds are the ones N1 enumerates", w12),
+            ("W13 the jump: the release frame completes every fresh contact's blend", w13))
     for name, ok in rows:
         print(f"{name}: {ok}")
     return 0 if all(ok for _, ok in rows) else 1

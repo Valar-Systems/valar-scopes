@@ -53,6 +53,14 @@ DAYS = "constexpr unsigned long kDaysFromS = 100UL * 3600UL;\n"
 FED = "stalelook::BannerBox((int)c.textWidth(stalelook::Widest(family, buf)), (int)c.fontHeight(), STALE_PAD_X,"
 CENTRED = "    backbuffer.drawString(buf, b.x + (b.w - (int)backbuffer.textWidth(buf)) / 2, b.y + STALE_PAD_Y);\n"
 AGING = "    constexpr unsigned long AGING_MS = 75000UL;\n"
+JUMPRULE = "    return (long)(fixMs - before.atMs) > 0;\n"
+JUMPGATE = "    if (!before.on || after.on) return false;\n"
+SNAP = "            if (stalelook::JumpOnRelease(holdBefore, TrackedAircraft::skyHold, t.lastSeen)) t.blendAlpha = 1.0f;\n"
+# the jump block as Update holds it: two comment lines, the release test, the loop, the snap (S-JUMPFIRST moves it)
+JUMPBLOCK = ("    // THE JUMP (StaleLook.h, rule 3): on the frame the hold releases, every contact with a fix since the stop\n"
+             "    // finishes its blend, so it is drawn at its new place on this frame -- no slide from where it was held.\n"
+             "    if (holdBefore.on && !TrackedAircraft::skyHold.on)\n"
+             "        for (auto& [icao, t] : trackedAircraft)\n" + SNAP)
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
 # W ids for the wiring check)
@@ -85,7 +93,8 @@ PLANTS = [
      "test", {"H1", "H4"}),
     ("S-STUCK fresh data does not release the hold", HEADER, [(RELEASE, "    if (!sweepHidden) return;\n")],
      "test", {"H3"}),
-    ("S-UNSTEPPED Update never steps the hold", SOURCE, [(STEP, "")], "wired", {"W9"}),
+    # {W9, W13}: POST-HOC (REG-OPT1 17:40Z, fe ruling) -- W13 orders StepHold before the jump, so deleting it reds both
+    ("S-UNSTEPPED Update never steps the hold", SOURCE, [(STEP, "")], "wired", {"W9", "W13"}),
     ("S-LIVECLOCK the position reads the live clock", TRACKED,
      [(CLOCK, "        float localElapsed = (millis() - lastSeen) / 1000.0f;\n")], "wired", {"W8"}),
     # Rule 4, "STALE box: d" (REG_STALEGLOW 04:28:02Z, N7; the full red sets amended before any run).
@@ -101,11 +110,23 @@ PLANTS = [
      [(CENTRED, "    backbuffer.drawString(buf, b.x + STALE_PAD_X, b.y + STALE_PAD_Y);\n")], "wired", {"W11"}),
     ("S-PIN a threshold N1 does not enumerate", SOURCE,
      [(AGING, "    constexpr unsigned long AGING_MS = 60000UL;\n")], "wired", {"W12"}),
+    # THE JUMP (REG-OPT1 C5; the R table and W13).
+    ("S-NOJUMP the release never jumps", HEADER, [(JUMPRULE, "    (void)fixMs; return false;\n")],
+     "test", {"R4", "R7"}),
+    ("S-ATSTOP a fix at the stop jumps", HEADER,
+     [(JUMPRULE, "    return (long)(fixMs - before.atMs) >= 0;\n")], "test", {"R6"}),
+    ("S-ANYFIX every contact jumps on release", HEADER, [(JUMPRULE, "    (void)fixMs; return true;\n")],
+     "test", {"R5", "R6", "R7"}),
+    ("S-HELDJUMP the jump fires while the hold is on", HEADER,
+     [(JUMPGATE, "    if (!before.on) return false;\n    (void)after;\n")], "test", {"R2"}),
+    ("S-SLIDE Update never completes the blend", SOURCE, [(SNAP, "            (void)t;\n")], "wired", {"W13"}),
+    ("S-JUMPFIRST the jump runs before the hold is stepped", SOURCE, [(STEP + JUMPBLOCK, JUMPBLOCK + STEP)], "wired",
+     {"W13"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 27
+TEST_COUNT = 34
 WIRED_READS = (SOURCE, TRACKED, HEADER)
 
 
@@ -124,7 +145,7 @@ def deps(rel, seen=None):
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([GHN]\d+[a-z]?)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([GHNR]\d+[a-z]?)\s", output, re.M)}
 
 
 def wired_red(output):
