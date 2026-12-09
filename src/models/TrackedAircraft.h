@@ -2,6 +2,7 @@
 
 #include "CardCopy.h"
 #include "LabelCache.h"   // P6: the contact's label cache (one pointer here; the entry is in PSRAM)
+#include "StaleLook.h"    // the paint fade's floor, stated once (stalelook::kPaintFloor)
 
 #include "Aircraft.h"
 
@@ -26,6 +27,11 @@ struct TrackedAircraft {
     // PredictPosition. AircraftManager::CurrentStaleStage keys its NoData stage off
     // this exact value so the two can never disagree.
     static constexpr float MAX_DR_SECONDS = 600.0f;
+
+    // THE HOLD (include/StaleLook.h, rule 3): one for the whole sky, stepped once a frame by AircraftManager::Update.
+    // Static, because PredictPosition is reached through GetDisplayPosition from every screen that draws or hit-tests
+    // a contact, and all of them must see the same held picture.
+    static inline stalelook::Hold skyHold;
 
     enum class MetadataState : uint8_t { NotFetched, Fetching, Fetched };
     MetadataState metadataState = MetadataState::NotFetched;
@@ -284,8 +290,10 @@ struct TrackedAircraft {
         const float age = (millis() - lastPaintMs) / (float)periodMs;
         float b = 1.0f - age;
         // The whole contact (marker + trail + label) is scaled by this, so the
-        // floor keeps the dimmest state legible rather than only visible.
-        constexpr float floor = 0.30f;
+        // floor keeps the dimmest state legible rather than only visible. It is
+        // stated once, in StaleLook.h, because old data's steady brightness is
+        // derived from it (the midpoint of this fade's range).
+        constexpr float floor = stalelook::kPaintFloor;
         if (b < floor) b = floor;
         if (b > 1.0f) b = 1.0f;
         return b;
@@ -311,7 +319,8 @@ struct TrackedAircraft {
         if (state.timePosition > 0 && state.lastContact > 0)
             dataAgeOnArrival = (float)(state.lastContact - state.timePosition);
 
-        float localElapsed = (millis() - lastSeen) / 1000.0f;
+        // Live: now minus the fix, as always. While the sweep is stopped: only to the frame it stopped (the hold).
+        float localElapsed = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;
         float dt = localElapsed + dataAgeOnArrival;
 
         // Cap the dead-reckoning horizon. Between polls dt is a few seconds (up to
