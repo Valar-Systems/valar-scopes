@@ -756,6 +756,79 @@ saw6() { # saw6 <reads> <tag>: "ok" when the FIXED behaviour holds, else what wa
 v=$(saw6 2 saw6); if [ "$v" = ok ]; then ok SAW6; else bad SAW6 "$v"; fi
 v=$(saw6 -1 saw6b); if [ "$v" = ok ]; then ok SAW6b; else bad SAW6b "$v"; fi
 
+# =================================== PR: what each earlier read of a poll returned (A3, 2026-12-09) ==================
+# _handoffs/uk-data/routes-poll-reads-registration-20261209.frozen.md, section 3, and its addendum 1. A poll whose first
+# read did not satisfy it is followed by ONE line saying what its earlier reads returned: an older value, a not-found or
+# a read error. Each plant is proved, or the row reads VOID; every line a row names is compared WHOLE. PR7 is the
+# control: a clean run prints no such line.
+reads() { line_is "$1" "poll reads: $2"; }   # reads <out> <site and the rest of the line>
+
+# ---- PR1, PR2: the journal's first three reads after its put answer an OLDER journal (1) or a not-found (2) ----------
+pr12() { # pr12 <tag> <old|null> <the reads line's rest>: "ok" when both lines are printed, else what was seen
+  fresh; local p=planted q rc
+  if [ "$2" = old ]; then
+    p=$(SM old-journal "$T/s.json" staging "$F/expect.json"); q=$(SM_KEY=$J SM mark "$T/s.json" staging stored 3 write "$F/expect.json")
+  else q=$(SM_KEY=$J SM mark "$T/s.json" staging null 3 write "$F/expect.json"); fi
+  if [ -z "$SAWBASE" ] || [ "$p" != planted ] || [ "$q" != planted ]; then echo "VOID: the plant did not take ($p; $q; base $c0)"; return; fi
+  rc=$(wrun "$1")
+  if [ "$rc" = 0 ] && pollline "$T/$1.out" "journal read back as written" 4 && reads "$T/$1.out" "$3"; then echo ok
+  else echo "exit $rc; poll line $(yn pollline "$T/$1.out" "journal read back as written" 4); reads line $(yn reads "$T/$1.out" "$3")"; fi
+}
+v=$(pr12 pr1 old "journal: 3 earlier reads (older value 3, not found 0, read error 0)"); if [ "$v" = ok ]; then ok PR1; else bad PR1 "$v"; fi
+v=$(pr12 pr2 null "journal: 3 earlier reads (older value 0, not found 3, read error 0)"); if [ "$v" = ok ]; then ok PR2; else bad PR2 "$v"; fi
+
+# ---- PR3: after a PASS receipt, every one of the seal's journal reads is a read error (the fake's 429) ---------------
+PR3R="REFUSING (JN2): could not read meta:routes-pending (exit 1), and this is not a clean not-found. Nothing written."
+pr3() { # "ok" when the seal stops on its read errors and says so, else what was seen
+  fresh; rm -f "$T/pr3r.json"; local rw rv rc g
+  rw=$(wrun pr3)
+  rv=$(vrun "$T/pr3v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/pr3w.json" --expect-absent "$T/pr3d.json" --receipt "$T/pr3r.json")
+  if [ "$rw" != 0 ] || [ "$rv" != 0 ] || [ ! -f "$T/pr3r.json" ]; then echo "VOID: the run before the plant did not PASS (writer $rw, verify $rv)"; return; fi
+  # The plant's own proof: with the hook set, a read of the journal key fails as a rate limit, on this very store.
+  ROUTES_FAKEKV_GET_FAIL=$J ROUTES_FAKEKV_STORE="$T/s.json" node scripts/routes-fakekv.mjs kv key get "$J" --binding=ENRICH_KV --env=staging --remote > "$T/pr3g.out" 2>&1; g=$?
+  if [ "$g" != 1 ] || ! has "$T/pr3g.out" "429 Too Many Requests"; then echo "VOID: the read error did not take (exit $g)"; return; fi
+  rc=$(ROUTES_FAKEKV_GET_FAIL=$J run "$T/pr3s.out" "${SO[@]}" --receipt "$T/pr3r.json")
+  if [ "$rc" = 1 ] && line_is "$T/pr3s.out" "$PR3R" && pollline "$T/pr3s.out" "seal journal timeout" 21 \
+    && reads "$T/pr3s.out" "seal journal: 21 reads (older value 0, not found 0, read error 21)"; then echo ok
+  else echo "exit $rc; refusal $(yn line_is "$T/pr3s.out" "$PR3R"); poll line $(yn pollline "$T/pr3s.out" "seal journal timeout" 21); reads line $(yn reads "$T/pr3s.out" "seal journal: 21 reads (older value 0, not found 0, read error 21)")"; fi
+}
+v=$(pr3); if [ "$v" = ok ]; then ok PR3; else bad PR3 "$v"; fi
+
+# ---- PR4: the sampled changed key answers its OLD value for two rounds (SAW3's plant) ---------------------------------
+PR4R="sample: 2 earlier rounds (older value 2, not found 0, read error 0)"
+fresh; q=$( [ -n "$SAWBASE" ] && SM_KEY="$(wkey "$i3")" SM mark "$T/s.json" staging stored 2 write "$F/expect.json")
+if [ -z "$SAWBASE" ] || [ "$q" != planted ]; then bad PR4 "VOID: the plant did not take ($q; base $c0)"
+else
+  rc=$(wrun pr4)
+  if [ "$rc" = 0 ] && pollline "$T/pr4.out" "sample matched" 3 && reads "$T/pr4.out" "$PR4R"; then ok PR4
+  else bad PR4 "exit $rc; poll line $(yn pollline "$T/pr4.out" "sample matched" 3); reads line $(yn reads "$T/pr4.out" "$PR4R")"; fi
+fi
+
+# ---- PR5: the verify reads one written key's OLD value for two rounds (SAW4's plant) ----------------------------------
+PR5R="values: 2 earlier rounds (older value 2, not found 0, read error 0)"
+fresh; q=$( [ -n "$SAWBASE" ] && SM_KEY="$(wkey "$i4")" SM mark "$T/s.json" staging stored 2 write "$F/expect.json")
+if [ -z "$SAWBASE" ] || [ "$q" != planted ]; then bad PR5 "VOID: the plant did not take ($q; base $c0)"
+else
+  rw=$(wrun pr5); rv=$(vrun "$T/pr5v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/pr5w.json" --expect-absent "$T/pr5d.json")
+  if [ "$rw" = 0 ] && [ "$rv" = 0 ] && pollline "$T/pr5v.out" "values matched" 3 && reads "$T/pr5v.out" "$PR5R"; then ok PR5
+  else bad PR5 "verify $rv; poll line $(yn pollline "$T/pr5v.out" "values matched" 3); reads line $(yn reads "$T/pr5v.out" "$PR5R")"; fi
+fi
+
+# ---- PR6: the verify reads one deleted key's OLD value for two rounds (SAW5's plant) ----------------------------------
+PR6R="absence: 2 earlier rounds (older value 2, not found 0, read error 0)"
+fresh; q=$(SM_KEY="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).deletedKeys[0])' "$F/expect.json")" SM mark "$T/s.json" staging stored 2 write "$F/expect.json")
+if [ "$q" != planted ]; then bad PR6 "VOID: the plant did not take ($q)"
+else
+  rw=$(wrun pr6); rv=$(vrun "$T/pr6v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/pr6w.json" --expect-absent "$T/pr6d.json")
+  if [ "$rw" = 0 ] && [ "$rv" = 0 ] && pollline "$T/pr6v.out" "absence matched" 3 && reads "$T/pr6v.out" "$PR6R"; then ok PR6
+  else bad PR6 "verify $rv; poll line $(yn pollline "$T/pr6v.out" "absence matched" 3); reads line $(yn reads "$T/pr6v.out" "$PR6R")"; fi
+fi
+
+# ---- PR7: the control -- a clean write and verify print no `poll reads:` line at all -----------------------------------
+fresh; rw=$(wrun pr7); rv=$(vrun "$T/pr7v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/pr7w.json" --expect-absent "$T/pr7d.json")
+pn=$(cat "$T/pr7.out" "$T/pr7v.out" | grep -c '^poll reads:')
+if [ "$rw" = 0 ] && [ "$rv" = 0 ] && [ "$pn" = 0 ]; then ok PR7; else bad PR7 "writer $rw; verify $rv; $pn 'poll reads:' line(s) on a clean run"; fi
+
 # ---- TMP1: the tools leave no temp dir behind; TMP1-ctl: the children really used the private temp -----------------
 seen=$(node -e 'process.stdout.write(require("os").tmpdir())')
 case "$(echo "$seen" | tr '\\' '/' | tr 'A-Z' 'a-z')" in *"$(basename "$T" | tr 'A-Z' 'a-z')/tmp"*) ok TMP1-ctl ;; *) bad TMP1-ctl "a child's temp is not the private one" ;; esac
