@@ -23,6 +23,9 @@
 //   F1-F5 rule 5, the from-point keeps flying (REG-OPT1 O): CarryForward at zero speed and zero time (the start,
 //        bitwise), due north, due east at 60 N (the cos-of-latitude scaling), and 2 s + 3 s == 5 s with a CONTROL
 //        that the carry moved
+//   P1-P5 rule 6a, nothing new (REG_BADGES H28b): only while the sky is held, and only for a snapshot no newer than
+//        the one merged
+//   Q1-Q4 rule 6b, the absent: the grace is kept live, to the millisecond, and dropped at the hold's end
 //
 // The fade is TRANSCRIBED here from TrackedAircraft::PaintBrightness (1.0 at the pass, falling linearly to the floor
 // over one period), with the floor read from StaleLook.h -- the one place TrackedAircraft reads it too. The real
@@ -391,6 +394,29 @@ int main()
         std::printf("  F5  2 s + 3 s vs 5 s: |dlat| %.2e, |dlon| %.2e deg; the 5 s carry moved lon %.7f deg\n",
                     dLat, dLon, moved);
         ck(dLat <= 2e-6 && dLon <= 2e-6 && moved > 0.001, "F5 2 s then 3 s is 5 s (CONTROL: the carry moved)");
+    }
+
+    // P: RULE 6a (REG_BADGES H28b). NothingNew(hold, the snapshot's t, the t last merged).
+    {
+        stalelook::Hold off, on;
+        on.on = true;
+        on.atMs = 100000UL;
+        ck(!stalelook::NothingNew(off, 5000L, 5000L), "P1 not held: a repeated snapshot is merged, as ever");
+        ck(stalelook::NothingNew(on, 5000L, 5000L), "P2 held: the same snapshot again says nothing new");
+        ck(stalelook::NothingNew(on, 4990L, 5000L), "P3 held: an older snapshot says nothing new");
+        ck(!stalelook::NothingNew(on, 5001L, 5000L), "P4 held: a newer snapshot is news, however old it is");
+        ck(!stalelook::NothingNew(on, 0L, 5000L) && !stalelook::NothingNew(on, 5000L, 0L),
+           "P5 held: a source that states no time, or nothing merged since the settings were read, is news");
+        std::printf("  P   nothing new: 5 cases\n");
+    }
+
+    // Q: RULE 6b. DropAbsent(endsHold, ms since it was last seen, the grace).
+    {
+        ck(!stalelook::DropAbsent(false, 5000UL, 10000UL), "Q1 live, inside the grace: kept");
+        ck(!stalelook::DropAbsent(false, 10000UL, 10000UL), "Q2 live, at exactly the grace: kept");
+        ck(stalelook::DropAbsent(false, 10001UL, 10000UL), "Q3 live, past the grace: dropped");
+        ck(stalelook::DropAbsent(true, 5000UL, 10000UL), "Q4 the hold ends without it: dropped, grace or not");
+        std::printf("  Q   the absent: 4 cases\n");
     }
 
     std::printf("%d checks, %d failures\n", checks, failures);

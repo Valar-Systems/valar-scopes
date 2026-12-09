@@ -38,6 +38,14 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
       blendFromVel, blendFromTrk, carried, ...), carried from stalelook::ProjectMs(skyHold, millis(), lastSeen) with
       the MAX_DR_SECONDS cap and no millis() - lastSeen of its own, and blends from the carried point. W8 stays
       scoped to PredictPosition.
+  W15 a repeated snapshot changes nothing while the sky is held (rule 6a, REG_BADGES H28b): ConsumeFetchResult asks
+      stalelook::NothingNew(TrackedAircraft::skyHold, res->dataEpoch, mergedEpoch) once. When it says so, the age runs on
+      (dataLagAtMergeMs = ageMs, taken before the anchor moves) and the merged t stays; otherwise mergedEpoch takes the
+      snapshot's. It returns before the first aircraft is touched. Initialise() forgets the merged t, so the first
+      snapshot after a settings save is always merged.
+  W16 the freeze's end removes the absent (rule 6b): the prune's one test is stalelook::DropAbsent(endsHold, now -
+      it->second.lastSeen, graceMs), with endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed(), read after this
+      merge's age is set.
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
 so an extractor that reads nothing cannot pass by finding nothing.
@@ -248,6 +256,26 @@ def main():
            and "(unsigned long)(TrackedAircraft::MAX_DR_SECONDS * 1000.0f)" in stage
            and ta.count("static constexpr float MAX_DR_SECONDS = 600.0f;") == 1)
 
+    cfr, init = body(am, "ConsumeFetchResult"), body(am, "Initialise")
+    if cfr is None or "trackedAircraft.erase(it)" not in cfr or init is None or "lastFetch = millis()" not in init:
+        print("RIG: CONTROL blind: ConsumeFetchResult holds no prune, or Initialise was not read")
+        return 2
+    ask = "const bool nothingNew = stalelook::NothingNew(TrackedAircraft::skyHold, res->dataEpoch, mergedEpoch);"
+    keep = re.search(r"if \(nothingNew\)\s*dataLagAtMergeMs = ageMs;\s*else\s*mergedEpoch = res->dataEpoch;", cfr)
+    out = re.search(r"if \(nothingNew\) \{\s*delete res;\s*return;\s*\}", cfr)
+    first = cfr.find("for (auto& ac : res->aircraft)")
+    w15 = (cfr.count(ask) == 1 and am.count("stalelook::NothingNew(") == 1 and keep is not None and out is not None
+           and cfr.count("ageMs = gap + dataLagAtMergeMs;") == 1
+           and cfr.find("ageMs = gap + dataLagAtMergeMs;") < cfr.find("lastGoodDataMs = now;")
+           and cfr.find(ask) < keep.start() < out.start() < first and am.count("mergedEpoch = ") == 2
+           and init.count("mergedEpoch = 0;") == 1)
+
+    ends = "const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();"
+    drop = "if (!present && stalelook::DropAbsent(endsHold, now - it->second.lastSeen, graceMs))"
+    w16 = (cfr.count(ends) == 1 and cfr.count(drop) == 1 and am.count("stalelook::DropAbsent(") == 1
+           and 0 <= cfr.find("lastGoodDataMs = now;") < cfr.find(ends) < cfr.find(drop)
+           < cfr.find("trackedAircraft.erase(it)"))
+
     rows = (("W1 the banner is painted last on the radar, before only the touch strip", w1),
             ("W2 one test hides the sweep and stops the pulse", w2),
             ("W3 one floor, and no literal steady value", w3),
@@ -261,7 +289,9 @@ def main():
             ("W11 the box holds its place: the family's width, the line centred", w11),
             ("W12 the ladder's thresholds are the ones N1 enumerates", w12),
             ("W13 the jump: the release frame completes every fresh contact's blend", w13),
-            ("W14 the from-point keeps flying at the old fix's speed and track", w14))
+            ("W14 the from-point keeps flying at the old fix's speed and track", w14),
+            ("W15 a repeated snapshot changes nothing while the sky is held", w15),
+            ("W16 the freeze's end removes the absent", w16))
     for name, ok in rows:
         print(f"{name}: {ok}")
     return 0 if all(ok for _, ok in rows) else 1
