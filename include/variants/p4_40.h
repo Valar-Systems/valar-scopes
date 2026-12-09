@@ -29,8 +29,13 @@
 #define BLIPSCOPE_DSI_LDO_MV      2500
 
 // ---- DPI video timing (BSP bsp_display_new_with_handles) ----
-// 80 MHz over (720+20+20+40) x (720+12+4+24) = 800 x 760 is a ~132 Hz scan-out.
-#define BLIPSCOPE_DPI_FREQ_MHZ    80
+// 40 MHz over (720+20+20+40) x (720+12+4+24) = 800 x 760 is a ~66 Hz scan-out (REG-P4-DPI40, the owner's ruling of
+// 2026-12-06). The BSP's 80 MHz gave ~132 Hz, and at that rate this panel showed a full-screen blue flash every 2-3 s;
+// at 40 MHz it did not (REG-P4-FLICKER F1). The app draws ~60 frames a second, so 66 Hz still shows every frame, at half
+// the scan-out's PSRAM traffic. A bench build may still set it (-DBLIPSCOPE_DPI_FREQ_MHZ=80 for the A/B/A).
+#ifndef BLIPSCOPE_DPI_FREQ_MHZ
+#define BLIPSCOPE_DPI_FREQ_MHZ    40
+#endif
 #define BLIPSCOPE_DPI_HSYNC_BACK  20
 #define BLIPSCOPE_DPI_HSYNC_PULSE 20
 #define BLIPSCOPE_DPI_HSYNC_FRONT 40
@@ -59,16 +64,22 @@
 #define BLIPSCOPE_TOUCH_PIN_RST  (-1)
 #define BLIPSCOPE_TOUCH_I2C_ADDR 0x5D
 #define BLIPSCOPE_TOUCH_FREQ     400000
+#define BLIPSCOPE_UI_SCALE 3   // REG-U: each UI pixel a 3x3 block on the 720x720 panel
 
 namespace variant {
     // Screen geometry (round; square bounding box).
-    constexpr int SCREEN_SIZE = 720;
+    // REG-U (the owner, 2026-12-01: "go U"): the UI is the 1.28" one, drawn at 240 and shown 3x on the 720
+    // glass. BLIPSCOPE_UI_SCALE is above; variant::PANEL_SIZE = SCREEN_SIZE * UI_SCALE comes from Variant.h.
+    constexpr int SCREEN_SIZE = 240;
 
     // Capabilities.
     constexpr bool BANDED_RENDER = false; // 32 MB PSRAM: render the whole frame at once
     constexpr bool HAS_AUDIO     = false; // ES8311 codec + amp exist on-board; no driver here
     constexpr bool HAS_IMU       = false; // the board has none (BSP_CAPS_IMU 0)
     constexpr bool TOUCH_WATCHDOG = false;      // the supervisor exists for the CST816; this is a GT911
+    // The radio is a C6 behind ESP-Hosted: the core stores its station config in RAM only and the C6 is reset at
+    // every P4 boot, so the saved network is gone after each restart. The P4 keeps its own copy (HostWifiCopy.h).
+    constexpr bool WIFI_CREDS_ON_HOST = true;
 
     // OTA + identity. No release publishes firmware-p4-40.bin, so an OTA check finds nothing to install.
     constexpr char SLUG[] = "p4-40";

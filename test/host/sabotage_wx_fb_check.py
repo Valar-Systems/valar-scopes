@@ -8,7 +8,9 @@ An unplanted run must pass first, or nothing here means anything.
     python -I test/host/sabotage_wx_fb_check.py      exit 0 = as predicted, 1 = not, 2 = rig
 
   S-hl-colour      every 0xF81F set apart by colour, not by geometry    -> exactly H2
-  S-hl-off         the highlight not set apart at all                   -> exactly H1
+  S-hl-off         the highlight not set apart at all                   -> exactly H1 and H3
+  S-hl-fixed       the tags' boxes as main had them before #883: one    -> exactly H3 (H3's red first; REG-BADGE-128
+                   fixed box left of the aircraft, never placed            Correction 11)
   S-dot-anywhere   a dot's pixels set apart without the whole dot       -> exactly D2
   S-dot-slot       the checker's dots placed for SCREEN_COUNT, not - 1  -> exactly D1 (its first run, before the
                    fixture, turned nothing red: the miss stays on record)
@@ -50,7 +52,10 @@ SABOTAGES = {
     "S-hl-colour": (["H2"], [(HL_BLOCK,
         '                    if c == src["hl"]["colour"]:\n'
         '                        hl += 1; continue   # SABOTAGE S-hl-colour: set apart by colour\n')]),
-    "S-hl-off": (["H1"], [(HL_BLOCK, "                    pass   # SABOTAGE S-hl-off\n")]),
+    "S-hl-off": (["H1", "H3"], [(HL_BLOCK, "                    pass   # SABOTAGE S-hl-off\n")]),
+    "S-hl-fixed": (["H3"], [("any(b[0] <= p[0] < b[2] and b[1] <= p[1] < b[3] for b in tag_boxes(q, src))",
+                             "any(b[0] <= p[0] < b[2] and b[1] <= p[1] < b[3]   # SABOTAGE S-hl-fixed\n"
+                             "                   for b in [(q[0] - 33, q[1] - 22, q[0] - 9, q[1] + 4)])")]),
     "S-dot-anywhere": (["D2"], [("        if all(at(f, *p) == c for p in s): out |= s\n",
                                  "        out |= {p for p in s if at(f, *p) == c}   # SABOTAGE S-dot-anywhere\n")]),
     "S-dot-slot": (["D1"], [("    shown, dots = len(in_carousel), []\n", "    shown, dots = count, []   # SABOTAGE S-dot-slot\n")]),
@@ -136,7 +141,7 @@ def main():
 
 # --control (#510; docs/wx-device.md, "#510's --control"): this driver's unplanted run alone, its suite against
 # its own count, nothing planted. OK_COUNT is the one place the count lives: main()'s unplanted run reads it too.
-OK_COUNT = 35   # with the look-B no-edge case and the synthetic ungradable-ring case (2026-11-06)
+OK_COUNT = 36   # with the look-B no-edge case and the synthetic ungradable-ring case (2026-11-06), and H3 (#883)
 CONTROL_TABLE = {"wx-fb-check.py": ("ok", OK_COUNT)}
 
 

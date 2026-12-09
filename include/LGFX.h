@@ -223,10 +223,10 @@ public:
             // makes Panel_DSI write MADCTL 0x00 (RGB), which is what the BSP asks for and what the init
             // table's lead-in already sent. The framebuffer is memory, so it is readable.
             auto cfg = _panel.config();
-            cfg.memory_width  = variant::SCREEN_SIZE;
-            cfg.memory_height = variant::SCREEN_SIZE;
-            cfg.panel_width   = variant::SCREEN_SIZE;
-            cfg.panel_height  = variant::SCREEN_SIZE;
+            cfg.memory_width  = variant::PANEL_SIZE;
+            cfg.memory_height = variant::PANEL_SIZE;
+            cfg.panel_width   = variant::PANEL_SIZE;
+            cfg.panel_height  = variant::PANEL_SIZE;
             cfg.offset_x = 0;
             cfg.offset_y = 0;
             cfg.offset_rotation = 0;
@@ -338,9 +338,9 @@ public:
             // are not wired, so the chip is polled; Touch_GT911 tries 0x5D and 0x14 in turn.
             auto cfg = _touch.config();
             cfg.x_min = 0;
-            cfg.x_max = variant::SCREEN_SIZE - 1;
+            cfg.x_max = variant::PANEL_SIZE - 1;
             cfg.y_min = 0;
-            cfg.y_max = variant::SCREEN_SIZE - 1;
+            cfg.y_max = variant::PANEL_SIZE - 1;
             cfg.pin_int = BLIPSCOPE_TOUCH_PIN_INT;
             cfg.pin_rst = BLIPSCOPE_TOUCH_PIN_RST;
             cfg.bus_shared = false;

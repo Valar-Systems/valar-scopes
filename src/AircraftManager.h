@@ -68,6 +68,7 @@
 #include "RadarZoom.h" // swipe-to-zoom: the ladder, one step, the idle test (pure)
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
+#include "StaleLook.h" // what old data looks like: the steady brightness and the stale banner's box (pure)
 
 class AircraftManager
 {
@@ -1068,7 +1069,8 @@ private:
     // else the live dead-reckoned position at full brightness. Hit-testing uses the
     // position form too, so taps land on the blip as drawn, not where it really is.
     std::pair<float, float> RadarBlipPosition(const TrackedAircraft& tracked) const;
-    float RadarBlipBrightness(const TrackedAircraft& tracked) const;
+    // sweepHidden: the frame's SweepSuppressed(), read once in DrawRadar (include/StaleLook.h)
+    float RadarBlipBrightness(const TrackedAircraft& tracked, bool sweepHidden) const;
     // WHERE THE LABEL'S LINES ACTUALLY LAND -- chosen, capped and clipped once,
     // for both callers.
     //
@@ -1241,7 +1243,10 @@ private:
     // age too). Drawn as a small tag on the radar so a quietly-failing feed is
     // visible instead of a frozen-looking sky.
     bool IsDataStale() const;
-    void DrawStaleIndicator(BandCanvas& backbuffer) const;
+    // The banner's text, colour and box this frame -- the one computation DrawStaleIndicator paints and the badge
+    // keep-out reads (include/StaleLook.h). False when nothing shows.
+    bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;
+    void DrawStaleIndicator(BandCanvas& backbuffer) const;   // painted last on the radar screen (Draw)
 
 public:
     // Escalation ladder for stale data. The failure this exists to prevent is a

@@ -34,7 +34,7 @@ The 3MF projects are set up for a Bambu Lab P2S. Any printer with a 180 mm bed w
 
 ## Hardware
 
-Everything below comes in the [Blipscope DIY Kit](https://valarsystems.com/products/blipscope). The only thing to buy separately is the printed case.
+Everything below comes in the [Blipscope DIY Kit](https://valarsystems.com/products/blipscope-diy-kit). The only thing to buy separately is the printed case.
 
 - Flashed ESP32-S3 board with 1.28" round touch display
 - 2.4 GHz FPC antenna

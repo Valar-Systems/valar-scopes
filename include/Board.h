@@ -4,6 +4,10 @@
 
 #include "variants/Variant.h"
 
+// LGFX_Sprite is named by Present below, and its inline branch calls into it, so the type must be complete here. Board.h
+// includes it itself: a TU that includes Board.h first (the web renderer's web_board.cpp) must still compile.
+#include <LovyanGFX.hpp>
+
 class LGFX; // defined in LGFX.h; only referenced by-reference below
 
 // Optional on-board peripherals (IMU, buzzer) that only some SKUs carry, behind the
@@ -33,6 +37,12 @@ namespace board {
     inline void BuzzerUpdate() {}
     inline bool ImuRead(Imu&) { return false; }
     inline void DisplayFlush(LGFX&) {}
+#endif
+#if defined(BLIPSCOPE_VARIANT_P4_40)
+    // REG-U U2: the UI frame shown UI_SCALE times larger on the panel (src/board/board_p4_40.cpp).
+    void Present(LGFX& tft, LGFX_Sprite& frame, int bandY);
+#else
+    inline void Present(LGFX&, LGFX_Sprite& frame, int bandY) { frame.pushSprite(0, bandY); }
 #endif
 
 }

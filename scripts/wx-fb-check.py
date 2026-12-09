@@ -4,6 +4,7 @@ frames of the radar, with the weather layer on (WD5e) or off (WD5f's marker clau
     python -I scripts/wx-fb-check.py --look A|B [--drop-untrustworthy] <frame.raw> [...]   layer on: WD5e(1), (2)
     python -I scripts/wx-fb-check.py --off [--drop-untrustworthy] <frame.raw> [...]         layer off: WD5f, R5
     python -I scripts/wx-fb-check.py --selftest                                             synthetic cases below
+    python -I scripts/wx-fb-check.py --parity <badge_place_dump exe>    the BadgePlace.h port against the C++ itself
     raw = the /diag/fb body: RGB565, big-endian, 240 x 240
 
 Exit: 0 PASS, 1 FAIL, 2 UNTRUSTWORTHY (a frame's rings are not where the source draws them: a torn or mid-draw
@@ -46,8 +47,10 @@ TWO THINGS THE RADAR DRAWS ON PURPOSE, set apart as ruled (2026-10-30; docs/wx-d
   THE NEAR/HIGH/FAST HIGHLIGHT is drawn in 0xF81F, which is also the magenta rain level lit to full, a wedge-only
       colour. In (1) a 0xF81F ring pixel outside the mask is counted as HIGHLIGHT, not an exception, when it lies on a
       highlight (7 +- 0.75 px from a centre with >= 20 of the frame's 0xF81F pixels at that distance and a plane
-      colour on or beside it) or inside that highlight's tag box. By geometry, never by colour: any other 0xF81F
-      outside the mask, a real lit magenta cell included, is still an exception.
+      colour on or beside it) or inside a box that highlight's tags can be placed in (include/BadgePlace.h's rule,
+      ported below and held to the C++ by --parity; any badge set, since a frame does not say which one a contact
+      carries). By geometry, never by colour: any other 0xF81F outside the mask, a real lit magenta cell included, is
+      still an exception.
   THE SCREEN DOTS (DrawScreenIndicator) sit at fixed positions inside the disc. A pixel inside a dot's fill_circle
       raster, while the whole raster shows that dot's colour, is no weather test's business, and a marker that lies
       wholly in such dots is not a marker. A pixel of the same colour outside a raster is never set apart.
@@ -61,9 +64,11 @@ import json
 import math
 import os
 import re
+import struct
+import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT =os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = H = 240
 # The screen dots as MEASURED on 10-29's real frames (docs/wx-device.md, F1), for the selftest's frames only. Never the
 # source's positions: a selftest drawn from the same positions the checker grades against cannot see them move.
@@ -89,6 +94,132 @@ def triples(text):
 
 def faded(c):
     return {s565(int(c[0] * f), int(c[1] * f), int(c[2] * f)) for f in (i / 10000.0 for i in range(3000, 10001))}
+
+
+# --------------------------------------------------------------------------- include/BadgePlace.h, ported
+#
+# The radar's badges are placed by include/BadgePlace.h (#883): inside the round edge, the two groups as one, mirrored
+# and walked toward the centre near the edge. The highlight test below needs the boxes that rule gives, so the rule is
+# ported here line for line -- a THIRD copy of it, which is why it is held to the C++ by --parity: test/host/run.sh
+# builds test/host/badge_place_dump.cpp from BadgePlace.h itself and compares every placement, at every position and
+# in every config, line for line; test/host/sabotage_badge_port.py proves that comparison can fail (REG-BADGE-128,
+# Corrections 11-12). Float32 and lround are PINNED (CLAUDE.md, "a cross-language port ... must pin its rounding"):
+# every float operation the C++ does in float is rounded to float32 here (in double first, which is exact for
+# + - * / and sqrt at 24 of 53 bits), and lround rounds half AWAY from zero, where Python's round() goes to even.
+_F32 = struct.Struct("<f")
+
+
+def f32(v):
+    return _F32.unpack(_F32.pack(v))[0]
+
+
+def lround_f32(v):
+    """std::lround: half away from zero."""
+    a = math.floor(abs(v) + 0.5)
+    return int(a) if v >= 0 else -int(a)
+
+
+# The pins, asserted at load so the reason for each helper cannot be optimised away: lround and round() disagree at 2.5;
+# 0.1 is not a float32.
+assert lround_f32(2.5) == 3 and lround_f32(-2.5) == -3 and round(2.5) == 2, "the lround pin: half away from zero"
+assert f32(0.1) == 0.10000000149011612, "the float32 pin"
+
+
+def bp_fits(b, c, r, inset):
+    """badgeplace::Fits: the box's farthest pixel centre within r - inset of (c, c)."""
+    x0, y0, x1, y1 = b
+    if x1 <= x0 or y1 <= y0: return True
+    dx0, dx1 = f32(f32(x0 + 0.5) - c), f32(f32((x1 - 1) + 0.5) - c)
+    dy0, dy1 = f32(f32(y0 + 0.5) - c), f32(f32((y1 - 1) + 0.5) - c)
+    dx = dx0 if abs(dx0) > abs(dx1) else dx1
+    dy = dy0 if abs(dy0) > abs(dy1) else dy1
+    lim = f32(r - inset)
+    return lim > 0.0 and f32(f32(dx * dx) + f32(dy * dy)) <= f32(lim * lim)
+
+
+def bp_mirror(b, ax):
+    """badgeplace::Mirror: the box reflected about the column ax."""
+    return (2 * ax - (b[2] - 1), b[1], 2 * ax - b[0] + 1, b[3])
+
+
+def bp_apply(p, b, ax):
+    """badgeplace::Apply: mirror if the placement says so, then shift."""
+    m = bp_mirror(b, ax) if p[0] else b
+    return (m[0] + p[1], m[1] + p[2], m[2] + p[1], m[3] + p[2])
+
+
+def bp_place_all(groups, ax, c, r, inset):
+    """badgeplace::PlaceAll -> ((mirrored, dx, dy), the path it took: identity, mirror, walk or fallback)."""
+    if all(bp_fits(g, c, r, inset) for g in groups): return (False, 0, 0), "identity"
+    ms = [bp_mirror(g, ax) for g in groups]
+    if all(bp_fits(m, c, r, inset) for m in ms): return (True, 0, 0), "mirror"
+    ux0, uy0 = min(m[0] for m in ms), min(m[1] for m in ms)
+    ux1, uy1 = max(m[2] for m in ms), max(m[3] for m in ms)
+    bx, by = f32(0.5 * (ux0 + ux1)), f32(0.5 * (uy0 + uy1))
+    vx, vy = f32(c - bx), f32(c - by)
+    ln = f32(math.sqrt(f32(f32(vx * vx) + f32(vy * vy))))
+    for k in range(1, math.ceil(ln) + 1):
+        t = f32(k / ln)
+        tt = 1.0 if t > 1.0 else t
+        ox, oy = lround_f32(f32(vx * tt)), lround_f32(f32(vy * tt))
+        if all(bp_fits((m[0] + ox, m[1] + oy, m[2] + ox, m[3] + oy), c, r, inset) for m in ms):
+            return (True, ox, oy), "walk"
+    return (True, 0, 0), "fallback"
+
+
+def hl_configs(h):
+    """Every badge set a highlighted contact can carry: 1-3 tags on the left, times the right group (no special tag or
+    one of each special width, with or without NEW)."""
+    return [(n, sw, claim) for n in (1, 2, 3) for sw in [0] + h["right"] for claim in (False, True)]
+
+
+def hl_groups(x, y, n, sw, claim, h):
+    """DrawRadar's groups, from the lines load_source asserts: the right group (special tag over NEW) when there is one,
+    then the left tags. sw 0 means no special tag."""
+    fh, nw = h["fh"], (h["newW"] if claim else 0)
+    groups = []
+    if sw or claim:
+        groups.append((x + 11, y - 3 if sw else y + 6, x + 11 + (sw if sw > nw else nw), (y + 6 if claim else y - 3) + fh))
+    groups.append((x - h["tagsW"] - 9, y - 4 - 9 * (n - 1), x - 9, y - 4 + fh))
+    return groups
+
+
+def tag_boxes(q, src):
+    """Every box the tags of a highlight centred at q can be drawn in: the left group as placed in each config. A frame
+    does not say which badges a contact carries, so all of them are allowed -- looser than any one contact, by design."""
+    h = src["hl"]
+    out = set()
+    for n, sw, claim in hl_configs(h):
+        gs = hl_groups(q[0], q[1], n, sw, claim, h)
+        p, _ = bp_place_all(gs, q[0], h["c"], h["rad"], h["inset"])
+        out.add(bp_apply(p, gs[-1], q[0]))
+    return sorted(out)
+
+
+def parity(exe, src):
+    """--parity: every position x every config through the port and through BadgePlace.h itself (exe, built from
+    test/host/badge_place_dump.cpp), compared WHOLE line by whole line. -> (cases, differences, paths, the dump's echo,
+    the differing cases as (the case's input, the port's path, the port's line, the C++'s line))."""
+    h = src["hl"]
+    lines, mine, kinds = [f"{h['c']:g} {h['rad']:g} {h['inset']}"], [], []
+    paths = {"identity": 0, "mirror": 0, "walk": 0, "fallback": 0}
+    for y in range(H):
+        for x in range(W):
+            for n, sw, claim in hl_configs(h):
+                gs = hl_groups(x, y, n, sw, claim, h)
+                p, path = bp_place_all(gs, x, h["c"], h["rad"], h["inset"])
+                paths[path] += 1
+                kinds.append(path)
+                lines.append(f"{x} {len(gs)} " + " ".join(str(v) for g in gs for v in g))
+                mine.append(f"{int(p[0])} {p[1]} {p[2]} " + " ".join(str(v) for g in gs for v in bp_apply(p, g, x)))
+    r = subprocess.run([exe], input="\n".join(lines) + "\n", capture_output=True, text=True)
+    if r.returncode != 0:
+        raise OSError(f"the dump exited {r.returncode}: {r.stderr[-300:]}")
+    theirs = r.stdout.splitlines()
+    m = re.fullmatch(r"DUMP (\d+)", theirs.pop() if theirs else "")
+    diffs = [(lines[i + 1], kinds[i], a, b) for i, (a, b) in enumerate(zip(mine, theirs)) if a != b]
+    diff = len(diffs) + abs(len(mine) - len(theirs))
+    return len(mine), diff, paths, int(m.group(1)) if m else -1, diffs
 
 
 def load_source():
@@ -171,15 +302,39 @@ def load_source():
             for lvl in range(1, peak + 1):
                 lit.add(s565(*dim(b, p0 + ((100 - p0) * lvl + peak // 2) // peak)))
         wedge_only[L] = (lit | greens) - weather[L] - marker - labels - ring_cols - {beam_c, head_c, 0}
-    # The NEAR/HIGH/FAST highlight (DrawAircraftInfo): its colour and geometry, asserted, so (1) sets it apart by shape.
+    # The NEAR/HIGH/FAST highlight (DrawRadar): its colour and geometry, asserted, so (1) sets it apart by shape. Its tags
+    # are placed by include/BadgePlace.h with the special tag and NEW, the two groups as one (#883, REG-BADGE-128): every
+    # line that builds a group or places a tag is asserted here, so hl_groups builds exactly what DrawRadar builds.
     hlm = re.search(r"const uint32_t HL = lgfx::color888\((\d+), (\d+), (\d+)\);", am)
     assert hlm, "the highlight's colour changed: re-derive"
-    for s in ("int tagY = y - 4;", "backbuffer.drawCircle(x, y, 7, HL);", "tagY -= 9;",
-              "badge(tag.c_str(), x - (int)backbuffer.textWidth(tag) - 9, tagY, HL);",
-              'highlight("NEAR");', 'highlight("HIGH");', 'highlight("FAST");'):
+    names = []
+    for name, icao in (("NEAR", "nearestIcao"), ("HIGH", "highestIcao"), ("FAST", "fastestIcao")):
+        s = f'if (icao == {icao}) tags[n++] = "{name}";'
+        assert s in am, f"the highlight's tags changed ({s}): re-derive"
+        names.append(name)
+    for s in ("backbuffer.drawCircle(x, y, 7, HL);",
+              "fh = (int)backbuffer.fontHeight();",
+              "if (special) specialW = (int)backbuffer.textWidth(SpecialAircraft::Tag(sc));",
+              'if (claimFlag) newW = (int)backbuffer.textWidth("NEW");',
+              "groups[ng++] = badgeplace::Box{ x + 11, special ? y - 3 : y + 6,",
+              "x + 11 + (specialW > newW ? specialW : newW), (claimFlag ? y + 6 : y - 3) + fh };",
+              "groups[ng++] = badgeplace::Box{ x - tagsW - 9, y - 4 - 9 * (n - 1), x - 9, y - 4 + fh };",
+              "at = badgeplace::PlaceAll(groups, ng, x, discC, discR, discInset);",
+              "const float discC = (float)(SCREEN_SIZE / 2), discR = (float)SCREEN_SIZE * 0.5f;",
+              "const int discInset = discgeom::DISC_TEXT_INSET_PX / 2;",
+              "at, badgeplace::Box{ x - tw - 9, y - 4 - 9 * i, x - 9, y - 4 - 9 * i + fh }, x);",
+              "badge(tags[i], b.x0, b.y0, HL);"):
         assert s in am, f"the highlight's geometry changed ({s}): re-derive"
-    # The tag box: three 4-letter tags of 6 px glcd glyphs (8 px tall) at x - width - 9, stacked up from y - 4 by 9.
-    hl = {"colour": s565(*map(int, hlm.groups())), "r": 7, "x0": -(4 * 6 + 9), "x1": -9, "y0": -4 - 2 * 9, "y1": -4 + 8}
+    inset = int(re.search(r"constexpr int DISC_TEXT_INSET_PX = (\d+);", read("include/DiscGeometry.h")).group(1))
+    sa = read("src/SpecialAircraft.cpp")
+    t = sa.index("const char* Tag(Class c)")
+    specials = re.findall(r'return "([A-Z]+)";', sa[t:sa.index("\n}", t)])
+    assert specials == ["MIL", "SPC", "HELI"], f"SpecialAircraft::Tag changed ({specials}): re-derive"
+    # The tags are glcd at size 1, 6 x 8 px a glyph (fh and textWidth measure that font); the disc is DrawRadar's own,
+    # (float)(SCREEN_SIZE / 2) and SCREEN_SIZE * 0.5f, the inset DISC_TEXT_INSET_PX / 2.
+    hl = {"colour": s565(*map(int, hlm.groups())), "r": 7, "c": float(W // 2), "rad": W * 0.5, "inset": inset // 2,
+          "fh": 8, "tagsW": max(6 * len(n) for n in names), "newW": 6 * len("NEW"),
+          "right": sorted({6 * len(s) for s in specials})}
     # The screen dots (DrawScreenIndicator): one per screen a swipe reaches, Radar's (slot 0 here) the active one.
     hdr = read("src/AircraftManager.h")
     screens = [s.strip() for s in re.search(r"enum class Screen \{([^}]*)\};", hdr).group(1).split(",")]
@@ -410,10 +565,10 @@ def highlight_centres(f, src):
 
 
 def in_highlight(p, centres, src):
-    """On a highlight's circle, or inside its tag box."""
+    """On a highlight's circle, or inside a box its tags can be placed in (tag_boxes: BadgePlace.h's rule, ported)."""
     h = src["hl"]
     return any(abs(math.hypot(p[0] - q[0], p[1] - q[1]) - h["r"]) <= 0.75 or
-               (q[0] + h["x0"] <= p[0] < q[0] + h["x1"] and q[1] + h["y0"] <= p[1] < q[1] + h["y1"]) for q in centres)
+               any(b[0] <= p[0] < b[2] and b[1] <= p[1] < b[3] for b in tag_boxes(q, src)) for q in centres)
 
 
 def grade(frames, look, src, drop=False):
@@ -653,17 +808,38 @@ def synth(src, look, weather_over_rings=False, outline="offsets", rings=True, we
     if highlight == "lone":
         # One 0xF81F on the middle ring's top, outside the mask, with no highlight about it.
         put(f, [min(ring_pts[1][0], key=lambda q: (q[0] - cx) ** 2 + (q[1] - (cx - r1)) ** 2)], hc)
-    elif highlight == "near":
-        # An outlined dart on the middle ring's top, then its NEAR highlight (circle and tag), as DrawAircraftInfo does.
-        qx, qy = cx + 10, cx - r1 + 2
+    elif highlight in ("near", "edge"):
+        # An outlined dart, then its NEAR highlight (circle and tag) as DrawRadar draws it: the tag where BadgePlace.h's
+        # rule (the port) puts a lone NEAR. "near" (H1): on the middle ring's top, where the tag stays on the left (the
+        # identity). "edge" (H3, REG-BADGE-128 Correction 11): up-left at -2.5 rad, at the first d in 79..118 where #883
+        # MIRRORS the tag and the mirrored box holds a middle-ring pixel -- a tag main's fixed left box cannot see.
+        h = src["hl"]
+        if highlight == "near":
+            qx, qy = cx + 10, cx - r1 + 2
+        else:
+            for d in range(79, 119):
+                qx, qy = round(cx + d * math.cos(-2.5)), round(cx + d * math.sin(-2.5))
+                gs = hl_groups(qx, qy, 1, 0, False, h)
+                p, _ = bp_place_all(gs, qx, h["c"], h["rad"], h["inset"])
+                b = bp_apply(p, gs[-1], qx)
+                if p[0] and any(b[0] <= x < b[2] and b[1] <= y < b[3] for x, y in ring_pts[1][0]):
+                    break
+            else:
+                raise AssertionError("no d in 79..118 mirrors the tag onto the middle ring: the case means nothing")
+        gs = hl_groups(qx, qy, 1, 0, False, h)
+        p, path = bp_place_all(gs, qx, h["c"], h["rad"], h["inset"])
+        assert (path == "identity") == (highlight == "near") and p[0] == (highlight == "edge"), \
+            f"the tag is placed by the {path} path, not this case's: the case means nothing"
+        b = bp_apply(p, gs[-1], qx)
         for ox in (-1, 0, 1):
             for oy in (-1, 0, 1):
                 if ox or oy:
                     s = set(); fill_circle(s, qx + ox, qy + oy, 3); put(f, s, 0)
         s = set(); fill_circle(s, qx, qy, 3); put(f, s, colour)
-        circ = set(); draw_circle(circ, qx, qy, src["hl"]["r"])
-        tag = {(qx + src["hl"]["x0"] + 6 * k + gx, qy - 4 + gy) for k, ch in enumerate("NEAR") for gx, gy in glcd_glyph(ch)}
-        assert circ & ring_pts[1][0] and tag & ring_pts[1][0], "the highlight does not cross the ring: the case means nothing"
+        circ = set(); draw_circle(circ, qx, qy, h["r"])
+        tag = {(b[0] + 6 * k + gx, b[1] + gy) for k, ch in enumerate("NEAR") for gx, gy in glcd_glyph(ch)}
+        assert tag & ring_pts[1][0] and (highlight == "edge" or circ & ring_pts[1][0]), \
+            "the highlight does not cross the ring: the case means nothing"
         put(f, circ, hc); put(f, tag, hc)
     if dots:
         # A dart whose border the slot-2 screen dot covers (the dots are drawn after the radar), then the dots: all
@@ -801,6 +977,9 @@ def selftest(src):
         ("H1 a NEAR highlight (circle and tag) across the middle ring outside the mask",
                                                       lambda: on(dict(highlight="near"), "A"),           "PASS"),
         ("H2 CONTROL: a lone 0xF81F on that ring",    lambda: on(dict(highlight="lone"), "A"),           "FAIL"),
+        # #883 places the tags inside the round edge (BadgePlace.h): near it, mirrored to the aircraft's right.
+        ("H3 a NEAR highlight mirrored by #883 near the edge, across the middle ring outside the mask",
+                                                      lambda: on(dict(highlight="edge"), "A"),           "PASS"),
         ("D1 a dart whose border the slot-2 screen dot covers (counted apart: screen dot 1)",
                                                       lambda: apart_case(dict(dots="full"), {"screen dot": 1}), "PASS"),
         ("D2 the same with one dot-coloured pixel and no dot (counted apart: label 1)",
@@ -835,6 +1014,24 @@ def main(argv):
             return selftest(src)
         except OSError as e:
             print(f"RIG: {e}"); return 4
+    if argv[1:2] == ["--parity"]:
+        # Exit 0 only when the port gives the C++'s line for every case, the dump read every case, and no case fell
+        # through to PlaceAll's last line (no badge set is wider than the disc).
+        if len(argv) != 3:
+            print(__doc__); return 4
+        try:
+            cases, diff, paths, dumped, diffs = parity(argv[2], src)
+        except OSError as e:
+            print(f"RIG: {e}"); return 4
+        for case, path, a, b in diffs[:1000]:   # the why, not only the count
+            print(f"  DIFF case '{case}' ({path}): port '{a}' / C++ '{b}'")
+        if len(diffs) > 1000:
+            print(f"  ... {len(diffs) - 1000} more differing cases")
+        print(f"PARITY: {cases} cases, {diff} differences; " + ", ".join(f"{k} {v}" for k, v in paths.items())
+              + f"; the dump read {dumped}")
+        ok = diff == 0 and cases > 0 and dumped == cases and paths["fallback"] == 0
+        print("BADGE PORT PARITY: the port is the rule" if ok else "BADGE PORT PARITY: NOT the rule")
+        return 0 if ok else 1
     args = argv[1:]
     drop = "--drop-untrustworthy" in args
     args = [a for a in args if a != "--drop-untrustworthy"]

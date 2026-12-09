@@ -66,6 +66,7 @@ namespace variant {
     constexpr bool HAS_AUDIO     = true;  // I2S path (chirp = short I2S tone), plus the premium mic
     constexpr bool HAS_IMU       = true;  // QMI8658 6-axis on the shared I2C bus
     constexpr bool TOUCH_WATCHDOG = false;      // FT3168 has shown no bus wedge (CST816 supervisor off)
+    constexpr bool WIFI_CREDS_ON_HOST = false;  // on-chip radio: the SDK's own store keeps the credentials (HostWifiCopy.h)
 
     // OTA + identity. SLUG names the per-SKU release asset (firmware-<SLUG>.bin / version-<SLUG>.txt).
     constexpr char SLUG[] = "s3-175-amoled";
