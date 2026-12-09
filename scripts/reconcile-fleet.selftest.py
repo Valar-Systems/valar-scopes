@@ -497,22 +497,22 @@ def rc56(mod) -> dict:
     res["RC5b"] = l0 == ["  Route refresh: 0 open route-refresh issue(s)"] and w0 == []
     ln, wn = f(None)
     res["RC5c"] = ln == ["  Route refresh: could not count route-refresh issues"] and wn == ["route refresh: could not count its issues"]
-    d = tempfile.mkdtemp()
-    p = os.path.join(d, "tokens")
-    old = os.environ.get("BLIPSCOPE_TOKEN_FILE")
-    try:
-        with open(p, "w", encoding="utf-8") as fh:
-            fh.write("test-device=0123456789abcdef\nci-test-device=beefbeefbeefbeef\n")
-        os.environ["BLIPSCOPE_TOKEN_FILE"] = p
-        res["RC6"] = mod.test_device_ids() == {"0123456789abcdef", "beefbeefbeefbeef"}
-        with open(p, "w", encoding="utf-8") as fh:
-            fh.write("test-device=0123456789abcdef\n")
-        res["RC6-ctl"] = mod.test_device_ids() == {"0123456789abcdef"}  # without the line, only test-device is left out
-    finally:
-        if old is None:
-            os.environ.pop("BLIPSCOPE_TOKEN_FILE", None)
-        else:
-            os.environ["BLIPSCOPE_TOKEN_FILE"] = old
+    with tempfile.TemporaryDirectory() as d:   # removed on exit (it was mkdtemp, which left a folder behind every run)
+        p = os.path.join(d, "tokens")
+        old = os.environ.get("BLIPSCOPE_TOKEN_FILE")
+        try:
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("test-device=0123456789abcdef\nci-test-device=beefbeefbeefbeef\n")
+            os.environ["BLIPSCOPE_TOKEN_FILE"] = p
+            res["RC6"] = mod.test_device_ids() == {"0123456789abcdef", "beefbeefbeefbeef"}
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("test-device=0123456789abcdef\n")
+            res["RC6-ctl"] = mod.test_device_ids() == {"0123456789abcdef"}  # without the line, only test-device is left out
+        finally:
+            if old is None:
+                os.environ.pop("BLIPSCOPE_TOKEN_FILE", None)
+            else:
+                os.environ["BLIPSCOPE_TOKEN_FILE"] = old
     return res
 
 
