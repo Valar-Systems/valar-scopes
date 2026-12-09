@@ -182,6 +182,7 @@ UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
 # Set in BOTH env blocks together and deployed BEFORE the boxes are re-run, or every
 # fetch looks degraded and the chain walks all feeds on every request.
 BLIPS_FEED_MAX_AGE_MS = "85000"
+BLIPS_MAX_PICTURE_AGE_S = "0"
 # airplanes.live is PROHIBITED by operator (written refusal) and hardcoded off in
 # code -- this var is a dead no-op. See "Upstream licensing posture" in README.md.
 UPSTREAM_AIRPLANES_LIVE_ENABLED = "false"
