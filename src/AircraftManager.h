@@ -69,6 +69,7 @@
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
 #include "StaleLook.h" // what old data looks like: the steady brightness and the stale banner's box (pure)
+#include "ChromeBox.h" // the clock's and the page dots' rects, and the radar's keep-out list (pure)
 
 class AircraftManager
 {
@@ -1247,6 +1248,12 @@ private:
     // keep-out reads (include/StaleLook.h). False when nothing shows.
     bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;
     void DrawStaleIndicator(BandCanvas& backbuffer) const;   // painted last on the radar screen (Draw)
+    // The NEEDS VERIFY remedy row under the banner: whether it is painted, its text and its place. One computation,
+    // read by DrawStaleIndicator and the badge keep-out (fe's ruling F-a). Leaves the canvas at text size 1.
+    bool StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, String& url, stalelook::Remedy& rr) const;
+    // The boxes painted over the radar's badges this frame, each only while drawn (REG_BADGES (H2), I6-I8): at most
+    // chromebox::kMaxKeepOuts, returns the count. Leaves the canvas at text size 1.
+    int BadgeKeepOuts(BandCanvas& c, chromebox::Rect* out) const;
 
 public:
     // Escalation ladder for stale data. The failure this exists to prevent is a
