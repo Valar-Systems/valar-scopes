@@ -13,6 +13,12 @@
 //        CONTROL H1c: before the stop every frame moves every contact, so the distinct count can see motion
 //   H2   the hold latches on the first stopped frame;  H3  the first fresh frame releases it
 //   H4   a fix merged while still stopped is drawn at the fix;  H5  the arithmetic survives millis()'s wrap
+//   N1   rule 4, "STALE box: d": EVERY reachable wording, each rung over its reachable ages (Aging [75, 599] s, NoData
+//        [600 s, the device's 32-bit age maximum]), counted, and each fits its family's fixed box
+//   N2   the 1.28's three boxes, exactly as registered;  N3  the big screens' boxes at the STALE cap (cells TRANSCRIBED
+//        from b7's weatherscope/sharp-layer 303b1663457c, the weaker form: the strong form reads ui::kStaleCellW)
+//   N4   one stale episode, every age in order: the box moves exactly ONCE, at NO DATA. CONTROL N4c: today's rule
+//        (the box as wide as the shown line) on the same ages moves at the sweep stop, and 6 times in all
 //
 // The fade is TRANSCRIBED here from TrackedAircraft::PaintBrightness (1.0 at the pass, falling linearly to the floor
 // over one period), with the floor read from StaleLook.h -- the one place TrackedAircraft reads it too. The real
@@ -57,6 +63,32 @@ struct FakeCanvas {
     int textWidth(const char* s) const { return 6 * size * (int)std::strlen(s); }
 };
 
+// The ladder's thresholds, TRANSCRIBED from AircraftManager.cpp's CurrentStaleStage (AGING_MS 75000; NODATA_MS =
+// TrackedAircraft::MAX_DR_SECONDS 600 s); check_stale_look_wired.py pins both in the source, so a change there fails
+// there. The age is DataAgeMs(), an unsigned long of ms: 32 bits on the device, so its maximum is 4,294,967 s (49 d).
+static const unsigned long AGING_S = 75, NODATA_S = 600;
+static const unsigned long MAX_AGE_S = 0xFFFFFFFFUL / 1000UL;
+
+// A monospace canvas at a cell size: SharpMono's textWidth is the cell's width per character (UiScale.h).
+struct MonoCanvas {
+    int cw, ch;
+    int fontHeight() const { return ch; }
+    int textWidth(const char* s) const { return cw * (int)std::strlen(s); }
+};
+
+// The banner's box by rule 4: the family's widest wording's width, whatever is shown.
+template <class C>
+static stalelook::Rect FamilyBox(const C& c, stalelook::Family f, const char* shown, int padX, int padY, int below,
+                                 int screen)
+{
+    return stalelook::BannerBox(c.textWidth(stalelook::Widest(f, shown)), c.fontHeight(), padX, padY, below, screen);
+}
+
+static bool SameRect(const stalelook::Rect& a, const stalelook::Rect& b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
 static int Overlap(const stalelook::Rect& a, const touchwedge::StripBox& b)
 {
     const int x0 = a.x > b.x ? a.x : b.x, x1 = (a.x + a.w) < (b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
@@ -95,37 +127,65 @@ int main()
     ck(offStale.size() == 1 && *offStale.begin() == kSteady, "G1b fade off, sweep hidden: kSteady");
     ck(offLive.size() == 1 && *offLive.begin() == 1.0f, "G1b fade off, live: 1.0 as before");
 
-    // ---- G3: every string the banner's formats can produce, at text size 2, on the 240 frame.
-    std::vector<std::string> texts = { "STALE DATA", "NEEDS VERIFY" };
-    char b[24];
-    for (unsigned long m = 0; m < 10; ++m) { std::snprintf(b, sizeof b, "STALE %lum", m); texts.push_back(b); }
-    for (unsigned long h = 0; h < 100; ++h) { std::snprintf(b, sizeof b, "STALE %luh", h); texts.push_back(b); }
-    for (unsigned long m = 0; m < 60; ++m) { std::snprintf(b, sizeof b, "NO DATA - %lum", m); texts.push_back(b); }
-    for (unsigned long h = 1; h < 1000; ++h) { std::snprintf(b, sizeof b, "NO DATA - %luh", h); texts.push_back(b); }
+    // ---- N1: EVERY reachable wording (rule 4), each rung over its reachable ages.
     const int SCREEN = 240, PAD_X = 4, PAD_Y = 3, GAP = 2;   // AircraftManager.cpp's STALE_PAD_X/Y, STALE_STRIP_GAP
     FakeCanvas c;
+    c.setTextSize(2);
+    char b[24];
+    std::set<std::string> staleSet, noDataSet;
+    unsigned long wrongFamily = 0, misfit = 0, firstDaysAt = 0;
+    std::string firstDays, lastNoData;
+    auto take = [&](stalelook::Rung rung, unsigned long ageS, stalelook::Family want, std::set<std::string>& into) {
+        const stalelook::Family f = stalelook::Wording(rung, ageS, b);
+        if (f != want) ++wrongFamily;
+        if (c.textWidth(b) > c.textWidth(stalelook::Widest(f, b))) ++misfit;
+        into.insert(b);
+    };
+    take(stalelook::Rung::Stale, 0, stalelook::Family::Stale, staleSet);
+    for (unsigned long a = AGING_S; a < NODATA_S; ++a) take(stalelook::Rung::Aging, a, stalelook::Family::Stale, staleSet);
+    for (unsigned long a = NODATA_S; a <= MAX_AGE_S; ++a) {
+        take(stalelook::Rung::NoData, a, stalelook::Family::NoData, noDataSet);
+        if (firstDaysAt == 0 && b[std::strlen(b) - 1] == 'd') { firstDaysAt = a; firstDays = b; }
+        if (a == MAX_AGE_S) lastNoData = b;
+    }
+    size_t widestStale = 0, widestNoData = 0;
+    for (const std::string& s : staleSet) widestStale = s.size() > widestStale ? s.size() : widestStale;
+    for (const std::string& s : noDataSet) widestNoData = s.size() > widestNoData ? s.size() : widestNoData;
+    std::printf("  N1  STALE family %u wordings (widest %u ch); NO DATA %u wordings (widest %u ch) over ages %lu..%lu s\n",
+                (unsigned)staleSet.size(), (unsigned)widestStale, (unsigned)noDataSet.size(), (unsigned)widestNoData,
+                NODATA_S, MAX_AGE_S);
+    std::printf("  N1  first days wording \"%s\" at %lu s; last \"%s\"; wrong family %lu, misfits %lu\n",
+                firstDays.c_str(), firstDaysAt, lastNoData.c_str(), wrongFamily, misfit);
+    ck(staleSet.size() == 10 && widestStale == 10, "N1 STALE family: 10 wordings, widest 10 characters");
+    ck(noDataSet.size() == 195 && widestNoData == 13, "N1 NO DATA: 195 wordings (50 m, 99 h, 46 d), widest 13");
+    ck(firstDaysAt == 360000UL && firstDays == "NO DATA - 4d", "N1 days from exactly 100 h: \"NO DATA - 4d\"");
+    ck(lastNoData == "NO DATA - 49d", "N1 the 32-bit age's last wording is \"NO DATA - 49d\"");
+    ck(wrongFamily == 0 && misfit == 0, "N1 every wording is in its family and fits its family's box");
+
+    // ---- G3: every string the banner can show (N1's sets and NEEDS VERIFY), in its rule-4 box, on the 240 frame.
+    std::vector<std::string> texts(staleSet.begin(), staleSet.end());
+    texts.insert(texts.end(), noDataSet.begin(), noDataSet.end());
+    texts.push_back("NEEDS VERIFY");
+    auto familyOf = [](const std::string& s) -> stalelook::Family {
+        return s.rfind("STALE", 0) == 0 ? stalelook::Family::Stale
+             : s.rfind("NO DATA", 0) == 0 ? stalelook::Family::NoData : stalelook::Family::Verify;
+    };
     const touchwedge::StripBox strip =
         touchwedge::StripBoxFor(c, touchwedge::StripFor("0000000000000000"), SCREEN);   // EXAMPLE -- not a real device
+    c.setTextSize(2);
     std::printf("  strip box at 240: x %d y %d w %d h %d\n", strip.x, strip.y, strip.w, strip.h);
     int offGlass = 0, overlapPx = 0, controlPx = 0, cases = 0;
     for (const std::string& s : texts) {
-        c.setTextSize(2);
-        const int tw = c.textWidth(s.c_str()), th = c.fontHeight();
         for (int shown = 0; shown < 2; ++shown) {
             const int below = shown ? strip.y + strip.h + GAP : 0;
-            const stalelook::Rect r = stalelook::BannerBox(tw, th, PAD_X, PAD_Y, below, SCREEN);
+            const stalelook::Rect r = FamilyBox(c, familyOf(s), s.c_str(), PAD_X, PAD_Y, below, SCREEN);
             ++cases;
             if (discgeom::ChordWidthPx(r.y, r.h, SCREEN) < r.w) ++offGlass;
             if (shown) {
                 overlapPx += Overlap(r, strip);
-                controlPx += Overlap(stalelook::BannerBox(tw, th, PAD_X, PAD_Y, 0, SCREEN), strip);
+                controlPx += Overlap(FamilyBox(c, familyOf(s), s.c_str(), PAD_X, PAD_Y, 0, SCREEN), strip);
             }
         }
-    }
-    for (const char* s : { "STALE DATA", "STALE 1m", "NO DATA - 10m", "NEEDS VERIFY" }) {
-        c.setTextSize(2);
-        const stalelook::Rect r = stalelook::BannerBox(c.textWidth(s), c.fontHeight(), PAD_X, PAD_Y, 0, SCREEN);
-        std::printf("  box \"%s\": x %d y %d w %d h %d\n", s, r.x, r.y, r.w, r.h);
     }
     std::printf("  G3  %d placements (%u strings x strip hidden/shown): off the glass %d, strip overlap px %d\n",
                 cases, (unsigned)texts.size(), offGlass, overlapPx);
@@ -133,6 +193,86 @@ int main()
     ck(cases == 2 * (int)texts.size() && offGlass == 0, "G3 every banner box is on the glass");
     ck(overlapPx == 0, "G3 no banner box overlaps the touch strip");
     ck(controlPx > 0, "G3c CONTROL: ignoring the strip does overlap it (0 = the overlap count is blind)");
+
+    // ---- N2: the 1.28's three boxes, as registered (REG_STALEGLOW 04:28:02Z), and none is the fallback.
+    {
+        const stalelook::Rect st = FamilyBox(c, stalelook::Family::Stale, "STALE 5m", PAD_X, PAD_Y, 0, SCREEN);
+        const stalelook::Rect nd = FamilyBox(c, stalelook::Family::NoData, "NO DATA - 4d", PAD_X, PAD_Y, 0, SCREEN);
+        const stalelook::Rect nv = FamilyBox(c, stalelook::Family::Verify, "NEEDS VERIFY", PAD_X, PAD_Y, 0, SCREEN);
+        std::printf("  N2  1.28: STALE (%d, %d, %d, %d); NO DATA (%d, %d, %d, %d); NEEDS VERIFY (%d, %d, %d, %d)\n", st.x,
+                    st.y, st.w, st.h, nd.x, nd.y, nd.w, nd.h, nv.x, nv.y, nv.w, nv.h);
+        ck(SameRect(st, { 56, 22, 128, 22 }) && SameRect(nd, { 38, 37, 164, 22 }) && SameRect(nv, { 44, 31, 152, 22 }),
+           "N2 the 1.28's boxes are (56, 22, 128, 22), (38, 37, 164, 22) and NEEDS VERIFY's (44, 31, 152, 22)");
+        ck(st.y + st.h <= SCREEN / 2 && nd.y + nd.h <= SCREEN / 2 && nv.y + nv.h <= SCREEN / 2,
+           "N2 none of the three is BannerBox's fallback (each found a row in the upper half)");
+    }
+
+    // ---- N3: the big screens at the STALE cap. Cells TRANSCRIBED from 303b1663457c's UiScale.h formula at its caps
+    // (2.1 26 px, 2.8 20, 4-inch 21); the pads scaled by S = screen / 240, the larger box.
+    {
+        struct Panel { const char* name; int screen, cw, ch; stalelook::Rect st, nd; };
+        const Panel panels[] = {
+            { "2.1", 480, 22, 30, { 122, 34, 236, 42 }, { 89, 57, 302, 42 } },
+            { "2.8", 480, 17, 23, { 147, 21, 186, 35 }, { 122, 34, 237, 35 } },
+            { "4-inch", 720, 18, 24, { 258, 16, 204, 42 }, { 231, 26, 258, 42 } },
+        };
+        for (const Panel& p : panels) {
+            const MonoCanvas m{ p.cw, p.ch };
+            const int S = p.screen / 240, px = PAD_X * S, py = PAD_Y * S;
+            const stalelook::Rect st = FamilyBox(m, stalelook::Family::Stale, "STALE DATA", px, py, 0, p.screen);
+            const stalelook::Rect nd = FamilyBox(m, stalelook::Family::NoData, "NO DATA - 10m", px, py, 0, p.screen);
+            int bad = 0;
+            for (const std::string& s : texts) {
+                const stalelook::Family f = familyOf(s);
+                const stalelook::Rect r = FamilyBox(m, f, s.c_str(), px, py, 0, p.screen);
+                if (m.textWidth(s.c_str()) > r.w - 2 * px) ++bad;
+                if (discgeom::ChordWidthPx(r.y, r.h, p.screen) < r.w || r.y + r.h > p.screen / 2) ++bad;
+            }
+            std::printf("  N3  %s (cell %dx%d): STALE (%d, %d, %d, %d); NO DATA (%d, %d, %d, %d); misfits %d of %u\n",
+                        p.name, p.cw, p.ch, st.x, st.y, st.w, st.h, nd.x, nd.y, nd.w, nd.h, bad, (unsigned)texts.size());
+            char what[120];
+            std::snprintf(what, sizeof what, "N3 %s: the two boxes as registered, every wording fits, no fallback", p.name);
+            ck(SameRect(st, p.st) && SameRect(nd, p.nd) && bad == 0, what);
+        }
+    }
+
+    // ---- N4 / N4c: one stale episode, every age in order (the strip hidden), counting the box's moves.
+    {
+        const unsigned long FIRST_STALE_S = 45;   // any age before AGING_S: STALE DATA has one wording
+        int moves = 0, movesToday = 0;
+        unsigned long movedAt = 0;
+        std::vector<unsigned long> todayAt;
+        stalelook::Rect prev{}, prevToday{};
+        int prevW = -1, prevTodayW = -1;
+        stalelook::Rect cache[2]{};
+        int cacheW[2] = { -1, -1 };
+        auto boxFor = [&](int textW, int slot) -> stalelook::Rect {
+            if (cacheW[slot] != textW) {
+                cacheW[slot] = textW;
+                cache[slot] = stalelook::BannerBox(textW, c.fontHeight(), PAD_X, PAD_Y, 0, SCREEN);
+            }
+            return cache[slot];
+        };
+        for (unsigned long a = FIRST_STALE_S; a <= MAX_AGE_S; ++a) {
+            const stalelook::Rung rung = a < AGING_S ? stalelook::Rung::Stale
+                                       : a < NODATA_S ? stalelook::Rung::Aging : stalelook::Rung::NoData;
+            const stalelook::Family f = stalelook::Wording(rung, a, b);
+            const int w = c.textWidth(stalelook::Widest(f, b)), wToday = c.textWidth(b);
+            const stalelook::Rect r = boxFor(w, 0);
+            const stalelook::Rect t2 = boxFor(wToday, 1);
+            if (prevW >= 0 && !SameRect(r, prev)) { ++moves; movedAt = a; }
+            if (prevTodayW >= 0 && !SameRect(t2, prevToday)) { ++movesToday; todayAt.push_back(a); }
+            prev = r; prevW = w; prevToday = t2; prevTodayW = wToday;
+        }
+        std::printf("  N4  ages %lu..%lu s: the rule-4 box moves %d time(s), at %lu s\n", FIRST_STALE_S, MAX_AGE_S, moves,
+                    movedAt);
+        std::printf("  N4c CONTROL today's rule: %d moves, at", movesToday);
+        for (unsigned long a : todayAt) std::printf(" %lu", a);
+        std::printf(" s\n");
+        ck(moves == 1 && movedAt == NODATA_S, "N4 exactly ONE move per stale episode, at NO DATA (600 s)");
+        const std::vector<unsigned long> wantToday = { 75, 600, 3600, 36000, 360000, 864000 };
+        ck(todayAt == wantToday, "N4c CONTROL: today's rule moves at the sweep stop (75 s), 6 times in all");
+    }
 
     // ---- H: THE HOLD (rule 3). Frames every FRAME_MS; the sweep is hidden over [STOP_MS, BACK_MS), as the host
     // render's timeline has it; three contacts whose fixes all predate the stop.

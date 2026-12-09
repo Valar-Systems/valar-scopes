@@ -47,6 +47,12 @@ LATCH = "    if (!h.on) { h.on = true; h.atMs = nowMs; }\n"
 RELEASE = "    if (!sweepHidden) { h.on = false; return; }\n"
 STEP = "    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);\n"
 CLOCK = "        float localElapsed = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;\n"
+NODATA_WIDEST = '        case Family::NoData: return "NO DATA - 00m";\n'
+STALE_WIDEST = '        case Family::Stale:  return "STALE DATA";\n'
+DAYS = "constexpr unsigned long kDaysFromS = 100UL * 3600UL;\n"
+FED = "stalelook::BannerBox((int)c.textWidth(stalelook::Widest(family, buf)), (int)c.fontHeight(), STALE_PAD_X,"
+CENTRED = "    backbuffer.drawString(buf, b.x + (b.w - (int)backbuffer.textWidth(buf)) / 2, b.y + STALE_PAD_Y);\n"
+AGING = "    constexpr unsigned long AGING_MS = 75000UL;\n"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
 # W ids for the wiring check)
@@ -82,11 +88,24 @@ PLANTS = [
     ("S-UNSTEPPED Update never steps the hold", SOURCE, [(STEP, "")], "wired", {"W9"}),
     ("S-LIVECLOCK the position reads the live clock", TRACKED,
      [(CLOCK, "        float localElapsed = (millis() - lastSeen) / 1000.0f;\n")], "wired", {"W8"}),
+    # Rule 4, "STALE box: d" (REG_STALEGLOW 04:28:02Z, N7; the full red sets amended before any run).
+    ("S-NARROW the NO DATA box one character short", HEADER,
+     [(NODATA_WIDEST, '        case Family::NoData: return "NO DATA - 0m";\n')], "test", {"N1", "N2", "N3"}),
+    ("S-HOURS days only from 1000 h", HEADER, [(DAYS, "constexpr unsigned long kDaysFromS = 1000UL * 3600UL;\n")],
+     "test", {"N1", "N3", "N4c"}),
+    ("S-SHOWN the box as wide as the shown line", HEADER, [(STALE_WIDEST, ""), (NODATA_WIDEST, "")],
+     "test", {"N2", "N4"}),
+    ("S-SHOWNBOX the banner measures the shown line", SOURCE,
+     [(FED, "stalelook::BannerBox((int)c.textWidth(buf), (int)c.fontHeight(), STALE_PAD_X,")], "wired", {"W11"}),
+    ("S-LEFT the line drawn at the box's left pad", SOURCE,
+     [(CENTRED, "    backbuffer.drawString(buf, b.x + STALE_PAD_X, b.y + STALE_PAD_Y);\n")], "wired", {"W11"}),
+    ("S-PIN a threshold N1 does not enumerate", SOURCE,
+     [(AGING, "    constexpr unsigned long AGING_MS = 60000UL;\n")], "wired", {"W12"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 15
+TEST_COUNT = 27
 WIRED_READS = (SOURCE, TRACKED, HEADER)
 
 
@@ -105,11 +124,11 @@ def deps(rel, seen=None):
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([GH]\d+[a-z]?)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([GHN]\d+[a-z]?)\s", output, re.M)}
 
 
 def wired_red(output):
-    return {m.group(1) for m in re.finditer(r"^(W\d) .*: False$", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^(W\d+) .*: False$", output, re.M)}
 
 
 def build_and_run(root, tmp, tag):

@@ -23,6 +23,12 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
   W9  the hold is stepped once a frame, by the sweep's own test: AircraftManager.cpp calls stalelook::StepHold exactly
       once, inside Update, as StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now), before Update's
       AdvanceSweep() and before its ConsumeFetchResult().
+  W10 the wording is rule 4's (StaleLook.h, "STALE box: d"): StaleBanner takes it from stalelook::Wording(rung, ageS,
+      buf), and formats nothing itself but NEEDS VERIFY (one snprintf).
+  W11 the box holds its place: BannerBox is fed the canvas width of stalelook::Widest(family, buf), and
+      DrawStaleIndicator centres the line in that box.
+  W12 the ladder's thresholds that test_stale_look.cpp's enumeration (N1) transcribes: CurrentStaleStage's
+      AGING_MS 75000UL and NODATA_MS from TrackedAircraft::MAX_DR_SECONDS, which is 600.0f.
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
 so an extractor that reads nothing cannot pass by finding nothing.
@@ -185,6 +191,16 @@ def main():
         w9 = (am.count("stalelook::StepHold(") == 1 and upd.count(step) == 1
               and 0 <= s_at < a_at and s_at < c_at)
 
+    w10 = banner.count("stalelook::Wording(rung, ageS, buf)") == 1 and banner.count("snprintf(") == 1
+
+    w11 = (re.search(r"BannerBox\(\(int\)c\.textWidth\(stalelook::Widest\(family, buf\)\)", banner) is not None
+           and "drawString(buf, b.x + (b.w - (int)backbuffer.textWidth(buf)) / 2, b.y + STALE_PAD_Y);" in ind)
+
+    stage = body(am, "CurrentStaleStage")
+    w12 = (stage is not None and "constexpr unsigned long AGING_MS = 75000UL;" in stage
+           and "(unsigned long)(TrackedAircraft::MAX_DR_SECONDS * 1000.0f)" in stage
+           and ta.count("static constexpr float MAX_DR_SECONDS = 600.0f;") == 1)
+
     rows = (("W1 the banner is painted last on the radar, before only the touch strip", w1),
             ("W2 one test hides the sweep and stops the pulse", w2),
             ("W3 one floor, and no literal steady value", w3),
@@ -193,7 +209,10 @@ def main():
             ("W6 the banner measures at text size 2", w6),
             ("W7 the banner sits below the touch strip", w7),
             ("W8 the hold reaches every drawn position", w8),
-            ("W9 the hold is stepped once a frame by the sweep's own test", w9))
+            ("W9 the hold is stepped once a frame by the sweep's own test", w9),
+            ("W10 the wording is rule 4's", w10),
+            ("W11 the box holds its place: the family's width, the line centred", w11),
+            ("W12 the ladder's thresholds are the ones N1 enumerates", w12))
     for name, ok in rows:
         print(f"{name}: {ok}")
     return 0 if all(ok for _, ok in rows) else 1

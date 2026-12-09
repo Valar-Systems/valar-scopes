@@ -2087,6 +2087,7 @@ AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
 // No String anywhere: a fixed stack buffer keeps the render path allocation-free (it runs every frame while degraded).
 bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const
 {
+    stalelook::Family family = stalelook::Family::Verify;
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION OUTRANKS STALENESS, and shares this one banner slot
     // rather than adding a second.
@@ -2110,31 +2111,13 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
             return false;
 
         const unsigned long ageS = DataAgeMs() / 1000UL;
-
-        switch (stage) {
-            case StaleStage::Stale:
-                // As before: quiet amber, no number. A few missed polls is routine and
-                // does not deserve a countdown.
-                colour = lgfx::color888(255, 176, 40);
-                snprintf(buf, sizeof(buf), "STALE DATA");
-                break;
-            case StaleStage::Aging:
-                // Now it earns a number -- "how long has this been wrong?" is the
-                // question a user actually has, and an elapsed age answers it without
-                // needing them to have watched the whole time.
-                colour = lgfx::color888(255, 176, 40);
-                if (ageS < 600UL) snprintf(buf, sizeof(buf), "STALE %lum", ageS / 60UL);
-                else              snprintf(buf, sizeof(buf), "STALE %luh", ageS / 3600UL);
-                break;
-            case StaleStage::NoData:
-            default:
-                // Red, and no longer describing the aircraft as merely stale: at this
-                // point they are not a picture of anything.
-                colour = lgfx::color888(255, 64, 48);
-                if (ageS < 3600UL) snprintf(buf, sizeof(buf), "NO DATA - %lum", ageS / 60UL);
-                else               snprintf(buf, sizeof(buf), "NO DATA - %luh", ageS / 3600UL);
-                break;
-        }
+        // The wording and its box family live in StaleLook.h (rule 4); the colour is the rung's: amber while stale,
+        // red at NO DATA.
+        const stalelook::Rung rung = stage == StaleStage::Stale   ? stalelook::Rung::Stale
+                                   : stage == StaleStage::Aging   ? stalelook::Rung::Aging
+                                                                  : stalelook::Rung::NoData;
+        colour = rung == stalelook::Rung::NoData ? lgfx::color888(255, 64, 48) : lgfx::color888(255, 176, 40);
+        family = stalelook::Wording(rung, ageS, buf);
     }
 
     // LARGER, ON ITS OWN BOX (the owner, 2026-12-08): Font0 at twice its size -- 14 px capitals on the 1.28, the zoom
@@ -2146,9 +2129,11 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
         if (touchCap.Box(c, DeviceIdentity::LeaderboardId().c_str(), SCREEN_SIZE, &strip))
             belowY = strip.y + strip.h + STALE_STRIP_GAP;
     }
+    // THE BOX HOLDS ITS PLACE (the owner, 23:01Z, "STALE box: d"): as wide as the family's widest wording, whatever is
+    // shown, so it moves only when the family does -- once per stale episode, at NO DATA.
     c.setTextSize(2);
-    box = stalelook::BannerBox((int)c.textWidth(buf), (int)c.fontHeight(), STALE_PAD_X, STALE_PAD_Y, belowY,
-                               SCREEN_SIZE);
+    box = stalelook::BannerBox((int)c.textWidth(stalelook::Widest(family, buf)), (int)c.fontHeight(), STALE_PAD_X,
+                               STALE_PAD_Y, belowY, SCREEN_SIZE);
     return true;
 }
 
@@ -2163,7 +2148,8 @@ void AircraftManager::DrawStaleIndicator(BandCanvas& backbuffer) const
     backbuffer.fillRoundRect(b.x, b.y, b.w, b.h, STALE_BOX_RADIUS, lgfx::color888(0, 0, 0));
     backbuffer.drawRoundRect(b.x, b.y, b.w, b.h, STALE_BOX_RADIUS, colour);
     backbuffer.setTextColor(colour);
-    backbuffer.drawString(buf, b.x + STALE_PAD_X, b.y + STALE_PAD_Y);
+    // Centred in the fixed box: STALE DATA and every 13-character NO DATA line sit at b.x + STALE_PAD_X, as before.
+    backbuffer.drawString(buf, b.x + (b.w - (int)backbuffer.textWidth(buf)) / 2, b.y + STALE_PAD_Y);
     backbuffer.setTextSize(1);
 
 #ifdef FEATURE_CLOUD_FEED

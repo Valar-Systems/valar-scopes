@@ -23,7 +23,18 @@
 //    the hold began (data that arrived but is still too old to bring the sweep back) is drawn at the fix: nothing is
 //    projected past the stop. One hold for the whole sky, so every screen that draws or hit-tests a contact agrees.
 //
-// Header-only, including only DiscGeometry.h (itself pure), so test/host/test_stale_look.cpp compiles it as is.
+// 4. THE BOX HOLDS ITS PLACE ("STALE box: d", the owner, 2026-12-08 23:01Z). "STALE DATA and STALE Nm share STALE
+//    DATA's place at one fixed width, so nothing moves when the sweep stops. NO DATA keeps its own lower place and
+//    moves there once, at 10 minutes, when it turns red. From 100 hours on NO DATA reads in days." So the wording
+//    lives here (Wording), and each wording belongs to a FAMILY whose box is as wide as the family's widest wording
+//    (Widest), whatever is shown in it. BannerBox is fed that width, so the box moves only when the family changes:
+//    once per stale episode, at NoData. The text is centred in the box.
+//
+// Header-only, including only DiscGeometry.h (itself pure), <cstdint> and <cstdio>, so test/host/test_stale_look.cpp compiles it
+// as is.
+
+#include <cstdint>
+#include <cstdio>
 
 #include "DiscGeometry.h"
 
@@ -64,6 +75,53 @@ inline Rect BannerBox(int textW, int textH, int padX, int padY, int belowY, int 
         if (discgeom::ChordWidthPx(y, h, screenSize) >= w) { top = y; break; }
     if (top < 0) top = from > c - h / 2 ? from : c - h / 2;
     return Rect{ c - w / 2, top, w, h };
+}
+
+// Rule 4: the banner's wording and its box family.
+// The ladder's rung, from AircraftManager::CurrentStaleStage() (Stale, Aging, NoData; Live shows nothing).
+enum class Rung { Stale, Aging, NoData };
+// The box families. Verify is NEEDS VERIFY, which keeps its own box (the owner: unchanged).
+enum class Family { Stale, NoData, Verify };
+
+// NO DATA reads in days from 100 hours on, so its widest wording stays 13 characters ("NO DATA - 99h", "NO DATA - 49d").
+constexpr unsigned long kDaysFromS = 100UL * 3600UL;
+
+// The line for a rung at a data age of ageS seconds, written into buf; returns its family. ageS is DataAgeMs() / 1000,
+// and DataAgeMs() is an unsigned long of ms -- 32 bits on the device -- so the age is typed at that width here: its
+// largest value is 4,294,967 s ("NO DATA - 49d"), and a 64-bit host formats exactly what the device does.
+inline Family Wording(Rung r, uint32_t ageS, char (&buf)[24])
+{
+    switch (r) {
+        case Rung::Stale:
+            // Quiet amber, no number: a few missed polls is routine and does not deserve a countdown.
+            std::snprintf(buf, sizeof(buf), "STALE DATA");
+            return Family::Stale;
+        case Rung::Aging:
+            // Now it earns a number: "how long has this been wrong?" is the question a user actually has.
+            if (ageS < 600UL) std::snprintf(buf, sizeof(buf), "STALE %lum", (unsigned long)(ageS / 60UL));
+            else              std::snprintf(buf, sizeof(buf), "STALE %luh", (unsigned long)(ageS / 3600UL));
+            return Family::Stale;
+        case Rung::NoData:
+        default:
+            // Red, and no longer describing the aircraft as merely stale: they are not a picture of anything.
+            if (ageS < 3600UL)          std::snprintf(buf, sizeof(buf), "NO DATA - %lum", (unsigned long)(ageS / 60UL));
+            else if (ageS < kDaysFromS) std::snprintf(buf, sizeof(buf), "NO DATA - %luh", (unsigned long)(ageS / 3600UL));
+            else                        std::snprintf(buf, sizeof(buf), "NO DATA - %lud", (unsigned long)(ageS / 86400UL));
+            return Family::NoData;
+    }
+}
+
+// The family's widest wording; its box is as wide as this measures on the canvas, whatever is shown. Both fonts the
+// banner uses are monospace (Font0, SharpMono), so the widest wording is the longest: test_stale_look.cpp enumerates
+// every reachable wording and proves each fits. shown: the line itself, which is NEEDS VERIFY's own width.
+inline const char* Widest(Family f, const char* shown)
+{
+    switch (f) {
+        case Family::Stale:  return "STALE DATA";
+        case Family::NoData: return "NO DATA - 00m";
+        case Family::Verify:
+        default:             return shown;
+    }
 }
 
 // The hold (rule 3). on: the sweep is hidden this frame and was on the frame that latched atMs.
