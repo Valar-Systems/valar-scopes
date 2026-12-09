@@ -22,6 +22,11 @@
 //    the whole picture holds still, and the first frame the sweep is not hidden releases it. A fix that merged AFTER
 //    the hold began (data that arrived but is still too old to bring the sweep back) is drawn at the fix: nothing is
 //    projected past the stop. One hold for the whole sky, so every screen that draws or hit-tests a contact agrees.
+//    THE JUMP (the owner, 2026-12-09): "Aircraft go straight to their new places on the first fresh frame. They do
+//    not slide across from where they were held, and they do not start from where the old track would have carried
+//    them." JumpOnRelease() is true on the frame the hold releases, for a contact whose fix merged after the stop;
+//    AircraftManager::Update completes that contact's blend there, so it is drawn at its fix projected to now. A
+//    contact with no fix since the stop is left as it was (REG-OPT1's registered default).
 //
 // 4. THE BOX HOLDS ITS PLACE ("STALE box: d", the owner, 2026-12-08 23:01Z). "STALE DATA and STALE Nm share STALE
 //    DATA's place at one fixed width, so nothing moves when the sweep stops. NO DATA keeps its own lower place and
@@ -144,6 +149,15 @@ inline unsigned long ProjectMs(const Hold& h, unsigned long nowMs, unsigned long
     if (!h.on) return nowMs - fixMs;
     const long toStop = (long)(h.atMs - fixMs);
     return toStop > 0 ? (unsigned long)toStop : 0UL;   // a fix newer than the stop is drawn at the fix
+}
+
+// THE JUMP (rule 3). before: the hold as the frame found it; after: as StepHold left it; fixMs: the contact's
+// lastSeen. True only on the release frame (on before, off after) for a fix merged AFTER the stop (strictly, in
+// signed arithmetic on the unsigned difference, as millis() wraps): that contact is drawn at its new place.
+inline bool JumpOnRelease(const Hold& before, const Hold& after, unsigned long fixMs)
+{
+    if (!before.on || after.on) return false;
+    return (long)(fixMs - before.atMs) > 0;
 }
 
 }  // namespace stalelook

@@ -1674,7 +1674,13 @@ void AircraftManager::Update()
 
     // THE HOLD (include/StaleLook.h, rule 3): before the sweep advances and before anything below reads a position, so
     // every reader this frame -- the sweep's paint, the merge's blend, the radar, the list, a tap -- sees one sky.
+    const stalelook::Hold holdBefore = TrackedAircraft::skyHold;
     stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);
+    // THE JUMP (StaleLook.h, rule 3): on the frame the hold releases, every contact with a fix since the stop
+    // finishes its blend, so it is drawn at its new place on this frame -- no slide from where it was held.
+    if (holdBefore.on && !TrackedAircraft::skyHold.on)
+        for (auto& [icao, t] : trackedAircraft)
+            if (stalelook::JumpOnRelease(holdBefore, TrackedAircraft::skyHold, t.lastSeen)) t.blendAlpha = 1.0f;
 
     // advance the radar sweep + paint the contacts it crossed this frame, before
     // any early-return below, so the beam keeps turning even while a card is open
