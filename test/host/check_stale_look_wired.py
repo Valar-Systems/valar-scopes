@@ -32,6 +32,12 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
   W13 the jump (REG-OPT1): Update copies the hold before stepping it (`const stalelook::Hold holdBefore =
       TrackedAircraft::skyHold;`), and right after StepHold, before AdvanceSweep, completes the blend of every
       contact stalelook's JumpOnRelease names (`t.blendAlpha = 1.0f`); the file calls it exactly once.
+  W14 the from-point keeps flying (REG-OPT1 O, rule 5): TrackedAircraft::Update captures `blendFromVel =
+      state.velocity;` and `blendFromTrk = state.trueTrack;` once each, both before its one `state = newState;`, and
+      GetDisplayPosition carries the from-point by ONE stalelook::CarryForward(blendFromLat, blendFromLon,
+      blendFromVel, blendFromTrk, carried, ...), carried from stalelook::ProjectMs(skyHold, millis(), lastSeen) with
+      the MAX_DR_SECONDS cap and no millis() - lastSeen of its own, and blends from the carried point. W8 stays
+      scoped to PredictPosition.
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
 so an extractor that reads nothing cannot pass by finding nothing.
@@ -103,6 +109,22 @@ def code_only(s):
             out.append(ch)
             i += 1
     return "".join(out)
+
+
+def member(src, sig):
+    """The braces of the one inline member whose definition opens with `sig` (which ends in its "{"); "" when it
+    is absent or not unique, so a check built on it fails rather than passing on nothing."""
+    if src.count(sig) != 1:
+        return ""
+    k0, depth = src.find(sig) + len(sig) - 1, 0
+    for k in range(k0, len(src)):
+        if src[k] == "{":
+            depth += 1
+        elif src[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[k0:k + 1]
+    return ""
 
 
 def read(root, rel):
@@ -202,6 +224,20 @@ def main():
         w13 = (am.count("stalelook::JumpOnRelease(") == 1 and upd.count(jump) == 1 and upd.count(before) == 1
                and 0 <= b_at < s_at < j_at < a_at)
 
+    upd_t = member(ta, "void Update(const Aircraft& newState, unsigned long now) {")
+    gdp = member(ta, "std::pair<float, float> GetDisplayPosition() const {")
+    vel, trk, swap = "blendFromVel = state.velocity;", "blendFromTrk = state.trueTrack;", "state = newState;"
+    carry = ("stalelook::CarryForward(blendFromLat, blendFromLon, blendFromVel, blendFromTrk, carried, fromLat, "
+             "fromLon);")
+    w14 = (upd_t.count(vel) == 1 and upd_t.count(trk) == 1 and upd_t.count(swap) == 1
+           and upd_t.find(vel) < upd_t.find(swap) and upd_t.find(trk) < upd_t.find(swap)
+           and gdp.count("float carried = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;") == 1
+           and "if (carried > MAX_DR_SECONDS) carried = MAX_DR_SECONDS;" in gdp
+           and re.search(r"millis\(\)\s*-\s*lastSeen", gdp) is None
+           and gdp.count(carry) == 1 and ta.count("stalelook::CarryForward(") == 1
+           and "fromLat + t * (deadLat - fromLat)" in gdp and "fromLon + t * (deadLon - fromLon)" in gdp
+           and "blendFromLat + t" not in gdp and "blendFromLon + t" not in gdp)
+
     w10 = banner.count("stalelook::Wording(rung, ageS, buf)") == 1 and banner.count("snprintf(") == 1
 
     w11 = (re.search(r"BannerBox\(\(int\)c\.textWidth\(stalelook::Widest\(family, buf\)\)", banner) is not None
@@ -224,7 +260,8 @@ def main():
             ("W10 the wording is rule 4's", w10),
             ("W11 the box holds its place: the family's width, the line centred", w11),
             ("W12 the ladder's thresholds are the ones N1 enumerates", w12),
-            ("W13 the jump: the release frame completes every fresh contact's blend", w13))
+            ("W13 the jump: the release frame completes every fresh contact's blend", w13),
+            ("W14 the from-point keeps flying at the old fix's speed and track", w14))
     for name, ok in rows:
         print(f"{name}: {ok}")
     return 0 if all(ok for _, ok in rows) else 1

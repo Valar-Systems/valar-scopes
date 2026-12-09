@@ -61,6 +61,15 @@ JUMPBLOCK = ("    // THE JUMP (StaleLook.h, rule 3): on the frame the hold relea
              "    // finishes its blend, so it is drawn at its new place on this frame -- no slide from where it was held.\n"
              "    if (holdBefore.on && !TrackedAircraft::skyHold.on)\n"
              "        for (auto& [icao, t] : trackedAircraft)\n" + SNAP)
+# rule 5, the from-point keeps flying (REG-OPT1 O)
+CARRY_D = "    const double d = (double)velMs * (double)seconds;\n"
+CARRY_LAT = "    outLat = (float)((double)lat + d * std::cos(h) / kMetresPerDeg);\n"
+CARRY_LON = "    outLon = (float)((double)lon + d * std::sin(h) / (kMetresPerDeg * std::cos((double)lat * kDegToRad)));\n"
+CAPTURE = "        blendFromVel = state.velocity;\n        blendFromTrk = state.trueTrack;\n"
+SWAPSTATE = "        state = newState;\n"
+CARRY_CALL = ("        stalelook::CarryForward(blendFromLat, blendFromLon, blendFromVel, blendFromTrk, carried, fromLat, "
+              "fromLon);\n")
+CARRIED = "        float carried = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;\n"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
 # W ids for the wiring check)
@@ -122,11 +131,26 @@ PLANTS = [
     ("S-SLIDE Update never completes the blend", SOURCE, [(SNAP, "            (void)t;\n")], "wired", {"W13"}),
     ("S-JUMPFIRST the jump runs before the hold is stepped", SOURCE, [(STEP + JUMPBLOCK, JUMPBLOCK + STEP)], "wired",
      {"W13"}),
+    # RULE 5, THE FROM-POINT KEEPS FLYING (REG-OPT1 O; F rows and W14; red sets registered 18:46:53Z).
+    ("S-NOCOS the longitude step ignores the latitude", HEADER,
+     [(CARRY_LON, "    outLon = (float)((double)lon + d * std::sin(h) / kMetresPerDeg);\n")], "test", {"F4"}),
+    ("S-SQUARED the carry grows with seconds squared", HEADER,
+     [(CARRY_D, "    const double d = (double)velMs * (double)seconds * (double)seconds;\n")], "test",
+     {"F3", "F4", "F5"}),
+    ("S-SWAP the track read from east", HEADER,
+     [(CARRY_LAT, CARRY_LAT.replace("std::cos(h)", "std::sin(h)")),
+      (CARRY_LON, CARRY_LON.replace("std::sin(h)", "std::cos(h)"))], "test", {"F3", "F4", "F5"}),
+    ("S-FROMSTILL the from-point stands still", TRACKED,
+     [(CARRY_CALL, "        fromLat = blendFromLat; fromLon = blendFromLon; (void)carried;\n")], "wired", {"W14"}),
+    ("S-NEWTRACK the from-point flies the new fix's track", TRACKED,
+     [(CAPTURE, ""), (SWAPSTATE, SWAPSTATE + CAPTURE)], "wired", {"W14"}),
+    ("S-FROMLIVE the carry reads the live clock", TRACKED,
+     [(CARRIED, "        float carried = (millis() - lastSeen) / 1000.0f;\n")], "wired", {"W14"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 34
+TEST_COUNT = 39
 WIRED_READS = (SOURCE, TRACKED, HEADER)
 
 
@@ -145,7 +169,7 @@ def deps(rel, seen=None):
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([GHNR]\d+[a-z]?)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNR]\d+[a-z]?)\s", output, re.M)}
 
 
 def wired_red(output):

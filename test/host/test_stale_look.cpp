@@ -19,6 +19,10 @@
 //        from b7's weatherscope/sharp-layer 303b1663457c, the weaker form: the strong form reads ui::kStaleCellW)
 //   N4   one stale episode, every age in order: the box moves exactly ONCE, at NO DATA. CONTROL N4c: today's rule
 //        (the box as wide as the shown line) on the same ages moves at the sweep stop, and 6 times in all
+//   R1-R7 the jump (rule 3): JumpOnRelease only on the release frame, only for a fix after the stop
+//   F1-F5 rule 5, the from-point keeps flying (REG-OPT1 O): CarryForward at zero speed and zero time (the start,
+//        bitwise), due north, due east at 60 N (the cos-of-latitude scaling), and 2 s + 3 s == 5 s with a CONTROL
+//        that the carry moved
 //
 // The fade is TRANSCRIBED here from TrackedAircraft::PaintBrightness (1.0 at the pass, falling linearly to the floor
 // over one period), with the floor read from StaleLook.h -- the one place TrackedAircraft reads it too. The real
@@ -27,6 +31,7 @@
 #include "../../include/StaleLook.h"
 #include "../../include/TouchWedgeCap.h"
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -353,6 +358,39 @@ int main()
         ck(stalelook::JumpOnRelease(w, off, 0x10UL) && !stalelook::JumpOnRelease(w, off, ULONG_MAX - 0x1FFFUL),
            "R7 across the wrap: a fix after the wrap is after the stop; a fix before the stop is not");
         std::printf("  R   the jump's table: 7 cases" "\n");
+    }
+
+    // F: THE FROM-POINT (rule 5, REG-OPT1 O). CarryForward is PredictPosition's flat-earth step, worked in double.
+    {
+        float la = 0.0f, lo = 0.0f;
+        stalelook::CarryForward(51.5f, -0.12f, 0.0f, 45.0f, 30.0f, la, lo);
+        std::printf("  F1  zero speed: %.7f, %.7f\n", (double)la, (double)lo);
+        ck(la == 51.5f && lo == -0.12f, "F1 zero speed: the start, bitwise");
+
+        stalelook::CarryForward(51.5f, -0.12f, 200.0f, 45.0f, 0.0f, la, lo);
+        std::printf("  F2  zero time: %.7f, %.7f\n", (double)la, (double)lo);
+        ck(la == 51.5f && lo == -0.12f, "F2 zero time: the start, bitwise");
+
+        stalelook::CarryForward(50.0f, 8.0f, 111.32f, 0.0f, 10.0f, la, lo);
+        std::printf("  F3  due north 1113.2 m: %.7f, %.7f (want 50.0100000, 8.0000000)\n", (double)la, (double)lo);
+        ck(std::fabs((double)la - 50.01) <= 4e-6 && lo == 8.0f,
+           "F3 due north: 0.01 deg of latitude, the longitude untouched");
+
+        stalelook::CarryForward(60.0f, 8.0f, 111.32f, 90.0f, 10.0f, la, lo);
+        std::printf("  F4  due east 1113.2 m at 60 N: %.7f, %.7f (want 60.0000000, 8.0200000)\n", (double)la,
+                    (double)lo);
+        ck(la == 60.0f && std::fabs((double)lo - 8.02) <= 2e-6,
+           "F4 due east at 60 N: twice F3's step, by cos of the start latitude");
+
+        float a2 = 0.0f, o2 = 0.0f, a23 = 0.0f, o23 = 0.0f, a5 = 0.0f, o5 = 0.0f;
+        stalelook::CarryForward(60.0f, 8.0f, 200.0f, 90.0f, 2.0f, a2, o2);
+        stalelook::CarryForward(a2, o2, 200.0f, 90.0f, 3.0f, a23, o23);
+        stalelook::CarryForward(60.0f, 8.0f, 200.0f, 90.0f, 5.0f, a5, o5);
+        const double dLat = std::fabs((double)a23 - (double)a5), dLon = std::fabs((double)o23 - (double)o5);
+        const double moved = (double)o5 - 8.0;
+        std::printf("  F5  2 s + 3 s vs 5 s: |dlat| %.2e, |dlon| %.2e deg; the 5 s carry moved lon %.7f deg\n",
+                    dLat, dLon, moved);
+        ck(dLat <= 2e-6 && dLon <= 2e-6 && moved > 0.001, "F5 2 s then 3 s is 5 s (CONTROL: the carry moved)");
     }
 
     std::printf("%d checks, %d failures\n", checks, failures);
