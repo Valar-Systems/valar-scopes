@@ -92,7 +92,10 @@ DOT_FIXTURE = os.path.join(ROOT, "test", "host", "fixtures", "wx_screen_dots.jso
 
 def fixture_dots():
     d = json.load(open(DOT_FIXTURE, encoding="utf-8"))
-    return [(e["x"], e["y"], e["r"], int(e["colour"], 16)) for e in d["dots"]]
+    try:
+        return [(e["x"], e["y"], e["r"], int(e["colour"], 16)) for e in d["dots"]]
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"{os.path.basename(DOT_FIXTURE)}: {type(e).__name__} {e}")
 
 
 # The glcd glyphs this script draws and reads, and the radar's clock as measured on stored frames. Both are loaded with

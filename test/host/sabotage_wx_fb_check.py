@@ -33,7 +33,7 @@ An unplanted run must pass first, or nothing here means anything.
   S-kr-off         KR-KO never red                                      -> exactly KR1
   S-kr-circle      a circle over the clock counted as tag ink           -> exactly KR2 and KR3
   S-kr-box         KR-KO's "exercised" by boxes, not by ink             -> exactly KR8
-  And two small tables, run the same way: a capture run's exit code with each fixture missing or cut short (RUNS), and
+  And two small tables, run the same way: a capture run's exit code with each fixture missing or damaged (RUNS), and
   --glyphs against a font file and a version that differ (GLYPH_RUNS).
 """
 import contextlib
@@ -108,13 +108,15 @@ FIXTURE_PLANTS = [("S-dot-slot'", ["D1"], 1), ("S-dot-slot' control", [], 0)]
 
 
 # A capture run's exit code: (name, the scene it grades, every tag at home, the fixture plant, the exit wanted). A plant is
-# (the checker's constant, how the copy differs): None is the real fixtures.
+# (the checker's constant, how the copy differs: missing, cut short, or this JSON instead): None is the real fixtures.
 RUNS = [
     ("a frame the checker passes", "KR2", False, None, 0),
     ("a tag over the clock", "KR2", True, None, 5),
     ("the same frame, no glyph fixture", "KR2", True, ("GLYPH_FIXTURE", "missing"), 4),
     ("the same frame, the glyph fixture cut short", "KR2", True, ("GLYPH_FIXTURE", "cut"), 4),
     ("the same frame, no clock fixture", "KR2", True, ("CLOCK_FIXTURE", "missing"), 4),
+    ("the same frame, the dots fixture without its key", "KR2", True, ("DOT_FIXTURE", {}), 4),
+    ("the same frame, the dots fixture a list", "KR2", True, ("DOT_FIXTURE", []), 4),
 ]
 # --glyphs against a glcdfont.h written from the fixture itself, so no .pio is needed: (name, a byte of the font changed,
 # the version the fixture names, the exit wanted).
@@ -143,10 +145,16 @@ def capture_runs(td):
             if what[1] == "cut":
                 whole = open(ns[what[0]], "rb").read()
                 with open(path, "wb") as fh: fh.write(whole[:len(whole) // 2])
+            elif what[1] != "missing":
+                with open(path, "w", encoding="utf-8") as fh: json.dump(what[1], fh)
             ns[what[0]] = path
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = ns["main"](["wx-fb-check.py", "--look", "A", raw])
+            try:
+                rc = ns["main"](["wx-fb-check.py", "--look", "A", raw])
+            except Exception as e:   # what a shell would see: a traceback, exit 1
+                rc = 1
+                print(f"uncaught {type(e).__name__}: {e}")
         out.append((name, rc, want, buf.getvalue().strip().splitlines()[-1]))
     return out
 

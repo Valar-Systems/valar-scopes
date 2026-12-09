@@ -5637,8 +5637,25 @@ with the most ring pixels was taken. MR2b: 3,485 of 96,800. KR2: 78 of 3,008 pla
 - **A moved tag partly covered by something drawn later is not read, so it FAILS.** The line then says "moved tag partly
   covered?" with the count of glyph pixels that show. A later aircraft's label, marker, trail, badges or circle can do
   it, and so can a toast, the zoom text, the hold ring or the alert ring.
+- **A highlight circle more than about half covered gives no centre** (fewer than 20 of its pixels show), so its tag is
+  not accounted for and the frame FAILS, whether the tag moved or not. The checker had this limit before the step was
+  read too. Near the clock the circle's pixels would also count as tag ink, so KR-KO could show a false red; how often
+  is not measured.
 - **Two highlighted aircraft exactly 1 px apart** tie, and neither centre is kept: a moved tag there FAILS, and near the
   clock their circles count as tag ink. Rare, and loud rather than silent.
+
+The reviewer ran the first two on made-up crowds: two sets of 4,000 groups of three highlighted aircraft, a two-line
+label on every contact, two plain aircraft as well, placements from the C++, no weather drawn. These are synthetic
+sweeps, not a rate on real frames.
+
+| spread of the aircraft | scenes with a moved tag | would FAIL | moved tags partly covered | circles over half covered |
+|---|---|---|---|---|
+| 22 px either way | 2,360 | 82 | 46 | 38 |
+| 40 px either way | 1,167 | 23 | 17 | 6 |
+
+The last two columns count aircraft, not scenes. The partly covered moved tag is the more common of the two, and it is
+new with this reading. No moved tag that showed whole was missed. If stored captures start to hit either limit, a rule
+for it is registered from the measured rate.
 
 ### The glyphs are a fixture
 
