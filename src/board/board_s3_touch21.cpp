@@ -21,6 +21,7 @@
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp> // lgfx::i2c
+#include <atomic>
 
 #include "Board.h"
 #include "LGFX.h"
@@ -212,6 +213,7 @@ bool board::CopyGlass(uint8_t* out, size_t bytes, uint32_t waitMs)
     bool whole = !s_glass->DirectDrawn();
     if (whole) {
         memcpy(out, s_glass->ShownBuffer(), bytes);
+        std::atomic_thread_fence(std::memory_order_seq_cst);   // a pixel copied after a mark: the look below must see the mark
         whole = !s_glass->DirectDrawn();
     }
     xSemaphoreGive(s_swing);

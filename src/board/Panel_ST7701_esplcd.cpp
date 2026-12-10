@@ -206,7 +206,7 @@ void Panel_ST7701_esplcd::Show()
   // swap is therefore frame-aligned: tear-free.
   esp_lcd_panel_draw_bitmap(_handle, 0, 0, _cfg.panel_width, _cfg.panel_height, _fbs[_draw]);
 
-  if (!_range_mod.empty()) _direct = true;   // what is shown holds a draw made on the panel itself: the canvas never marks this range
+  if (!_range_mod.empty()) MarkDirect();   // before the range is cleared below (DirectDrawn): what is shown holds a draw made on the panel itself: the canvas never marks this range
   _range_mod.top = INT16_MAX;
   _range_mod.left = INT16_MAX;
   _range_mod.right = 0;

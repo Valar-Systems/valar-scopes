@@ -4,6 +4,7 @@
 
 #if defined(BLIPSCOPE_PANEL_ST7701)
 
+#include <atomic>
 #include <cstdint>
 #include <cstddef>
 
@@ -52,9 +53,21 @@ public:
   const uint8_t* ShownBuffer() const { return _fbs[_scan]; }   // the one Show() last put on the glass
   // Something was drawn straight on this panel, past the canvas, since ClearDirect(); true from the start. Such a draw asks nobody
   // which buffer is free, so board::CopyGlass refuses a copy made around one.
-  bool DirectDrawn() const { return _direct || !_range_mod.empty(); }
-  void MarkDirect()  { _direct = true; }
-  void ClearDirect() { _direct = false; }
+  // TWO TASKS LOOK AT THIS MARK, and the order of every line here counts. Show() keeps the mark and only then clears the range, so the
+  // range is read first: found clear, the mark is already there. The fence in MarkDirect() puts the mark before any pixel drawn after
+  // it; its partner stands in CopyGlass, between the copy and the second look.
+  bool DirectDrawn() const
+  {
+    const bool now = !_range_mod.empty();
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    return now || _direct.load(std::memory_order_relaxed);
+  }
+  void MarkDirect()
+  {
+    _direct.store(true, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+  }
+  void ClearDirect() { _direct.store(false, std::memory_order_release); }   // under CopyGlass's lock only
   void Show();                                          // FreeBuffer() goes on the glass at the next frame wrap; returns at once
   void WaitFree();                                      // until it has, so the other buffer may be drawn into
 
@@ -65,7 +78,7 @@ private:
   uint8_t**              _lineArr[2] = {nullptr, nullptr}; // per-buffer row-pointer arrays
   int                    _scan = 0;   // framebuffer currently being scanned out
   int                    _draw = 1;   // framebuffer LovyanGFX is drawing into (the back buffer)
-  volatile bool          _direct = true;  // read by CopyGlass on another task
+  std::atomic<bool>      _direct{true};   // read by CopyGlass on another task
   bool                   _shown = false; // Show() ran and WaitFree() has not yet
 };
 

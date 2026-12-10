@@ -14,7 +14,8 @@ because the same functions draw on all of them:
   F4  The canvas that is a panel buffer and the push task (BLIPSCOPE_PUSH_TASK) are two ways of owning the buffers: main.cpp refuses both.
   F5  The screenshot page (/diag/fb) runs on another task, and on the 2.1 the next frame begins as soon as one is shown. So there it copies
       the glass with board::CopyGlass, BeginFrame moves the canvas only while it holds the same lock, and the copy is refused if something
-      was drawn straight on the panel before or during it.
+      was drawn straight on the panel before or during it. That mark is read by two tasks, so its order is asked for too: the range before
+      the kept mark, and a fence between the copy and the second look.
 
 Read: src/ and include/, without the probes, the benches and the hardware tests (NOT_PRODUCT). Comments are removed first.
 
@@ -152,10 +153,16 @@ def rows(root):
     if not re.search(r"#elif defined\(BLIPSCOPE_VARIANT_S3_21\)(?:(?!#e)[\s\S])*?board::CopyGlass\(", page):
         bad["F5"].append("src/ConfigurationWebServer.cpp: the 2.1's screenshot does not come from board::CopyGlass")
     panel = files.get("src/board/board_s3_touch21.cpp", "")
-    for name, inside in (("BeginFrame", r"canvas\.setBuffer\("), ("CopyGlass", r"DirectDrawn\(\)[\s\S]*memcpy\([\s\S]*DirectDrawn\(\)")):
+    for name, inside in (("BeginFrame", r"canvas\.setBuffer\("), ("CopyGlass", r"DirectDrawn\(\)[\s\S]*memcpy\([\s\S]*atomic_thread_fence\([\s\S]*DirectDrawn\(\)")):
         m = re.search(r"board::" + name + r"\([^)]*\)\s*\{([\s\S]*?)\n\}", panel)
         if not m or not re.search(r"xSemaphoreTake\(s_swing[\s\S]*" + inside + r"[\s\S]*xSemaphoreGive\(s_swing", m.group(1)):
             bad["F5"].append(f"src/board/board_s3_touch21.cpp: {name} does not hold the lock around its work")
+    try:
+        head = strip(open(os.path.join(root, "include", "Panel_ST7701_esplcd.hpp"), encoding="utf-8").read().replace("\r\n", "\n"))
+    except OSError:
+        head = ""
+    if not re.search(r"DirectDrawn\(\) const\s*\{[^}]*_range_mod\.empty\(\)[^}]*atomic_thread_fence\([^}]*_direct\.load\(", head):
+        bad["F5"].append("include/Panel_ST7701_esplcd.hpp: DirectDrawn() does not read the range before the kept mark")
     return bad, seen
 
 
@@ -172,6 +179,9 @@ PLANTS = [
     ("the screenshot copied the old way on the 2.1", "src/ConfigurationWebServer.cpp", "finished = board::CopyGlass(snap, total, kWaitBoundUs / 1000);", "finished = true;", "F5"),
     ("the canvas moved without the lock", "src/board/board_s3_touch21.cpp", "    const bool held = s_swing != nullptr && xSemaphoreTake(s_swing, pdMS_TO_TICKS(SWING_MS)) == pdTRUE;\n", "    const bool held = true;\n", "F5"),
     ("a copy that does not look for direct draws after it", "src/board/board_s3_touch21.cpp", "        whole = !s_glass->DirectDrawn();\n", "", "F5"),
+    ("no fence after the copy", "src/board/board_s3_touch21.cpp", "        std::atomic_thread_fence(std::memory_order_seq_cst);   // a pixel copied after a mark: the look below must see the mark\n", "", "F5"),
+    ("the kept mark read before the range", "include/Panel_ST7701_esplcd.hpp", "    const bool now = !_range_mod.empty();\n    std::atomic_thread_fence(std::memory_order_seq_cst);\n    return now || _direct.load(std::memory_order_relaxed);\n",
+     "    return _direct.load(std::memory_order_relaxed) || !_range_mod.empty();\n", "F5"),
 ]
 
 
