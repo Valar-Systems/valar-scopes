@@ -1,5 +1,6 @@
 #pragma once
-// The photo page's caption for a library photo: "stock photo: B739".
+// The caption for a library photo: "stock photo: B739" on the photo page, "stock photo" on the details page, whose own
+// rows name the type. Both pages ask Shows() and take the words from here, so they can't drift apart.
 //
 // WHY IT NAMES THE TYPE. The library holds one photo per type of plane, and a photo of an airliner shows some airline's
 // paint. An Alaska flight whose card shows a Delta jet reads as a mistake. Naming the type says what the picture is of.
@@ -14,8 +15,18 @@
 
 namespace photocaption {
 
-constexpr const char* PLAIN = "stock photo";   // no type in the address, or no room for it
+constexpr const char* PLAIN = "stock photo";   // the details page; on the photo page, no type in the address or no room
 constexpr int SIZE = 20;                       // "stock photo: B739" is 17 letters and the end
+
+/**
+ * Whether a card says its photo is a stock photo: only a library photo (the server's pk "type") of a known type. An
+ * aircraft's own photo is never captioned. Nor is Santa's: his card has no type code, and the picture is of him. The
+ * library is looked up by the type, so a library photo always has one.
+ */
+inline bool Shows(bool representative, const char* typeCode)
+{
+    return representative && typeCode && *typeCode;
+}
 
 /** "stock photo: <TYPE>" for a library photo's address, or PLAIN when it names no type. */
 inline void Write(char (&out)[SIZE], const char* url)

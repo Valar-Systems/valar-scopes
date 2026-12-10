@@ -39,7 +39,13 @@ the photo's own address, drawn only for a library photo. S14: the settings page,
 its type", and none of them says "its photo shows". S15: the address is the server's: the key and the path are built as the board
 reads them, and every type in the library's manifest is 2 to 4 of A-Z and 0-9. CONTROL: the manifest has rows.
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S15 off; 2 the rig (a
+THE OWNER, ONE WORD ON BOTH PAGES (2026-12-10, night). S16: both pages caption the photo behind one decision, photocaption::
+Shows() on the library flag and the plane's type code, asked once; the flag itself is read nowhere else in the draw, and the
+feed sets it only for pk "type". So Santa's picture, sent with no type code, is captioned on neither page. S17: both pages
+take their words from include/PhotoCaption.h: the details page draws photocaption::PLAIN, and the card's code holds neither
+phrase as text of its own. CONTROL: the details page's caption row (cardlayout::DATA_CAPTION_Y) is drawn.
+
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S17 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -85,7 +91,7 @@ def main():
         print(__doc__)
         return 2
     text = {}
-    for rel in ("src/AircraftManager.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "README.md", "docs/autocard.md",
+    for rel in ("src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "README.md", "docs/autocard.md",
                 "proxy/photos/manifest.json", "proxy/src/photolicense.ts", "proxy/src/enrich.ts"):
         try:
             text[rel] = open(f"{sys.argv[1]}/{rel}", encoding="utf-8").read()
@@ -185,7 +191,7 @@ def main():
           f"emptied first, and all of it given: {'yes' if given else 'no'}): {every}")
     caption = (draw.count("photocaption::Write(") == 1
                and re.search(r"photocaption::Write\(stock, tracked\.photoUrl\.c_str\(\)\);\s*"
-                             r"centered\(tracked\.photoRepresentative \? CaptionForDisc\(backbuffer, stock, photocaption::PLAIN\) : "
+                             r"centered\(stockPhoto \? CaptionForDisc\(backbuffer, stock, photocaption::PLAIN\) : "
                              r'"tap: details",', draw) is not None)
     print(f"S13 the photo page's caption names the type in the photo's own address, for a library photo only: {caption}")
     old = [rel for rel in ("README.md", "docs/autocard.md", "src/ConfigurationWebServer.cpp") if "its photo shows" in words(text[rel])]
@@ -198,8 +204,19 @@ def main():
     served = (text["proxy/src/photolicense.ts"].count("return `photo:${target}-${hash8}`;") == 1
               and text["proxy/src/enrich.ts"].count("body.p = `/api/v1/blipscope/photo/${photo.key}`;") == 1 and not odd)
     print(f"S15 the address is the server's, and its {len(targets)} library types all read (odd: {', '.join(odd) or 'none'}): {served}")
+    feed = strip_comments(text["src/CloudFeed.cpp"])
+    if draw.count("cardlayout::DATA_CAPTION_Y);") < 1:
+        print("RIG: CONTROL blind: DrawDetailCard draws nothing at cardlayout::DATA_CAPTION_Y")
+        return 2
+    decided = (draw.count("const bool stockPhoto = photocaption::Shows(tracked.photoRepresentative, tracked.typeCode.c_str());") == 1
+               and draw.count("photoRepresentative") == 1 and draw.count("stockPhoto") == 3
+               and re.findall(r"photoRepresentative = ([^;]*);", feed) == ['(doc["pk"].as<String>() == "type")'])
+    print(f"S16 both pages caption a library photo of a known type, and nothing else: {decided}")
+    one = (re.search(r"if \(stockPhoto\) \{[^{}]*centered\(photocaption::PLAIN, cardlayout::DATA_CAPTION_Y\);", draw) is not None
+           and not re.search(r'"[^"\n]*(?:stock|representative) photo', strip_comments(src)))
+    print(f"S17 both pages take the words from include/PhotoCaption.h: {one}")
     ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts and every
-          and caption and not old and served)
+          and caption and not old and served and decided and one)
     return 0 if ok else 1
 
 

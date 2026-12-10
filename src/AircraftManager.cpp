@@ -239,7 +239,7 @@ constexpr int FULLBLEED_HINT_Y  = SCREEN_SIZE - 22; // "tap: details", size 1
 // THE ROW THAT DECIDES IS THE LOWEST ONE, NOT THE FIRST. A disc narrows across
 // the height of a glyph, so a string can begin comfortably inside the circle and
 // lose its first and last characters where it ends. Measured on the s3-128:
-// "representative photo" is 120 px at size 1; the chord at the caption's top row
+// "representative photo" (the caption until v21) is 120 px at size 1; the chord at the caption's top row
 // (y=218) is 138 px and at its bottom row (y=226) only 112 px. It fit where it
 // started and was clipped where it finished -- which is why it read as a font or
 // centring problem rather than a geometry one.
@@ -12775,6 +12775,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
     const bool showPhoto = hasPhoto && detailPage == 0;
     const bool photoSettled = photoIcao == selectedIcao && photoResolved; // we now know there's no photo
     const bool useSlot = !hasPhoto;                                       // silhouette / loading layout
+    const bool stockPhoto = photocaption::Shows(tracked.photoRepresentative, tracked.typeCode.c_str());   // both pages
 
     // ---- FULL-BLEED PHOTO PAGE ---------------------------------------------
     // The photo fills the disc and the only text over it is the callsign.
@@ -12868,7 +12869,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
         backbuffer.setTextColor(lgfx::color888(0, 150, 0));
         char stock[photocaption::SIZE];
         photocaption::Write(stock, tracked.photoUrl.c_str());
-        centered(tracked.photoRepresentative ? CaptionForDisc(backbuffer, stock, photocaption::PLAIN) : "tap: details",
+        centered(stockPhoto ? CaptionForDisc(backbuffer, stock, photocaption::PLAIN) : "tap: details",
                  FULLBLEED_HINT_Y);
         // The one exception to "nothing else belongs over the photograph", and
         // it earns the pixels: this is page 0, the page a card OPENS on, so it
@@ -12931,7 +12932,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
         backbuffer.setTextSize(2);
         centered(title, cardlayout::DATA_TITLE_Y);
         y = cardlayout::DATA_FLOW_Y;
-        if (tracked.photoRepresentative) {
+        if (stockPhoto) {
             // Provenance for the stock library: this is a generic shot of the TYPE,
             // not this airframe (a per-hex override is uncaptioned). It moved here
             // from the photo page with the other category-descriptive fields --
@@ -12939,7 +12940,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
             // fact as "Type:" and belongs beside it.
             backbuffer.setTextSize(1);
             backbuffer.setTextColor(lgfx::color888(0, 130, 0));
-            centered("representative photo", cardlayout::DATA_CAPTION_Y);
+            centered(photocaption::PLAIN, cardlayout::DATA_CAPTION_Y);
             backbuffer.setTextColor(lgfx::color888(0, 200, 0));
         }
     }

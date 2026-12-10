@@ -177,6 +177,14 @@ int main()
         ck(6 * (int)std::strlen("stock photo: B739") <= RowPx(screen), "PC4 the longest caption fits the round glass on every panel");
     ck(6 * (int)std::strlen("representative photo") > RowPx(240), "PC4 CONTROL: the old long caption does not fit the 240 px glass");
 
+    // (check_autocard_open.py's S16 reads pk, and that both pages ask this and nothing else.)
+    std::printf("  ---- which photos are captioned\n");
+    ck(photocaption::Shows(true, "B739"), "PC5 a library photo of a known type is captioned");
+    ck(!photocaption::Shows(false, "B739"), "PC5 an aircraft's own photo is not");
+    ck(!photocaption::Shows(false, ""), "PC6 Santa's card (no type code, his own picture) is not captioned");
+    ck(!photocaption::Shows(true, ""), "PC6 ... not even if his picture were sent as a library photo");
+    ck(!photocaption::Shows(true, nullptr), "PC6 ... nor with no type at all");
+
     std::printf("\n%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

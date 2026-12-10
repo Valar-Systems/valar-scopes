@@ -26,17 +26,18 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 
 HEADER = os.path.join("include", "AutoCard.h")
 AGE = os.path.join("include", "PictureAge.h")   # the test asks the age rule itself (AG4)
-CAPTION = os.path.join("include", "PhotoCaption.h")   # ... and the photo page's caption (PC1 to PC4)
+CAPTION = os.path.join("include", "PhotoCaption.h")   # ... and the photo's caption (PC1 to PC6)
 HEADERS = (HEADER, AGE, CAPTION)                # what test_autocard.cpp includes
 SOURCE = os.path.join("src", "AircraftManager.cpp")
 PAGE = os.path.join("src", "ConfigurationWebServer.cpp")
 README = "README.md"
 # every file check_autocard_open.py reads, so a planted copy can be checked on its own
-READS = [SOURCE, PAGE, HEADER, README, os.path.join("docs", "autocard.md"), os.path.join("proxy", "photos", "manifest.json"),
+FEED = os.path.join("src", "CloudFeed.cpp")
+READS = [SOURCE, FEED, PAGE, HEADER, README, os.path.join("docs", "autocard.md"), os.path.join("proxy", "photos", "manifest.json"),
          os.path.join("proxy", "src", "photolicense.ts"), os.path.join("proxy", "src", "enrich.ts")]
 TEST = os.path.join("test", "host", "test_autocard.cpp")
 CHECK = os.path.join("test", "host", "check_autocard_open.py")
-TEST_COUNT = 63
+TEST_COUNT = 68
 
 GAP = "    if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return none;\n"
 TOUCHED = "    if (o.touched) return false;\n"
@@ -64,7 +65,12 @@ BEHIND = "        if (autoCardOpen && !autoCard.touched)\n            ProcessAle
 SAYS = "a photo of its type shows for about 15 seconds"
 PRINTS = "a photo of its type shows for about %LOOKUP_CARD_S% seconds"
 NAMES = "        photocaption::Write(stock, tracked.photoUrl.c_str());\n"
-LIBRARY = "centered(tracked.photoRepresentative ? CaptionForDisc(backbuffer, stock, photocaption::PLAIN) : \"tap: details\","
+LIBRARY = "centered(stockPhoto ? CaptionForDisc(backbuffer, stock, photocaption::PLAIN) : \"tap: details\","
+DECIDES = "photocaption::Shows(tracked.photoRepresentative, tracked.typeCode.c_str());"
+DETAILS = "            centered(photocaption::PLAIN, cardlayout::DATA_CAPTION_Y);\n"
+BEHIND_IT = "        if (stockPhoto) {\n"
+KNOWN = "    return representative && typeCode && *typeCode;\n"
+PK = "(doc[\"pk\"].as<String>() == \"type\")"
 LETTERS = "    if (n < 2 || n > 4 || key[n] != '-')\n"
 KEY = "return `photo:${target}-${hash8}`;"
 
@@ -110,11 +116,20 @@ PLANTS = [
     ("X-TXT2 the settings page has its own number", PAGE, PRINTS, SAYS, {"S11"}),
     ("X-TXT3 the settings page says its photo again", PAGE, PRINTS, "its photo shows for about %LOOKUP_CARD_S% seconds", {"S11", "S14"}),
     ("X-PC1 the caption names the plane's type", SOURCE, NAMES,
-     "        snprintf(stock, sizeof stock, \"stock photo: %s\", tracked.typeCode.c_str());\n", {"S13"}),
-    ("X-PC2 an aircraft's own photo is captioned too", SOURCE, LIBRARY, LIBRARY.replace("tracked.photoRepresentative", "true"), {"S13"}),
+     "        snprintf(stock, sizeof stock, \"stock photo: %s\", tracked.typeCode.c_str());\n", {"S13", "S17"}),
+    ("X-PC2 an aircraft's own photo is captioned too", SOURCE, LIBRARY, LIBRARY.replace("stockPhoto", "true"), {"S13", "S16"}),
     ("X-PC3 anything in the address is a type", CAPTION, LETTERS, "    if (false)\n", {"PC3"}),
     ("X-PC4 the server's key changes shape", os.path.join("proxy", "src", "photolicense.ts"), KEY,
      "return `photo:${hash8}-${target}`;", {"S15"}),
+    ("X-SW1 Santa's picture, sent as a library photo, is captioned", CAPTION, KNOWN, "    return representative && typeCode;\n", {"PC6"}),
+    ("X-SW2 every photo of a known type is captioned", CAPTION, KNOWN, "    (void)representative;\n    return typeCode && *typeCode;\n", {"PC5"}),
+    ("X-SW3 the card captions any library photo", SOURCE, DECIDES, "tracked.photoRepresentative;", {"S16"}),
+    ("X-SW4 the details page says representative photo again", SOURCE, DETAILS,
+     "            centered(\"representative photo\", cardlayout::DATA_CAPTION_Y);\n", {"S17"}),
+    ("X-SW5 the details page has its own copy of the word", SOURCE, DETAILS,
+     "            centered(\"stock photo\", cardlayout::DATA_CAPTION_Y);\n", {"S17"}),
+    ("X-SW6 the details page asks the flag itself", SOURCE, BEHIND_IT, "        if (tracked.photoRepresentative) {\n", {"S16", "S17"}),
+    ("X-SW7 the feed calls every photo a library photo", FEED, PK, "!out.photoPath.isEmpty()", {"S16"}),
 ]
 
 
@@ -127,7 +142,7 @@ def check_red(output):
     m = re.search(r"^S1 .*forbidden calls found: (.*)$", output, re.M)
     if m and m.group(1).strip() != "none":
         red.add("S1")
-    return red | {m.group(1) for m in re.finditer(r"^(S(?:[3-9]|1[0-5])) .*: False$", output, re.M)}
+    return red | {m.group(1) for m in re.finditer(r"^(S(?:[3-9]|1[0-7])) .*: False$", output, re.M)}
 
 
 def build_and_run(root, tmp, tag):
