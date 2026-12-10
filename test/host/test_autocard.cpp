@@ -65,6 +65,12 @@ int main()
     { const Candidate far[] = { {4.0f, false, false, false, R}, {9.0f, false, false, false, R} };
       ck(Pick(Open_(), far, 2, OH, NONE).index == -1,    "A14 nobody inside the distance: none");
       ck(Pick(Open_(), nullptr, 0, OH, NONE).index == -1, "A14 no contacts: none"); }
+    // 75 were tracked at once on a bench board (2026-12-07): more than one answer's MAX_AIRCRAFT, since a contact that has
+    // left the feed is kept for a while. The nearest may be the last one listed (the order is by address).
+    { Candidate c[75];
+      for (int i = 0; i < 75; ++i) c[i] = {2.0f + 0.01f * (float)i, false, false, false, R};
+      c[74].distKm = 1.0f;
+      ck(Pick(Open_(), c, 75, OH, NONE).index == 74, "A15 75 contacts, the nearest listed last: it is chosen"); }
 
     // THE OWNER'S RULE (2026-12-08): the card opens only when "Look up!" could fire. tooOld is that answer, per contact:
     // a picture over 60 s old when it arrived, or a board past 75 s without data (include/PictureAge.h).

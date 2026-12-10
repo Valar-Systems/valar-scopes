@@ -29,7 +29,12 @@ S10 (his "B"): behind a card, Update() runs ProcessAlerts() and nothing else, an
 seconds in the texts are DWELL_MS: the settings page takes them from the constant, and README.md and the release note in
 docs/autocard.md say the same number. CONTROL: ProcessAlerts is called in Update(), and the constant is found.
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S11 off; 2 the rig (a
+S12: every tracked contact is a candidate. The loop that fills the list has no way out (no break, continue, return or goto) and
+no count in it, the list is emptied before it, and Pick is given all of it. More contacts can be tracked than one answer's
+MAX_AIRCRAFT, because a contact that has left the feed is kept for a while: 75 on 2026-12-07. A loop that stopped at 60 left
+out whichever came last by address, the nearest among them. CONTROL: the loop is found, and the candidate row is inside it.
+
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S12 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -44,7 +49,11 @@ def body(src, name):
                   src)
     if not m:
         return None
-    i = m.end() - 1
+    return block(src, m.end() - 1)
+
+
+def block(src, i):
+    """The braces that open at src[i], with what they hold."""
     depth = 0
     for j in range(i, len(src)):
         if src[j] == "{":
@@ -105,9 +114,9 @@ def main():
     print(f"S3 Update() idle close: condition found: True; it spares an untouched auto card: {spares}")
     uac = body(src, "UpdateAutoCard")
     uac = strip_comments(uac) if uac else ""
-    row = re.search(r"cand\[n\+\+\] = \{[^;]*\};", uac)
+    row = re.search(r"cand(?:\[n\+\+\] = |\.push_back\()\{[^;]*\}\)?;", uac)
     if row is None:
-        print("RIG: CONTROL blind: UpdateAutoCard's candidate row (cand[n++] = {...};) was not found")
+        print("RIG: CONTROL blind: UpdateAutoCard's candidate row (cand.push_back({...});) was not found")
         return 2
     asks = uac.count("PictureFreshForAlert") == 1 and "!PictureFreshForAlert(kv.second)" in row.group(0)
     print(f"S4 UpdateAutoCard's candidate row: found: True; it asks the Look up! age rule: {asks}")
@@ -157,7 +166,18 @@ def main():
              and page.count('if (var == "LOOKUP_CARD_S")  return String(autocard::DWELL_MS / 1000);') == 1
              and all(v and set(v) == {str(ms // 1000)} for v in said.values()))
     print(f"S11 the texts' seconds are DWELL_MS ({ms} ms; README.md {said['README.md']}, docs {said['docs/autocard.md']}): {texts}")
-    ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts)
+    loops = list(re.finditer(r"for \(const auto& kv : trackedAircraft\) (?=\{)", uac))
+    inside = block(uac, loops[0].end()) if len(loops) == 1 else None
+    if inside is None or row.group(0) not in inside:
+        print("RIG: CONTROL blind: UpdateAutoCard's one loop over trackedAircraft, with the candidate row in it, was not found")
+        return 2
+    out = re.findall(r"\b(?:break|continue|return|goto|MAX_AIRCRAFT)\b", inside)
+    given = (re.search(r"cand\.clear\(\);\s*(?:int loading = -1;\s*)?$", uac[:loops[0].start()]) is not None
+             and uac.count("autocard::Pick(g, cand.data(), (int)cand.size(), ") == 1)
+    every = not out and given
+    print(f"S12 every tracked contact is a candidate (a way out or a count in the loop: {', '.join(out) or 'none'}; "
+          f"emptied first, and all of it given: {'yes' if given else 'no'}): {every}")
+    ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts and every)
     return 0 if ok else 1
 
 

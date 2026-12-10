@@ -11955,22 +11955,20 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
         photoResolved = false;
     }
 
-    // One candidate per tracked contact, in map order, on the loop task's stack (8 B each, 480 B at the cap).
-    // MAX_AIRCRAFT is the tracked set's cap; were it ever exceeded, the overflow is logged here, never silent.
-    autocard::Candidate cand[MAX_AIRCRAFT];
-    int n = 0, loading = -1;
+    // One candidate per tracked contact, in map order, and every one of them: MAX_AIRCRAFT bounds one answer, not the map,
+    // which also holds contacts that have left the feed and are kept for a while (75 at once, 2026-12-07). A vector kept
+    // between checks, as the radar's own records are; only the loop task comes here. 8 B each.
+    static std::vector<autocard::Candidate> cand;
+    cand.reserve(2 * MAX_AIRCRAFT);   // once; after that it does nothing
+    cand.clear();
+    int loading = -1;
     for (const auto& kv : trackedAircraft) {
-        if (n == (int)MAX_AIRCRAFT) {
-            Serial.printf("[autocard] tracked %u > cap %u: the rest not considered\n",
-                          (unsigned)trackedAircraft.size(), (unsigned)MAX_AIRCRAFT);
-            break;
-        }
         if (kv.first == autoCardLoading)
-            loading = n;
-        cand[n++] = {CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired,
-                     !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)};
+            loading = (int)cand.size();
+        cand.push_back({CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired,
+                        !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)});
     }
-    const autocard::Choice choice = autocard::Pick(g, cand, n, (float)overheadKm, loading);
+    const autocard::Choice choice = autocard::Pick(g, cand.data(), (int)cand.size(), (float)overheadKm, loading);
     if (choice.index < 0) {
         autoCardLoading = "";
         return;

@@ -33,14 +33,14 @@ README = "README.md"
 READS = [SOURCE, PAGE, HEADER, README, os.path.join("docs", "autocard.md")]
 TEST = os.path.join("test", "host", "test_autocard.cpp")
 CHECK = os.path.join("test", "host", "check_autocard_open.py")
-TEST_COUNT = 42
+TEST_COUNT = 43
 
 GAP = "    if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return none;\n"
 TOUCHED = "    if (o.touched) return false;\n"
 SKIPS = "        if (c[i].onGround || c[i].firedThisPass || c[i].tooOld) continue;\n"
 OPENS = "    tracked.autoCardFired = true;   // once per pass\n"
 SPARES = "    if (inDetail && !(autoCardOpen && !autoCard.touched) &&\n"
-ASKS = "                     !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)};"
+ASKS = "                        !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)});"
 LINE = "    if (g.staleLine) return none;\n"
 CLOUD = "    if (!g.cloudSource) return none;\n"
 ASKS_LINE = "    g.staleLine = StaleLineShows();     // ... nor while the STALE line shows\n"
@@ -54,6 +54,9 @@ DWELL = "constexpr uint32_t DWELL_MS = 15000;\n"
 CHOICE = "    if (choice.open)\n        AutoOpenCard("
 READY = "    if (PhotoHeld(icao))\n        return autocard::Photo::Ready;\n"
 DRAWS = "    const bool hasPhoto = PhotoHeld(selectedIcao);\n    const bool showPhoto"
+EACH = "            loading = (int)cand.size();\n"
+EMPTIED = "    cand.clear();\n"
+ALL = "autocard::Pick(g, cand.data(), (int)cand.size(), "
 BEHIND = "        if (autoCardOpen && !autoCard.touched)\n            ProcessAlerts();\n"
 SAYS = "its photo shows for about 15 seconds"
 PRINTS = "its photo shows for about %LOOKUP_CARD_S% seconds"
@@ -67,10 +70,10 @@ PLANTS = [
     ("X-OLD1 a too-old contact is not skipped", HEADER, SKIPS,
      "        if (c[i].onGround || c[i].firedThisPass) continue;\n", {"AG1", "AG2", "AG4"}),
     ("X-OLD2 the card does not ask the age rule", SOURCE, ASKS,
-     "                     false, AutoCardPhoto(kv.first, kv.second)};", {"S4"}),
+     "                        false, AutoCardPhoto(kv.first, kv.second)});", {"S4"}),
     ("X-OLD3 only too-old contacts qualify", HEADER, SKIPS,
      "        if (c[i].onGround || c[i].firedThisPass || !c[i].tooOld) continue;\n",
-     {"A1", "A2", "A3", "A7", "A11", "A12", "A13", "AG1", "AG2", "AG3", "AG4", "AL2", "AS2", "AP1", "AP3", "AP4", "AP5",
+     {"A1", "A2", "A3", "A7", "A11", "A12", "A13", "A15", "AG1", "AG2", "AG3", "AG4", "AL2", "AS2", "AP1", "AP3", "AP4", "AP5",
       "AP6", "AP7"}),
     ("X-LINE1 the rule ignores the STALE line", HEADER, LINE, "", {"AL1"}),
     ("X-LINE2 the card does not ask about the line", SOURCE, ASKS_LINE, "", {"S5"}),
@@ -91,6 +94,11 @@ PLANTS = [
      "    const bool hasPhoto = photoReady;\n    const bool showPhoto", {"S9"}),
     ("X-B1 no alerts behind the card", SOURCE, BEHIND, "", {"S10"}),
     ("X-B2 alerts behind every card", SOURCE, BEHIND, "        ProcessAlerts();\n", {"S10"}),
+    ("X-CAP1 the list stops at one answer's number", SOURCE, EACH,
+     EACH + "        if (cand.size() == MAX_AIRCRAFT)\n            break;\n", {"S12"}),
+    ("X-CAP2 the last check's contacts are still in the list", SOURCE, EMPTIED, "", {"S12"}),
+    ("X-CAP3 the choice is given only the first 60", SOURCE, ALL,
+     "autocard::Pick(g, cand.data(), std::min((int)cand.size(), (int)MAX_AIRCRAFT), ", {"S12"}),
     ("X-TXT1 README.md says 30 seconds", README, SAYS, "its photo shows for about 30 seconds", {"S11"}),
     ("X-TXT2 the settings page has its own number", PAGE, PRINTS, SAYS, {"S11"}),
 ]
@@ -105,7 +113,7 @@ def check_red(output):
     m = re.search(r"^S1 .*forbidden calls found: (.*)$", output, re.M)
     if m and m.group(1).strip() != "none":
         red.add("S1")
-    return red | {m.group(1) for m in re.finditer(r"^(S(?:[3-9]|1[01])) .*: False$", output, re.M)}
+    return red | {m.group(1) for m in re.finditer(r"^(S(?:[3-9]|1[012])) .*: False$", output, re.M)}
 
 
 def build_and_run(root, tmp, tag):
