@@ -16,6 +16,10 @@ because the same functions draw on all of them:
       the glass with board::CopyGlass, BeginFrame moves the canvas only while it holds the same lock, and the copy is refused if something
       was drawn straight on the panel before or during it. That mark is read by two tasks, so its order is asked for too: the range before
       the kept mark, and a fence between the copy and the second look.
+  F6  Every colour bit reaches the panel pin it always had. The canvas holds RGB565 with its two bytes swapped, so bit i of a colour sits at
+      bit i ^ 8 of the word the panel's bus reads, and data line i must drive the pin that line i ^ 8 drove before (OLD_PINS). Both steps
+      only move bits, so the 16 lines prove it for all 65,536 colours. One wrong line can look like a mere shade: magenta without its top
+      red bit is violet.
 
 Read: src/ and include/, without the probes, the benches and the hardware tests (NOT_PRODUCT). Comments are removed first.
 
@@ -43,6 +47,8 @@ DIRECT = {
     ("include/SplashScreen.h", "paint(tft);"): "only where there is no canvas at all: it failed to allocate, or the board draws in bands",
     ("src/OtaUpdater.cpp", "auto& g = tft;"): "the update bar on panels written over a bus, which show a draw as it is made; the 2.1 composes it",
 }
+# F6: the 2.1's colour pins, data line 0 to 15, as main drove them before REG-DRAW-21 (a028d5ceea1e): the list the glass was right with.
+OLD_PINS = [5, 45, 48, 47, 21, 14, 13, 12, 11, 10, 9, 46, 3, 8, 18, 17]
 DRAW = re.compile(r"\btft\.(?:fill|draw|print|push|clear|write(?:Pixel|Fill)|setCursor)\w*\(")
 ALIAS = re.compile(r"(?:auto|LGFX)\s*&\s*\w+\s*=\s*tft\s*;")
 PAINT = re.compile(r"\bpaint\(\s*tft\s*\)")
@@ -101,8 +107,32 @@ def function_around(code, at):
     return h.group(1), h.start(), end
 
 
+def colour_lines(root):
+    """What is wrong with the 2.1's colour lines, read from the three files that make them: the board's header, LGFX.h and the driver."""
+    def code(rel):
+        return strip(open(os.path.join(root, *rel.split("/")), "rb").read().decode("utf-8").replace("\r\n", "\n"))
+    wrong = []
+    pins = {int(n): int(v) for n, v in re.findall(r"#define\s+BLIPSCOPE_RGB_PIN_D(\d+)\s+(\d+)", code("include/variants/s3_21.h"))}
+    given = sorted((int(n), int(m)) for n, m in re.findall(r"cfg\.pin_data\[(\d+)\]\s*=\s*BLIPSCOPE_RGB_PIN_D(\d+)\s*;", code("include/LGFX.h")))
+    driver = code("src/board/Panel_ST7701_esplcd.cpp")
+    loops = re.findall(r"for \(int i = 0; i < 16; \+\+i\) cfg\.data_gpio_nums\[i\] = _ecfg\.pin_data\[i(?: \^ (\d+))?\];", driver)
+    if sorted(pins) != list(range(16)) or [n for n, _ in given] != list(range(16)) or len(loops) != 1 or driver.count("data_gpio_nums") != 1:
+        raise Unreadable("the 2.1's colour lines: the header's 16 pins, LGFX.h's 16 entries, or the driver's one loop over them")
+    cross = int(loops[0] or 0)
+    if cross > 15:
+        raise Unreadable("the 2.1's colour lines: the driver's loop reads past its 16 pins")
+    for i in range(16):
+        pin = pins[given[i ^ cross][1]]
+        if pin != OLD_PINS[i ^ 8]:
+            wrong.append(f"data line {i} drives pin {pin}; it carries colour bit {i ^ 8}, which was on pin {OLD_PINS[i ^ 8]}")
+    for depth in ("_write_depth", "_read_depth"):
+        if re.findall(depth + r"\s*=\s*lgfx::color_depth_t::(\w+)\s*;", driver) != ["rgb565_2Byte"]:
+            wrong.append(f"src/board/Panel_ST7701_esplcd.cpp: {depth} is not the byte-swapped RGB565 that the crossed lines undo")
+    return wrong
+
+
 def rows(root):
-    bad = {"F1": [], "F2": [], "F3": [], "F4": [], "F5": []}
+    bad = {"F1": [], "F2": [], "F3": [], "F4": [], "F5": [], "F6": colour_lines(root)}
     seen = {"present": 0, "direct": set()}
     files = dict(product_files(root))
     if "src/main.cpp" not in files or "include/Board.h" not in files:
@@ -182,6 +212,15 @@ PLANTS = [
     ("no fence after the copy", "src/board/board_s3_touch21.cpp", "        std::atomic_thread_fence(std::memory_order_seq_cst);   // a pixel copied after a mark: the look below must see the mark\n", "", "F5"),
     ("the kept mark read before the range", "include/Panel_ST7701_esplcd.hpp", "    const bool now = !_range_mod.empty();\n    std::atomic_thread_fence(std::memory_order_seq_cst);\n    return now || _direct.load(std::memory_order_relaxed);\n",
      "    return _direct.load(std::memory_order_relaxed) || !_range_mod.empty();\n", "F5"),
+    ("the data lines not crossed", "src/board/Panel_ST7701_esplcd.cpp", "_ecfg.pin_data[i ^ 8];", "_ecfg.pin_data[i];", "F6"),
+    ("one pair of lines swapped in LGFX.h", "include/LGFX.h",
+     "cfg.pin_data[0]  = BLIPSCOPE_RGB_PIN_D0;\n            cfg.pin_data[1]  = BLIPSCOPE_RGB_PIN_D1;",
+     "cfg.pin_data[0]  = BLIPSCOPE_RGB_PIN_D1;\n            cfg.pin_data[1]  = BLIPSCOPE_RGB_PIN_D0;", "F6"),
+    ("red's top bit and the next one on each other's pins", "include/variants/s3_21.h",
+     "#define BLIPSCOPE_RGB_PIN_D14     18\n#define BLIPSCOPE_RGB_PIN_D15     17",
+     "#define BLIPSCOPE_RGB_PIN_D14     17\n#define BLIPSCOPE_RGB_PIN_D15     18", "F6"),
+    ("the canvas's bytes no longer swapped", "src/board/Panel_ST7701_esplcd.cpp",
+     "_write_depth = lgfx::color_depth_t::rgb565_2Byte;", "_write_depth = lgfx::color_depth_t::rgb565_nonswapped;", "F6"),
 ]
 
 
