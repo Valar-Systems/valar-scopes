@@ -31,7 +31,10 @@ CLASS_B = {"HeadBucket", "HeadObject", "GetObject", "UsageSummary", "GetBucketEn
 SCRIPT = {"blipscope-proxy": "proxy", "blipscope-proxy-staging": "proxy-staging", "blipscope-wx-ingest": "cref",
           "blipscope-wx-ingest-dev": "wx-dev", "blipscope-basemap-staging": "basemap-staging",
           "blipscope-basemap": "basemap-production", "valarscopes-app": "kiosk", "valarscopes-site": "kiosk",
-          "blipscope-screen": "screen", "blipscope-screen-staging": "screen-staging"}
+          "blipscope-screen": "screen", "blipscope-screen-staging": "screen-staging",
+          # The snapshot fetcher (proxy/snapshot.wrangler.toml; the snapshot build plan, B0): ONE Worker for both
+          # environments, the proxy's upstream. Attributed to "proxy" until the owner rules on a product of its own (B1).
+          "blipscope-snapshot": "proxy"}
 BUCKET = {"missileer-live": "missileer-live", "missileer-clips": "missileer-clips", "blipscope-wx-dev": "wx-dev",
           "blipscope-basemap-pkg-staging": "basemap-staging", "blipscope-basemap": "basemap-bucket",
           "blipscope-basemap-pkg": "basemap-production", "": "account-level"}

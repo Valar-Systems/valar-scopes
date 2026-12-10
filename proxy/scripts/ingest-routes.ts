@@ -1554,7 +1554,7 @@ async function main() {
   }
   if (retries > 0) console.log(`(${retries} chunk retries were needed)`);
   const writtenData = written - 1; // the sentinel is not a route
-  console.log(`wrote ${writtenData} route keys (+1 sentinel)`);
+  console.log(`wrote ${writtenData} route keys (+1 sentinel) (accepted by KV, not read back)`);
 
   // ---- rule 3, part 2: the sentinel, read back through the LIVE path -------
   //
