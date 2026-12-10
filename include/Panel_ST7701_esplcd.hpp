@@ -27,6 +27,10 @@
 // the frame-complete event before the next frame reuses the freed buffer. The bounce buffer keeps
 // the scan drift-free under PSRAM-bus load (WiFi/TLS); the double buffer + frame-complete handoff
 // keep it tear-free. See the .cpp header comment for the full rationale.
+//
+// THE CANVAS IS ONE OF THE TWO BUFFERS (REG-DRAW-21). The app's frame used to be drawn in a sprite and then copied here whole,
+// 41 ms a frame. Now board::BeginFrame points that sprite at FreeBuffer() and board::Present calls Show(): no copy. The buffers
+// hold the sprite's own byte order (the .cpp says how), so a direct draw on the panel and a frame in the sprite look the same.
 class Panel_ST7701_esplcd : public lgfx::Panel_ST7701 {
 public:
   // RGB-interface wiring + timing, supplied from the variant via LGFX.h. (The 3-wire init SPI
@@ -44,6 +48,10 @@ public:
   // Presents the back buffer and swings drawing to the other framebuffer (see above).
   void display(uint_fast16_t x, uint_fast16_t y, uint_fast16_t w, uint_fast16_t h) override;
 
+  uint8_t* FreeBuffer() const { return _fbs[_draw]; }   // the buffer not on the glass, once WaitFree() has returned
+  void Show();                                          // FreeBuffer() goes on the glass at the next frame wrap; returns at once
+  void WaitFree();                                      // until it has, so the other buffer may be drawn into
+
 private:
   esp_rgb_cfg_t          _ecfg{};
   esp_lcd_panel_handle_t _handle = nullptr;
@@ -51,6 +59,7 @@ private:
   uint8_t**              _lineArr[2] = {nullptr, nullptr}; // per-buffer row-pointer arrays
   int                    _scan = 0;   // framebuffer currently being scanned out
   int                    _draw = 1;   // framebuffer LovyanGFX is drawing into (the back buffer)
+  bool                   _shown = false; // Show() ran and WaitFree() has not yet
 };
 
 #endif // BLIPSCOPE_PANEL_ST7701

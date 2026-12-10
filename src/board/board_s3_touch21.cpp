@@ -159,4 +159,31 @@ void board::DisplayFlush(LGFX& tft)
     tft.display();
 }
 
+// The canvas is one of the panel's two buffers (REG-DRAW-21, include/Board.h). LGFX.h gives this variant that panel and no other.
+static Panel_ST7701_esplcd& Rgb(LGFX& tft) { return *static_cast<Panel_ST7701_esplcd*>(tft.getPanel()); }
+
+void* board::AdoptCanvas(LGFX& tft, LGFX_Sprite& canvas)
+{
+    uint8_t* const b = Rgb(tft).FreeBuffer();
+    if (b == nullptr) {   // the panel did not start: no canvas, and every screen draws on the panel as with a failed sprite
+        Serial.println("[disp] the panel gave no buffers; no canvas");
+        return nullptr;
+    }
+    canvas.setBuffer(b, SCREEN_SIZE, SCREEN_SIZE, 16);
+    return b;
+}
+
+void board::BeginFrame(LGFX& tft, LGFX_Sprite& canvas)
+{
+    if (canvas.getBuffer() == nullptr) return;
+    Rgb(tft).WaitFree();
+    canvas.setBuffer(Rgb(tft).FreeBuffer(), SCREEN_SIZE, SCREEN_SIZE, 16);
+}
+
+void board::Present(LGFX& tft, LGFX_Sprite&, int)
+{
+    // Until the next BeginFrame the canvas stays on the buffer being shown, so /diag/fb reads the picture on the glass.
+    Rgb(tft).Show();
+}
+
 #endif // BLIPSCOPE_VARIANT_S3_21

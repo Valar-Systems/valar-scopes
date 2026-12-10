@@ -156,8 +156,10 @@ void drawStatus(LGFX& tft, LGFX_Sprite& fb, const String& msg)
 // composed full-frame so it shows on every panel (see drawStatus / BootScreen.h).
 void drawProgress(LGFX& tft, LGFX_Sprite& fb, int pct)
 {
-#if defined(BLIPSCOPE_PANEL_SPD2010) || defined(BLIPSCOPE_VARIANT_P4_40)
-    auto& g = fb;   // compose into the sprite, push even-aligned below (REG-F5 S4: and the 4-inch, which shows it 3x)
+#if defined(BLIPSCOPE_PANEL_SPD2010) || defined(BLIPSCOPE_VARIANT_P4_40) || defined(BLIPSCOPE_VARIANT_S3_21)
+    auto& g = fb;   // compose into the sprite, push even-aligned below (REG-F5 S4: and the 4-inch, which shows it 3x; and the
+                    // 2.1, whose panel shows whole frames: drawn on it directly, the bar's parts land in two buffers)
+    board::BeginFrame(tft, fb);
 #else
     auto& g = tft;  // direct to the panel (flushed after)
 #endif
@@ -171,7 +173,7 @@ void drawProgress(LGFX& tft, LGFX_Sprite& fb, int pct)
     g.drawRect(barX, barY, barW, 14, lgfx::color888(0, 120, 0));
     g.fillRect(barX + 2, barY + 2, ((barW - 4) * pct) / 100, 10, lgfx::color888(0, 255, 0));
 
-#if defined(BLIPSCOPE_PANEL_SPD2010) || defined(BLIPSCOPE_VARIANT_P4_40)
+#if defined(BLIPSCOPE_PANEL_SPD2010) || defined(BLIPSCOPE_VARIANT_P4_40) || defined(BLIPSCOPE_VARIANT_S3_21)
     board::Present(tft, fb, 0);   // REG-F5 S4: pushSprite on the SPD2010, 3x on the 4-inch
 #endif
     board::DisplayFlush(tft); // RGB panels: make the paint visible (no-op on SPI SKUs)
