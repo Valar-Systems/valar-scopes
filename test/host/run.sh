@@ -1222,6 +1222,7 @@ if [ -z "$PY" ]; then
   echo "FAIL: no working python, so the frame check cannot run. This is the RIG, not the code."
   exit 2
 fi
+rm -rf "$OUT/canvas-plants"   # this block's own copies, from the last run
 "$PY" "$ROOT/scripts/check_canvas_frames.py" --root "$ROOT" --plants "$OUT/canvas-plants"
 )
 note_block $? "every frame begun before it is drawn (board::BeginFrame, board::Present)"
