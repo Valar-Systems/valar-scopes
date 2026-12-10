@@ -24,6 +24,7 @@
 
 #include "Board.h"
 #include "LGFX.h"
+#include "Layout.h"   // SCREEN_SIZE
 #include "variants/Variant.h"
 
 namespace {
