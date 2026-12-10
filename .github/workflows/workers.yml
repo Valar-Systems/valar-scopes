@@ -7,15 +7,18 @@
 # revocation denylist: a silent rot there is an open admin surface or a fleet
 # that can't be cut off.
 #
-# Deliberately path-filtered. A firmware-only PR should not wait on Node.
+# Deliberately path-filtered. A firmware-only PR should not wait on Node, with one exception: the firmware files a server
+# test reads are in the lists below. Without that, a change to one of them starts no server test, and the next server PR
+# is red for it. proxy/scripts/keep-triggered-firmware.mjs holds the lists to it: the jobs that run server tests have no
+# other firmware file (src/, include/, platformio.ini) in their checkout. Keep the two lists the same, each on one line.
 name: workers
 
 on:
   push:
     branches: [main]
-    paths: ["proxy/**", "dashboard/**", "test/fixtures/wx/server/**", "test/fixtures/wx/opuk/**", "test/fixtures/wx/basemap/**", "tools/weatherscope/basemap/**", "tools/weatherscope/nws/**", "test/fixtures/wx/nws/**", ".github/workflows/workers.yml", ".github/workflows/photo-drift.yml", "scripts/reconcile-fleet*.py"]
+    paths: ["proxy/**", "dashboard/**", "test/fixtures/wx/server/**", "test/fixtures/wx/opuk/**", "test/fixtures/wx/basemap/**", "tools/weatherscope/basemap/**", "tools/weatherscope/nws/**", "test/fixtures/wx/nws/**", ".github/workflows/workers.yml", ".github/workflows/photo-drift.yml", "scripts/reconcile-fleet*.py", "platformio.ini", "include/Airports.h", "include/DeviceIdentity.h", "src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "src/IcaoCountry.cpp", "src/OtaUpdater.cpp", "src/SpecialAircraft.cpp"]
   pull_request:
-    paths: ["proxy/**", "dashboard/**", "test/fixtures/wx/server/**", "test/fixtures/wx/opuk/**", "test/fixtures/wx/basemap/**", "tools/weatherscope/basemap/**", "tools/weatherscope/nws/**", "test/fixtures/wx/nws/**", ".github/workflows/workers.yml", ".github/workflows/photo-drift.yml", "scripts/reconcile-fleet*.py"]
+    paths: ["proxy/**", "dashboard/**", "test/fixtures/wx/server/**", "test/fixtures/wx/opuk/**", "test/fixtures/wx/basemap/**", "tools/weatherscope/basemap/**", "tools/weatherscope/nws/**", "test/fixtures/wx/nws/**", ".github/workflows/workers.yml", ".github/workflows/photo-drift.yml", "scripts/reconcile-fleet*.py", "platformio.ini", "include/Airports.h", "include/DeviceIdentity.h", "src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "src/IcaoCountry.cpp", "src/OtaUpdater.cpp", "src/SpecialAircraft.cpp"]
 
 # A newer PR head cancels this workflow's run for its older head; nothing else is ever cancelled (docs/ci-concurrency.md).
 concurrency:
@@ -92,6 +95,10 @@ jobs:
           cache: npm
           cache-dependency-path: proxy/package-lock.json
 
+      # As in the `test` job: no firmware file here that this workflow's `paths` do not name.
+      - name: Keep only the firmware files that start this workflow
+        run: node scripts/keep-triggered-firmware.mjs
+
       - run: npm ci
 
       # writer: the key-level writer, verify, seal and replay. run: the routes-refresh run, end to end. repair: F1 (the
@@ -123,6 +130,11 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: ${{ matrix.worker }}/package-lock.json
+
+      # The firmware files this workflow's `paths` do not name leave the checkout before any test runs, so a test that reads
+      # one fails on the PR that adds it, and not on a later one (the gap is described in the script).
+      - name: Keep only the firmware files that start this workflow (selftest, then the real one)
+        run: node ../proxy/scripts/keep-triggered-firmware.mjs --selftest && node ../proxy/scripts/keep-triggered-firmware.mjs
 
       # npm ci, not npm install: the lockfile is the thing under test alongside
       # the source, and a resolution that drifts in CI tests something nobody has.
