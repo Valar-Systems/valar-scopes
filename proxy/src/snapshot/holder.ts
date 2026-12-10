@@ -19,6 +19,7 @@ import { DurableObject } from "cloudflare:workers";
 import { USER_AGENT } from "../upstreams/types";
 import { B2_PLAN, B2_SPACING_MS, PROOF_AFTER_STEP, PROOF_DIST_NM, PROOF_STEP_DEG } from "./b2plan";
 import { type EncodingVariant, SnapshotCore, effectiveIntervalMs } from "./core";
+import type { SiteAnswer } from "./site";
 
 export interface SnapshotEnv {
   HOLDER: DurableObjectNamespace<SnapshotHolderDO>;
@@ -126,6 +127,11 @@ export class SnapshotHolderDO extends DurableObject<SnapshotEnv> {
   async probeOnce(encoding: EncodingVariant, step: number): Promise<void> {
     if (this.inert()) return;
     await this.core.tick(this.cfg(effectiveIntervalMs(this.env.SNAP_INTERVAL_MS)), encoding, { run: "b2", step, role: "ctl" });
+  }
+
+  /** The website's question, asked through SiteReader (worker.ts). Reads the held picture; never fetches. */
+  async nearby(lat: number, lon: number): Promise<SiteAnswer> {
+    return this.core.answerSite(lat, lon);
   }
 
   async fetch(request: Request): Promise<Response> {

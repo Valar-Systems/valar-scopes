@@ -16,6 +16,7 @@
 
 import { PointIndex, checkEveryPlace, worldCellCounts } from "./geo";
 import { type HeldAircraft, type ParsedSnapshot, parseSnapshot } from "./parse";
+import { SITE_DIST_NM, type SiteAnswer, isPlace } from "./site";
 
 export const MIN_INTERVAL_MS = 5000;
 export const HOLD_4XX_MS = 60_000;
@@ -249,10 +250,23 @@ export class SnapshotCore {
       return new Response(JSON.stringify({ error: "bad_query" }), { status: 400, headers: this.proofHeaders() });
     }
     if (!this.held) return new Response(JSON.stringify({ error: "no_snapshot" }), { status: 503, headers: this.proofHeaders() });
-    const hits = this.held.index.within(lat, lon, distNm);
-    hits.sort((a, b) => a.distNm - b.distNm);
-    const ac = hits.map(({ item, distNm: d }) => ({ ...item, dst: Math.round(d * 1000) / 1000 }));
+    const ac = this.near(this.held, lat, lon, distNm);
     return new Response(JSON.stringify({ ac, now: this.held.snap.nowRaw, total: ac.length }), { headers: this.proofHeaders() });
+  }
+
+  /** The website's answer (site.ts): the same aircraft a point query gives, at the page's one fixed radius. */
+  answerSite(lat: number, lon: number): SiteAnswer {
+    if (!isPlace(lat, lon)) return { ok: false, error: "bad_place" };
+    if (!this.held) return { ok: false, error: "no_snapshot" };
+    const { snap } = this.held;
+    const ac = this.near(this.held, lat, lon, SITE_DIST_NM);
+    return { ok: true, ac, now: snap.nowRaw, nowMs: snap.nowMs, ageMs: this.deps.now() - snap.nowMs, total: ac.length };
+  }
+
+  private near(held: Held, lat: number, lon: number, distNm: number): (HeldAircraft & { dst: number })[] {
+    const hits = held.index.within(lat, lon, distNm);
+    hits.sort((a, b) => a.distNm - b.distNm);
+    return hits.map(({ item, distNm: d }) => ({ ...item, dst: Math.round(d * 1000) / 1000 }));
   }
 
   /** The every-location proof (plan Amendment 1), counts only: no coordinate leaves, cells are indices. */
