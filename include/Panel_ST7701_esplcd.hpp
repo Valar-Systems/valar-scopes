@@ -50,6 +50,11 @@ public:
 
   uint8_t* FreeBuffer() const { return _fbs[_draw]; }   // the buffer not on the glass, once WaitFree() has returned
   const uint8_t* ShownBuffer() const { return _fbs[_scan]; }   // the one Show() last put on the glass
+  // Something was drawn straight on this panel, past the canvas, since ClearDirect(); true from the start. Such a draw asks nobody
+  // which buffer is free, so board::CopyGlass refuses a copy made around one.
+  bool DirectDrawn() const { return _direct || !_range_mod.empty(); }
+  void MarkDirect()  { _direct = true; }
+  void ClearDirect() { _direct = false; }
   void Show();                                          // FreeBuffer() goes on the glass at the next frame wrap; returns at once
   void WaitFree();                                      // until it has, so the other buffer may be drawn into
 
@@ -60,6 +65,7 @@ private:
   uint8_t**              _lineArr[2] = {nullptr, nullptr}; // per-buffer row-pointer arrays
   int                    _scan = 0;   // framebuffer currently being scanned out
   int                    _draw = 1;   // framebuffer LovyanGFX is drawing into (the back buffer)
+  volatile bool          _direct = true;  // read by CopyGlass on another task
   bool                   _shown = false; // Show() ran and WaitFree() has not yet
 };
 

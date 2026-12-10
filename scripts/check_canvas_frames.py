@@ -13,7 +13,8 @@ because the same functions draw on all of them:
       panel (`paint(tft)`), and the panel under another name (`auto& g = tft`), which a search for "tft." cannot see.
   F4  The canvas that is a panel buffer and the push task (BLIPSCOPE_PUSH_TASK) are two ways of owning the buffers: main.cpp refuses both.
   F5  The screenshot page (/diag/fb) runs on another task, and on the 2.1 the next frame begins as soon as one is shown. So there it copies
-      the glass with board::CopyGlass, and BeginFrame moves the canvas only while it holds the same lock.
+      the glass with board::CopyGlass, BeginFrame moves the canvas only while it holds the same lock, and the copy is refused if something
+      was drawn straight on the panel before or during it.
 
 Read: src/ and include/, without the probes, the benches and the hardware tests (NOT_PRODUCT). Comments are removed first.
 
@@ -151,7 +152,7 @@ def rows(root):
     if not re.search(r"#elif defined\(BLIPSCOPE_VARIANT_S3_21\)(?:(?!#e)[\s\S])*?board::CopyGlass\(", page):
         bad["F5"].append("src/ConfigurationWebServer.cpp: the 2.1's screenshot does not come from board::CopyGlass")
     panel = files.get("src/board/board_s3_touch21.cpp", "")
-    for name, inside in (("BeginFrame", r"canvas\.setBuffer\("), ("CopyGlass", r"memcpy\(")):
+    for name, inside in (("BeginFrame", r"canvas\.setBuffer\("), ("CopyGlass", r"DirectDrawn\(\)[\s\S]*memcpy\([\s\S]*DirectDrawn\(\)")):
         m = re.search(r"board::" + name + r"\([^)]*\)\s*\{([\s\S]*?)\n\}", panel)
         if not m or not re.search(r"xSemaphoreTake\(s_swing[\s\S]*" + inside + r"[\s\S]*xSemaphoreGive\(s_swing", m.group(1)):
             bad["F5"].append(f"src/board/board_s3_touch21.cpp: {name} does not hold the lock around its work")
@@ -169,7 +170,8 @@ PLANTS = [
     ("the update bar direct on the 2.1 again", "src/OtaUpdater.cpp", " || defined(BLIPSCOPE_VARIANT_S3_21)\n    auto& g = fb;", "\n    auto& g = fb;", "F3"),
     ("both ways of owning the buffers", "src/main.cpp", "#if defined(BLIPSCOPE_PUSH_TASK) && defined(BLIPSCOPE_VARIANT_S3_21)", "#if 0", "F4"),
     ("the screenshot copied the old way on the 2.1", "src/ConfigurationWebServer.cpp", "finished = board::CopyGlass(snap, total, kWaitBoundUs / 1000);", "finished = true;", "F5"),
-    ("the canvas moved without the lock", "src/board/board_s3_touch21.cpp", "    if (s_swing != nullptr) xSemaphoreTake(s_swing, portMAX_DELAY);   // at most one copy of a frame (CopyGlass)\n", "", "F5"),
+    ("the canvas moved without the lock", "src/board/board_s3_touch21.cpp", "    const bool held = s_swing != nullptr && xSemaphoreTake(s_swing, pdMS_TO_TICKS(SWING_MS)) == pdTRUE;\n", "    const bool held = true;\n", "F5"),
+    ("a copy that does not look for direct draws after it", "src/board/board_s3_touch21.cpp", "        whole = !s_glass->DirectDrawn();\n", "", "F5"),
 ]
 
 

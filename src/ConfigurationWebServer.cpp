@@ -4508,7 +4508,7 @@ void ConfigurationWebServer::Initialise() {
         finished = board::CopyGlass(snap, total, kWaitBoundUs / 1000);
         if (!finished) {
             heap_caps_free(snap);
-            request->send(503, "text/plain", "no finished frame in time");
+            request->send(503, "text/plain", "no finished frame to copy");
             return;
         }
 #else
