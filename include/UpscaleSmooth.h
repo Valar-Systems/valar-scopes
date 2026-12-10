@@ -11,14 +11,23 @@
 //   S = 2:  X even 1, 3    X odd 3, 1                         (quarters; sixteenths in two dimensions)
 //   S = 3:  X % 3 == 0: 1, 2    == 1: 0, 3    == 2: 2, 1      (thirds; ninths in two dimensions)
 // The three channels travel in one 32-bit word, spread far enough apart that no weighted sum carries into its neighbour: blue in bits
-// 0-10, red in 11-20, green in 21-31. The largest sums, at S = 2 with the rounding added, are 31 x 16 + 8 = 504 (9 bits) and
-// 63 x 16 + 8 = 1016 (10 bits).
+// 0-10, red in 11-20, green in 21-31. The static_asserts below hold every field to its largest sum, the rounding included.
 #include <stddef.h>
 #include <stdint.h>
 
 namespace upscale {
 
 constexpr int kSmoothMaxSource = 240;   // the composite's side; the working row below is this wide
+
+constexpr int kBlueAt = 0, kRedAt = 11, kGreenAt = 21;   // where each channel's field starts; green's ends at bit 32
+static_assert(((31u << kBlueAt) | (31u << kRedAt) | (63u << kGreenAt)) == 0x07E0F81Fu, "Spread565's mask is not these fields");
+static_assert(((8u << kBlueAt) | (8u << kRedAt) | (8u << kGreenAt)) == 0x01004008u, "Round565<2> does not add a half to each field");
+// A field holds its channel's largest sum: every one of the weights on the channel's top value, plus the half that rounds.
+constexpr bool FieldHolds(uint32_t top, uint32_t weights, int bits) { return top * weights + weights / 2 < (1u << bits); }
+static_assert(FieldHolds(31, 16, kRedAt - kBlueAt) && FieldHolds(31, 16, kGreenAt - kRedAt) && FieldHolds(63, 16, 32 - kGreenAt),
+              "a channel's sum at S = 2 carries into its neighbour");
+static_assert(FieldHolds(31, 9, kRedAt - kBlueAt) && FieldHolds(31, 9, kGreenAt - kRedAt) && FieldHolds(63, 9, 32 - kGreenAt),
+              "a channel's sum at S = 3 carries into its neighbour");
 
 inline uint32_t Spread565(uint16_t v) { return ((uint32_t)v | ((uint32_t)v << 16)) & 0x07E0F81Fu; }
 

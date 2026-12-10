@@ -53,9 +53,8 @@ static int Want(const Pic& p, int n, int S, int X, int Y, int c)
     const double fx = sx - x0, fy = sy - y0;
     const double v = (1 - fy) * ((1 - fx) * At(p, n, x0, y0, c) + fx * At(p, n, x0 + 1, y0, c))
                    + fy * ((1 - fx) * At(p, n, x0, y0 + 1, c) + fx * At(p, n, x0 + 1, y0 + 1, c));
-    // 1e-9: a third has no exact double, and a sum that is a half in ninths does not exist (9 is odd), so this moves no S = 3 answer;
-    // at S = 2 every term is exact.
-    return (int)std::floor(v + 0.5 + (S == 3 ? 1e-9 : 0.0));
+    // Exact at S = 2. At S = 3 a third has no exact double, but no sum of ninths comes nearer a half than 1/18, so no answer moves.
+    return (int)std::floor(v + 0.5);
 }
 
 // Differing channel values between a scaled picture and the reference.
@@ -178,6 +177,37 @@ int main(int argc, char** argv)
             const long d = Diff(cases[i].pic, N, S, Smooth(cases[i].pic, N, S));
             std::snprintf(what, sizeof what, "U1 %s: %ld of %d channel values differ from the reference", cases[i].name.c_str(), d, N * S * N * S * 3);
             Row(d == 0, what);
+        }
+        // SATURATED: every tap at a channel's top value: white, and each channel alone, whose neighbours must stay 0. A carry of one unit does
+        // NOT show here: it is a 16th (or a 9th) of a step in the neighbour, and rounding takes it. The row after these is the one that sees it.
+        static const uint16_t TOP[] = { 0xFFFF, 0xF800, 0x07E0, 0x001F };
+        static const char* const TOPNAME[] = { "white", "red alone", "green alone", "blue alone" };
+        for (int i = 0; i < 4; ++i) {
+            const Pic full((size_t)N * N, Sw(TOP[i]));
+            const Pic got = Smooth(full, N, S);
+            long d = 0;
+            for (size_t k = 0; k < got.size(); ++k) d += got[k] != Sw(TOP[i]);
+            std::snprintf(what, sizeof what, "U1 saturated, %s: %ld pixels are not that colour, %ld channel values differ from the reference",
+                          TOPNAME[i], d, Diff(full, N, S, got));
+            Row(d == 0 && Diff(full, N, S, got) == 0, what);
+        }
+        // ONE UNIT SHORT OF ROUNDING UP: the lower channel full in all four taps, the upper one's sum one unit short, so a single
+        // carried unit changes the answer. Four pixels weighed 9, 3, 3, 1 at (1, 1) for S = 2, and 1, 2, 2, 4 at (3, 3) for S = 3.
+        for (int up = 0; up < 2; ++up) {                       // 0: blue full, red under test. 1: red full, green under test.
+            const int b = S == 2 ? 2 : 0, at = S == 2 ? 1 : 3;
+            const int sum = S == 2 ? 3 * b + 1 : 4, den = S == 2 ? 16 : 9;
+            Pic q(4);
+            const uint16_t full = up ? 0xF800 : 0x001F;
+            const int shift = up ? 5 : 11;
+            q[0] = q[2] = Sw(full);
+            q[1] = Sw((uint16_t)(full | (b << shift)));
+            q[3] = Sw((uint16_t)(full | (1 << shift)));
+            const Pic got = Smooth(q, 2, S);
+            const int v = Channel(Sw(got[(size_t)at * 2 * S + at]), up ? 1 : 0);
+            const bool tells = (sum + den / 2) / den == 0 && (sum + 1 + den / 2) / den == 1;   // one unit more would round up
+            std::snprintf(what, sizeof what, "U1 one unit short of rounding up, %s: %d (a carried unit would give 1), %ld channel values differ from the reference",
+                          up ? "green beside full red" : "red beside full blue", v, Diff(q, 2, S, got));
+            Row(tells && v == 0 && Diff(q, 2, S, got) == 0, what);
         }
         const long df = Diff(flat, N, S, Smooth(flat, N, S));
         Row(df == 0, "U1 a flat field: equal");
