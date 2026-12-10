@@ -26,6 +26,7 @@
 #include "FollowArc.h" // Follow Mode arc-face arithmetic (spec 8)
 #include "FollowRouting.h" // which face, and whether a swipe can produce one
 #include "FollowLog.h" // Follow Mode post-flight record (spec 11)
+#include "NtfyPost.h"  // a phone alert's kind, and the one line serial may say about it (pure)
 #include "CloudFeed.h" // no-op unless FEATURE_CLOUD_FEED
 #include "WxPolicy.h" // weather under the planes: when to fetch, what to keep (pure; WD3)
 #include "WxS2.h"     // weather under the planes: its colours, looks A and B (pure; WD4)
@@ -1418,8 +1419,9 @@ private:
     // The Send* builders queue the POST onto the enrichment task (the loop must
     // never block on ntfy.sh -- it used to cost taps). They return false when the
     // depth-1 queue is busy, so the caller leaves the aircraft un-marked and the
-    // alert retries on a later tick instead of being lost.
-    bool QueueNtfyPost(const String& title, const String& tags, const String& body);
+    // alert retries on a later tick instead of being lost. They also return false when
+    // the ntfy address is empty: the customer has said "send nothing".
+    bool QueueNtfyPost(ntfypost::Kind kind, const String& title, const String& tags, const String& body);
     bool SendFlyoverNotification(const TrackedAircraft& tracked, bool military = false);
     bool SendOverheadNotification(const TrackedAircraft& tracked);
     bool SendEmergencyNotification(const TrackedAircraft& tracked);
