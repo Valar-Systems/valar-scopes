@@ -17,7 +17,12 @@ the 08:02Z append.)
 S4: the card follows "Look up!"'s age rule. UpdateAutoCard asks PictureFreshForAlert once, in the candidate row, for that
 contact. Only there: an open card is never shut by this rule. CONTROL: the candidate row is found.
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, S3 or S4 off; 2 the rig (a
+THE OWNER, STRICTER (2026-12-10). S5: the gate's staleLine is StaleLineShows(), asked once. S6: that is the line the radar
+paints: StaleLineShows asks NeedsReverify() and the stage, and StaleBanner's only "return false" is the one behind it, so
+the line and the card cannot disagree. S7: the gate's cloudSource is useCloudSource, and the gate starts at all false, so a
+build without the cloud feed opens no card. CONTROL: the three bodies and the gate are found.
+
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S7 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -28,7 +33,7 @@ FORBIDDEN = ("ClaimTappedAircraft", "usageStore.CardOpened", "PlayTone", "QueueN
 
 
 def body(src, name):
-    m = re.search(r"\n[A-Za-z_][\w:<>,\s\*&]*\bAircraftManager::" + re.escape(name) + r"\s*\([^)]*\)\s*(const\s*)?\{",
+    m = re.search(r"\n[A-Za-z_][\w:<>,\s\*&]*\bAircraftManager::" + re.escape(name) + r"\s*\((?:[^()]|\([^()]*\))*\)\s*(const\s*)?\{",
                   src)
     if not m:
         return None
@@ -91,7 +96,22 @@ def main():
         return 2
     asks = uac.count("PictureFreshForAlert") == 1 and "!PictureFreshForAlert(kv.second)" in row.group(0)
     print(f"S4 UpdateAutoCard's candidate row: found: True; it asks the Look up! age rule: {asks}")
-    return 1 if (hits or not spares or not asks) else 0
+    shows, banner = body(src, "StaleLineShows"), body(src, "StaleBanner")
+    if shows is None or banner is None or "autocard::Gate g" not in uac:
+        print("RIG: CONTROL blind: StaleLineShows(), StaleBanner() or UpdateAutoCard's gate was not found")
+        return 2
+    shows, banner = strip_comments(shows), strip_comments(banner)
+    line = (uac.count("StaleLineShows()") == 1
+            and re.search(r"g\.staleLine = StaleLineShows\(\);", uac) is not None)
+    print(f"S5 the gate's staleLine is StaleLineShows(): {line}")
+    same = ("NeedsReverify()" in shows and "CurrentStaleStage() != StaleStage::Live" in shows
+            and banner.count("return false") == 1
+            and re.search(r"if \(!StaleLineShows\(\)\)\s*return false;", banner) is not None)
+    print(f"S6 it is the line the radar paints (StaleBanner asks it, and nothing else hides the line): {same}")
+    cloud = ("autocard::Gate g{};" in uac and uac.count("g.cloudSource") == 1
+             and re.search(r"g\.cloudSource = useCloudSource;", uac) is not None)
+    print(f"S7 the gate's cloudSource is useCloudSource, from all false: {cloud}")
+    return 1 if (hits or not spares or not asks or not line or not same or not cloud) else 0
 
 
 if __name__ == "__main__":

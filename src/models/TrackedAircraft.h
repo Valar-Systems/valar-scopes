@@ -11,7 +11,7 @@ struct TrackedAircraft {
     unsigned long lastSeen;
     // How old the picture that last carried this contact already was when it arrived (the merge's dataLagAtMergeMs;
     // 0 for a source with no snapshot time). "Look up!" and the auto card read it: a contact from a picture older than
-    // pictureage::MAX_PICTURE_AGE_S on arrival cannot fire (include/PictureAge.h, the ghosts rule).
+    // pictureage::ALERT_MAX_PICTURE_AGE_S on arrival cannot fire (include/PictureAge.h, the ghosts rule).
     uint32_t pictureLagMs = 0;
 
     // blending state

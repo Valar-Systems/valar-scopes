@@ -18,13 +18,21 @@ It never opens:
 - over another card, the reset menu, the Follow face or the Connect (set-up) screen;
 - while an emergency or military alert is showing;
 - within the minimum gap after the last auto card closed;
-- for a plane "Look up!" may not fire for: on Blipscope Cloud, its picture was over 60 s old when it arrived, or the
-  board has had no data for 75 s. The owner ruled on 2026-12-08 that the card follows Look up!'s own rule
-  ([PictureAge.h](../include/PictureAge.h)). An open card is never shut by it.
+- for a plane "Look up!" may not fire for: its picture was over 60 s old when it arrived, or the board has had no data
+  for 75 s. The owner ruled on 2026-12-08 that the card follows Look up!'s own rule
+  ([PictureAge.h](../include/PictureAge.h));
+- while the STALE line shows, in any of its wordings (`STALE DATA`, `STALE 2m`, `NO DATA`, `NEEDS VERIFY`), on whatever
+  screen the board is. By day that is from 45 s of data age, earlier than Look up!'s 75 s;
+- on a board fed by its own receiver or by OpenSky, in v21. Those two have no freshness rule for the card yet; that is on
+  the v22 list.
+
+The last two are the owner's, 2026-12-10: "auto card: stricter. Shut while the STALE line shows, and shut on own-receiver
+and OpenSky boards for v21." They stop a card from opening; a card already open keeps its own end. A tap opens a card on
+every board, as before, and Look up!'s ring, tone and alerts keep their own rule.
 
 It opens at most once per plane per pass, closest plane first, and it works with no photo.
 
-**On for everyone, existing owners included.** Its own switch, "Open the card by itself", sits under Look up! on the
+**On by default, existing owners included.** Its own switch, "Open the card by itself", sits under Look up! on the
 settings page (key `lookup-card`, default on). It is independent of the Look up! ring and its phone alert, which stay
 off by default. It changes no other setting, and it plays no sound, posts no phone alert and publishes no MQTT event.
 
@@ -35,6 +43,8 @@ off by default. It changes no other setting, and it plays no sound, posts no pho
 | the rule: which contact, when it opens, when it closes | `include/AutoCard.h` (pure; `test/host/test_autocard.cpp`) |
 | the distance (shared with the ring, tone and phone alert) | `AircraftManager::CentreDistanceKm`; `IsOverhead` calls it |
 | the age rule (shared with them too) | `AircraftManager::PictureFreshForAlert`, asked per contact in `UpdateAutoCard` (`check_autocard_open.py`, S4) |
+| the STALE line's rule | `AircraftManager::StaleLineShows`, the same question the banner asks before it paints (S5, S6) |
+| the source's rule | `Gate::cloudSource`, from `useCloudSource` (S7) |
 | each rule broken once, on purpose | `test/host/sabotage_autocard.py`, run by `run.sh` |
 | inputs, open and close | `AircraftManager::UpdateAutoCard`, before `Update()`'s `inDetail` return |
 | the open itself: no claim, no count, no tone, no ntfy, no MQTT, no NVS | `AircraftManager::AutoOpenCard`, held by `test/host/check_autocard_open.py` (S1) |
@@ -109,7 +119,8 @@ The proposals, by those frozen rules, which the owner took as proposed:
 - **Website and kiosk: on** (2026-12-08). The web build is this firmware compiled to WebAssembly: it compiles this
   code, and its config map (`tools/web-renderer/web/web_config.cpp`) leaves `lookup-card` unset, so `DEFAULT_ON`
   applies. `tools/web-renderer/check_autocard_on.mjs`, run by `build.sh` with its selftest before anything compiles,
-  refuses a config entry that turns it off and refuses `DEFAULT_ON` becoming false. Not covered by it: a page passing
+  refuses a config entry that turns it off, a web data source other than the cloud (the card opens nowhere else), and
+  `DEFAULT_ON` becoming false. Not covered by it: a page passing
   `lookup-card` at runtime (`web_config_set`); the website's page code lives in another repo.
 - **Lookups.** An auto card makes the lookups a tapped card makes (its photo, and `/enrich` for a contact not yet
   enriched): at most one photo request per card shown, and at most 3600 / (GAP + DWELL) cards per daylight hour.
@@ -117,6 +128,7 @@ The proposals, by those frozen rules, which the owner took as proposed:
 ## Release note (draft)
 
 > **New: the card opens by itself.** When a plane passes within your Look up! distance, its card now opens for up to half
-> a minute, silently, then your screen comes back. Touch it to keep it open. It never opens at night or while you're
-> using the screen, and shows each plane only once per pass. It's on for everyone. To turn it off: open your
-> Blipscope's settings page, find **Look up!**, untick **Open the card by itself**, and save.
+> a minute, silently, then your screen comes back. Touch it to keep it open. It never opens at night, while you're using
+> the screen or while your planes are out of date, and shows each plane only once per pass. It's on for every Blipscope
+> that gets its planes from Blipscope Cloud; it doesn't open yet if yours uses your own receiver or OpenSky. To turn it
+> off: open your Blipscope's settings page, find **Look up!**, untick **Open the card by itself**, and save.

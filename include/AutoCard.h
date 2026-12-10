@@ -12,6 +12,9 @@
  * device-initiated and a customer-initiated path is almost certainly wrong on one of them"): never while the owner is
  * touching, never over a card, the reset menu or the Follow face, never at night, never inside the gap after the last
  * auto card. A touch on an open auto card makes it the owner's card, and from then on nothing here closes it.
+ *
+ * STRICTER THAN "Look up!" (the owner, 2026-12-10): no card opens while the STALE line shows, and for v21 none opens on a
+ * board fed by its own receiver or by OpenSky. A card already open keeps its own end. Taps are not affected.
  */
 namespace autocard {
 
@@ -53,6 +56,8 @@ struct Gate {
     bool cardOpen;         // any detail card already up
     bool menuOpen;         // the reset menu or a destructive confirmation
     bool followOnScreen;   // the Follow face is showing, whoever raised it (A5)
+    bool cloudSource;      // the planes come from Blipscope Cloud; false on an own-receiver or OpenSky board
+    bool staleLine;        // the STALE line shows, in any of its wordings (AircraftManager::StaleLineShows)
     uint32_t nowMs;
     uint32_t lastTouchMs;  // the one touch clock (lastTouchActivityMs)
     bool haveLastCard;     // an auto card has closed since boot
@@ -70,6 +75,8 @@ inline int Pick(const Gate& g, const Candidate* c, int n, float overheadKm)
 {
     if (!g.enabled || !g.clockSynced || g.night) return -1;
     if (g.cardOpen || g.menuOpen || g.followOnScreen) return -1;
+    if (!g.cloudSource) return -1;
+    if (g.staleLine) return -1;
     if (Since(g.nowMs, g.lastTouchMs) < (int32_t)TOUCH_QUIET_MS) return -1;
     if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return -1;
     int best = -1;

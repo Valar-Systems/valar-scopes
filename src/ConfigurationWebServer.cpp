@@ -1032,7 +1032,7 @@ R"(
                     </div>
                     <span class="hint mt">Cyan &ldquo;LOOK UP&rdquo; ring when a contact passes within that distance.</span>
                     <label class="check mt"><input name="lookup-card" type="checkbox" %LOOKUP_CARD%><span>Open the card by itself</span></label>
-                    <span class="hint mt">When a contact passes within that distance, its card opens for a few seconds, silently, then the screen comes back. Never at night, while you are touching the screen, or over Follow.</span>
+                    <span class="hint mt">When a contact passes within that distance, its card opens for up to half a minute, silently, then the screen comes back. Never at night, while you are touching the screen, or over Follow. Blipscope Cloud only for now.</span>
                 </fieldset>
 
                 </div><!-- /sec -->

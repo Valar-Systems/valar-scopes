@@ -1270,6 +1270,7 @@ private:
     // The banner's text, colour and box this frame -- the one computation DrawStaleIndicator paints and the badge
     // keep-out reads (include/StaleLook.h). False when nothing shows.
     bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;
+    bool StaleLineShows() const;   // StaleBanner's line, in any of its wordings; the auto card asks it too (#427)
     void DrawStaleIndicator(BandCanvas& backbuffer) const;   // painted last on the radar screen (Draw)
     // The NEEDS VERIFY remedy row under the banner: whether it is painted, its text and its place. One computation,
     // read by DrawStaleIndicator and the badge keep-out (fe's ruling F-a). Leaves the canvas at text size 1.
@@ -1440,8 +1441,9 @@ private:
     float CentreDistanceKm(const TrackedAircraft& tracked) const;
     void UpdateAutoCard(unsigned long now);     // #427: close an open auto card, or open one (AutoCard.h decides)
     void AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now); // silent: no claim, no count
-    // The ghosts rule's alert gate (include/PictureAge.h, rules 2 and 3): may this contact raise "Look up!" (or an
-    // auto card)? Cloud only; OpenSky and a local receiver always may, as before.
+    // The ghosts rule's alert gate (include/PictureAge.h, rules 3 and 4): may this contact raise "Look up!" (or an
+    // auto card)? Cloud only; OpenSky and a local receiver always may, as before. (The auto card has two stricter rules
+    // of its own on top, per board: AutoCard.h, Gate::cloudSource and Gate::staleLine.)
     bool PictureFreshForAlert(const TrackedAircraft& tracked) const;
     // Score a freshly-enriched contact for "aircraft of the day" and adopt it if
     // it beats the day's current holder.

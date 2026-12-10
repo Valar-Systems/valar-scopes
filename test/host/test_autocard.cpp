@@ -14,6 +14,7 @@ static Gate Open_()   // every veto clear: an auto card may open
     Gate g{};
     g.enabled = true; g.clockSynced = true; g.night = false;
     g.cardOpen = false; g.menuOpen = false; g.followOnScreen = false;
+    g.cloudSource = true; g.staleLine = false;
     g.nowMs = 1000000; g.lastTouchMs = 0; g.haveLastCard = false; g.lastCardEndMs = 0;
     return g;
 }
@@ -76,6 +77,14 @@ int main()
       const uint32_t lagMs = 90000;
       const Candidate c[] = { {1.0f, false, false, !pictureage::FreshForAlert(lagMs, false)} };
       ck(Pick(Open_(), c, 1, OH) == -1, "AG4 a picture 90 s old on arrival: none"); }
+
+    // THE OWNER, STRICTER (2026-12-10): no card while the STALE line shows, and for v21 none on an own-receiver or OpenSky
+    // board. Each beside the same contact with that one thing the other way.
+    std::printf("  ---- Pick: the STALE line and the source\n");
+    { Gate g = Open_(); g.staleLine = true;       ck(Pick(g, ONE, 1, OH) == -1, "AL1 the STALE line shows: none");
+      g.staleLine = false;                        ck(Pick(g, ONE, 1, OH) == 0,  "AL2 CONTROL: the same contact, the line gone: opens"); }
+    { Gate g = Open_(); g.cloudSource = false;    ck(Pick(g, ONE, 1, OH) == -1, "AS1 an own-receiver or OpenSky board: none");
+      g.cloudSource = true;                       ck(Pick(g, ONE, 1, OH) == 0,  "AS2 CONTROL: a Blipscope Cloud board, live data: opens"); }
 
     std::printf("  ---- ShouldClose\n");
     const uint32_t T0 = 5000000;

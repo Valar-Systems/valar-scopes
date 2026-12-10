@@ -2112,12 +2112,22 @@ AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
     return IsDataStale() ? StaleStage::Stale : StaleStage::Live;
 }
 
+// WHETHER THE STALE LINE SHOWS, in any of its wordings: STALE DATA, STALE 2m, NO DATA, or NEEDS VERIFY, which takes the
+// same place. One question with two askers: StaleBanner, which paints the line, and the auto card (#427), which does not
+// open while it shows (the owner, 2026-12-10). The board's state, not the screen's: only the radar paints the line.
+bool AircraftManager::StaleLineShows() const
+{
+    return NeedsReverify() || CurrentStaleStage() != StaleStage::Live;
+}
+
 // WHAT THE BANNER SHOWS, AND ITS BOX -- one computation (REG_STALEGLOW W5). DrawStaleIndicator paints exactly this, and
 // whatever must stay out of the banner's space (the badge placement's keep-out) reads exactly this, so the box a tag is
 // kept out of is the box that is painted. False when nothing shows. Leaves the canvas at the banner's text size.
 // No String anywhere: a fixed stack buffer keeps the render path allocation-free (it runs every frame while degraded).
 bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const
 {
+    if (!StaleLineShows())
+        return false;
     stalelook::Family family = stalelook::Family::Verify;
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION OUTRANKS STALENESS, and shares this one banner slot
@@ -2138,9 +2148,6 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
 #endif
     {
         const StaleStage stage = CurrentStaleStage();
-        if (stage == StaleStage::Live)
-            return false;
-
         const unsigned long ageS = DataAgeMs() / 1000UL;
         // The wording and its box family live in StaleLook.h (rule 4); the colour is the rung's: amber while stale,
         // red at NO DATA.
@@ -11917,6 +11924,10 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
     g.cardOpen = inDetail;
     g.menuOpen = resetMenu != ResetMenu::Closed;
     g.followOnScreen = screen == Screen::Follow;
+#ifdef FEATURE_CLOUD_FEED
+    g.cloudSource = useCloudSource;     // v21: no card on an own-receiver or OpenSky board (the owner, 2026-12-10)
+#endif
+    g.staleLine = StaleLineShows();     // ... nor while the STALE line shows
     g.nowMs = (uint32_t)now;
     g.lastTouchMs = (uint32_t)lastTouchActivityMs;
     g.haveLastCard = haveLastAutoCard;

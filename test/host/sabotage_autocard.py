@@ -29,7 +29,7 @@ AGE = os.path.join("include", "PictureAge.h")   # the test asks the age rule its
 SOURCE = os.path.join("src", "AircraftManager.cpp")
 TEST = os.path.join("test", "host", "test_autocard.cpp")
 CHECK = os.path.join("test", "host", "check_autocard_open.py")
-TEST_COUNT = 32
+TEST_COUNT = 36
 
 GAP = "    if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return -1;\n"
 TOUCHED = "    if (o.touched) return false;\n"
@@ -37,6 +37,12 @@ SKIPS = "        if (c[i].onGround || c[i].firedThisPass || c[i].tooOld) continu
 OPENS = "    tracked.autoCardFired = true;   // once per pass\n"
 SPARES = "    if (inDetail && !(autoCardOpen && !autoCard.touched) &&\n"
 ASKS = "                     !PictureFreshForAlert(kv.second)};"
+LINE = "    if (g.staleLine) return -1;\n"
+CLOUD = "    if (!g.cloudSource) return -1;\n"
+ASKS_LINE = "    g.staleLine = StaleLineShows();     // ... nor while the STALE line shows\n"
+ASKS_CLOUD = "    g.cloudSource = useCloudSource; "
+SHOWS = "    return NeedsReverify() || CurrentStaleStage() != StaleStage::Live;\n"
+PAINTS = "    if (!StaleLineShows())\n        return false;\n"
 
 # (label, file, old, new, the checks that must go red: test ids for the header, S ids for the source)
 PLANTS = [
@@ -49,7 +55,15 @@ PLANTS = [
     ("X-OLD2 the card does not ask the age rule", SOURCE, ASKS, "                     false};", {"S4"}),
     ("X-OLD3 only too-old contacts qualify", HEADER, SKIPS,
      "        if (c[i].onGround || c[i].firedThisPass || !c[i].tooOld) continue;\n",
-     {"A1", "A2", "A3", "A7", "A11", "A12", "A13", "AG1", "AG2", "AG3", "AG4"}),
+     {"A1", "A2", "A3", "A7", "A11", "A12", "A13", "AG1", "AG2", "AG3", "AG4", "AL2", "AS2"}),
+    ("X-LINE1 the rule ignores the STALE line", HEADER, LINE, "", {"AL1"}),
+    ("X-LINE2 the card does not ask about the line", SOURCE, ASKS_LINE, "", {"S5"}),
+    ("X-LINE3 NEEDS VERIFY is not the line", SOURCE, SHOWS,
+     "    return CurrentStaleStage() != StaleStage::Live;\n", {"S6"}),
+    ("X-LINE4 the banner decides for itself again", SOURCE, PAINTS,
+     "    if (!NeedsReverify() && CurrentStaleStage() == StaleStage::Live)\n        return false;\n", {"S6"}),
+    ("X-SRC1 the rule ignores the source", HEADER, CLOUD, "", {"AS1"}),
+    ("X-SRC2 every board counts as a cloud board", SOURCE, ASKS_CLOUD, "    g.cloudSource = true; ", {"S7"}),
 ]
 
 
@@ -62,7 +76,7 @@ def check_red(output):
     m = re.search(r"^S1 .*forbidden calls found: (.*)$", output, re.M)
     if m and m.group(1).strip() != "none":
         red.add("S1")
-    return red | {m.group(1) for m in re.finditer(r"^(S[34]) .*: False$", output, re.M)}
+    return red | {m.group(1) for m in re.finditer(r"^(S[3-7]) .*: False$", output, re.M)}
 
 
 def build_and_run(root, tmp, tag):

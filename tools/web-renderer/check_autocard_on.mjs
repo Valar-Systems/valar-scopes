@@ -1,15 +1,17 @@
 // Blipscope web renderer: the auto card (#427) stays ON on the website and the kiosk (decided by the owner
 // 2026-12-08: "auto card on the web and kiosk: on"; docs/autocard.md). The web build compiles the firmware's auto card
 // unchanged and reads its switch through the same default, so "on" holds exactly while (a) the web config's settings
-// map does not turn "lookup-card" off and (b) the firmware default include/AutoCard.h DEFAULT_ON is true. A stub
-// added to the map, or the default changed, would turn his decision off silently; this check refuses both.
+// map does not turn "lookup-card" off, (b) the firmware default include/AutoCard.h DEFAULT_ON is true, and (c) the web
+// config's planes come from the cloud: since 2026-12-10 no card opens by itself on an own-receiver or OpenSky board
+// (AutoCard.h, Gate::cloudSource). Any of the three changed would turn that decision off silently; this check refuses it.
 //
 //   node tools/web-renderer/check_autocard_on.mjs [<web-renderer dir>]   exit 0 on; 1 turned off; 2 cannot tell
 //   node tools/web-renderer/check_autocard_on.mjs --selftest              its control and plants, each in a copy
 //
 // Read, not guessed: a web config whose settings map cannot be found, or an AutoCard.h without exactly one
 // "constexpr bool DEFAULT_ON = true|false;" line, is refused (exit 2). "On" is NO lookup-card entry (the firmware
-// default applies) or exactly {"lookup-card", "true"}; any other value is off.
+// default applies) or exactly {"lookup-card", "true"}; any other value is off. "The cloud" is no data-source entry (the
+// firmware's default) or exactly {"data-source", "cloud"}.
 //
 // NOT covered here, and not mistaken for coverage: a page can pass "lookup-card" at runtime (web_config_set), and the
 // website's page code lives in another repo.
@@ -21,6 +23,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KEY = "lookup-card";
+const SOURCE = "data-source";
 const DEFAULT_RE = /^constexpr bool DEFAULT_ON = (true|false);/;
 
 export function check(dir, header) {
@@ -46,8 +49,13 @@ export function check(dir, header) {
   if (got.length === 0 && m[1] !== "true")
     return { code: 1, why: `the web config leaves ${KEY} unset and AutoCard.h's DEFAULT_ON is ${m[1]}: ` +
                            "the auto card would be off on the web and the kiosk" };
-  return { code: 0, why: got.length ? `{"${KEY}", "true"} in the web config's map (${entries.length} entries)`
-                                    : `no ${KEY} entry in the web config's map (${entries.length} entries); DEFAULT_ON is true` };
+  const elsewhere = entries.filter(([k, v]) => k === SOURCE && v !== "cloud");
+  if (elsewhere.length)
+    return { code: 1, why: `the web config's ${SOURCE} is ${elsewhere.map(([, v]) => JSON.stringify(v)).join(", ")}: ` +
+                           "no card opens by itself there (AutoCard.h, Gate::cloudSource)" };
+  return { code: 0, why: (got.length ? `{"${KEY}", "true"} in the web config's map (${entries.length} entries)`
+                                     : `no ${KEY} entry in the web config's map (${entries.length} entries); DEFAULT_ON is true`) +
+                         "; its planes come from the cloud" };
 }
 
 function sha(p) { return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex"); }
@@ -90,6 +98,11 @@ function selftest() {
     d = copy("default-gone");
     plant(d, "AutoCard.h", DEF, "/* PLANT: the DEFAULT_ON line removed */");
     cases.push(["plant: the DEFAULT_ON line removed from a copy of AutoCard.h", d, 2]);
+    for (const other of ["opensky", "local"]) {
+      d = copy(`source-${other}`);
+      plant(d, path.join("web", "web_config.cpp"), `{"${SOURCE}", "cloud"},`, `{"${SOURCE}", "${other}"},   // PLANT`);
+      cases.push([`plant: {"${SOURCE}", "${other}"} in a copy of the web config`, d, 1]);
+    }
     for (const [label, dir, want] of cases) {
       const r = check(dir, path.join(dir, "AutoCard.h"));
       const ok = r.code === want;
