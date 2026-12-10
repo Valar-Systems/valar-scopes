@@ -3632,6 +3632,21 @@ bool AircraftManager::AllocateWeatherBuffers()
     // WD5d reads this line: psram_free must fall by `total` within 1,024 B.
     Serial.printf("[wx] buffers: total %u B; psram_free %u -> %u\n", (unsigned)total, (unsigned)before,
                   (unsigned)ESP.getFreePsram());
+#ifndef BLIPSCOPE_WEB_RENDERER
+    // The kept marker shapes, after the layer's own buffers and not one of them: without them the layer is on and the
+    // black edge is drawn as before. The website never has them: it records drawing calls and scales them up, where short
+    // runs of pixels would look blocky.
+    uint8_t* const kept = (uint8_t*)heap_caps_aligned_alloc(32, markershape::kTableBytes + markershape::kScratchBytes,
+                                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    Serial.printf("[wx] kept markers %u B: %s\n", markershape::kTableBytes + markershape::kScratchBytes,
+                  kept ? "ok" : "FAILED, the edge is drawn as before");
+    if (kept) {
+        memset(kept, 0, markershape::kTableBytes);   // every shape empty
+        markerScratchPx = kept + markershape::kTableBytes;
+        markerScratch.setBuffer(markerScratchPx, markershape::kSide, markershape::kSide, 8);
+        markerShapes = (markershape::Shape*)kept;
+    }
+#endif
     return true;
 #endif
 }
@@ -4815,6 +4830,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     if (firstPass) {
         overlapFrame.Reset();
         perf.labelFrames++;
+        ++markerFrame;
     }
     DrawRadarCircles(backbuffer);
     // The escalating banner (STALE -> STALE <age> -> NO DATA <age>) is NOT drawn here any more: here it was under the
@@ -5081,11 +5097,17 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             // under it (WD4f). With the layer off, nothing here changes.
             // The outline is 8 black copies of the marker, one per 1 px offset, for BOTH kinds: a disc 1 px larger
             // misses 8 of the dot's 32 neighbours under LovyanGFX's raster (WD5 addendum 3; test_wx_outline.cpp).
+            // The finished picture only changes when the aircraft turns, so it is kept and painted (include/MarkerShape.h);
+            // the 8 copies are drawn where no shape may be kept. The same pixels either way (test_marker_shape.cpp).
             const bool outline = WxOutlineNow();
+            const markershape::Shape* const kept =
+                outline ? markershape::Find(markerShapes, markerFrame, markerScratch, markerScratchPx, x, y, tracked.state.category,
+                                            displayTriangles, tracked.state.trueTrack, radarUpDeg)
+                        : nullptr;
 #ifdef WX_LOOK_AB
             const uint32_t outlineT0 = outline ? micros() : 0;   // F7 (docs/wx-device.md): the outline's own cost
 #endif
-            if (outline)
+            if (outline && !kept)
                 for (int oy = -1; oy <= 1; ++oy)
                     for (int ox = -1; ox <= 1; ++ox) {
                         if (ox == 0 && oy == 0) continue;
@@ -5095,7 +5117,8 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
 #ifdef WX_LOOK_AB
             if (outline) outlineFrameUs += micros() - outlineT0;
 #endif
-            if (displayTriangles) DrawAircraftTriangle(backbuffer, x, y, tracked, markerColor);
+            if (kept) markershape::Paint(backbuffer, *kept, x, y, 0u, markerColor);
+            else if (displayTriangles) DrawAircraftTriangle(backbuffer, x, y, tracked, markerColor);
             else backbuffer.fillCircle(x, y, 3, markerColor);
         }
 
