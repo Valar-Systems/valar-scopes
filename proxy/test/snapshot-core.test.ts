@@ -10,6 +10,10 @@
 // C4  last-good: after a good fetch, a 500 and a refused body leave the old picture serving with its own honest `now`.
 // C5  the proof headers ride on every answer: x-snap-colo from the trace, x-snap-fb-ms, x-snap-now.
 // C6  no key, no URL: nothing is fetched at all.
+// C8  a fetch that never answers, and a body that never ends, are given up after the limit, and the next fetch runs. A
+//     loop that waits for ever would stay "in flight" and never fetch again.
+// C9  refused again and again (4xx), the hold grows: 1, 5, 15, then 60 minutes, and stays there. One good fetch puts it
+//     back to 1 minute. A 5xx is not a refusal and takes no hold.
 // C7  answers: a point query returns adsb.fi's shape with great-circle `dst`, nearest first; bad queries are 400; no
 //     snapshot yet is 503; the cells answer agrees with its positions count.
 
@@ -174,6 +178,49 @@ describe("snapshot holder core", () => {
     expect(r.headers.get("x-snap-now")).toBe(String(NOW - 1500));
     const body = (await r.json()) as { now: number };
     expect(body.now).toBe(NOW - 1500);
+  });
+
+  it("C8: a fetch or a body that never ends is given up, and the loop goes on", async () => {
+    for (const hang of ["headers", "body"] as const) {
+      let clock = NOW;
+      let calls = 0;
+      const lines: Record<string, unknown>[] = [];
+      const core = new SnapshotCore({
+        now: () => clock,
+        log: (l) => lines.push(l),
+        userAgent: "test-agent",
+        fetchTimeoutMs: 20,
+        fetch: async (url) => {
+          if (url === TRACE_URL) return new Response("colo=HEL\n");
+          if (++calls > 1) return new Response(snap(NOW));
+          return hang === "headers" ? new Promise<Response>(() => {}) : new Response(new ReadableStream({ start() {} }));
+        },
+      });
+      const r = await core.tick(CFG);
+      expect(r, hang).toEqual({ outcome: "network_error", next: NOW + 5000 });
+      expect(String(lines.at(-1)?.err), hang).toContain("no answer in 20 ms");
+      expect(core.isInFlight, hang).toBe(false);
+      clock = NOW + 5000;
+      expect((await core.tick(CFG)).outcome, hang).toBe("fetched");
+    }
+  });
+
+  it("C9: refused again and again, the hold grows to an hour; one good fetch resets it", async () => {
+    const MIN = 60_000;
+    const h = harness([
+      { status: 401 }, { status: 401 }, { status: 403 }, { status: 429 }, { status: 401 }, { status: 401 },
+      { status: 200, body: snap(NOW) }, { status: 500 }, { status: 401 },
+    ]);
+    const holds: number[] = [];
+    for (let k = 0; k < 9; k++) {
+      const r = await h.core.tick(CFG);
+      holds.push(Math.round(((r.next as number) - h.now()) / MIN));
+      h.set(r.next as number);
+    }
+    console.log(`C9 holds in minutes: ${holds.join(", ")}`);
+    expect(holds).toEqual([1, 5, 15, 60, 60, 60, 0, 0, 1]);
+    const logged = h.lines.map((l) => JSON.parse(l) as { held_ms?: number }).filter((l) => l.held_ms !== undefined).map((l) => l.held_ms);
+    expect(logged).toEqual([1, 5, 15, 60, 60, 60, 0, 1].map((m) => m * MIN));
   });
 
   it("C5: proof headers on every answer", async () => {
