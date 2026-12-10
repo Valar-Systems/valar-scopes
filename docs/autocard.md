@@ -96,6 +96,10 @@ it is touched, `Update()` sends the phone alerts and nothing else. No new pictur
 reports while the card is up alerts after it closes. A card the owner tapped, or touched, still holds the alerts back, as
 it always has.
 
+Simulated again after the change, the same 32 runs with a photo that takes 0.6 s: the alert goes out 1.1 to 3.0 s after the
+plane comes within the distance, in all 16 runs with the card on. With the card off nothing changed. The photo and the alert
+share the one network worker, so a slow photo holds the alert for as long as it loads: 7 s with a photo that takes 5 s.
+
 ## The sizing (decided by the owner, 2026-12-08)
 
 **Decided by the owner 2026-12-08: distance 3 / 30 s / 2 min; web and kiosk on** ("auto card: as proposed" and "auto
