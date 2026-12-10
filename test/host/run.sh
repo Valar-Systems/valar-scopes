@@ -1174,6 +1174,45 @@ fi
 )
 note_block $? "follow privacy (spec 17)"
 
+# No badge over another aircraft's badges, or under the screen's fixed boxes (BadgePlace.h's neighbour step, ChromeBox.h;
+# registration REG_BADGES). The full sweep, then that DrawRadar really goes through it: the wiring check on the tree, and
+# its two plants on copies. The sweep is the longest single test here, so its time is printed. Its sabotages (a sparse
+# sweep per plant): python -I test/host/sabotage_badge_neighbour.py
+echo
+echo "== radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_badge_neighbour.cpp" -o "$OUT/test_badge_neighbour.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-neighbour test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+t0=$(date +%s)
+"$OUT/test_badge_neighbour.exe"
+rc=$?
+echo "  (the sweep took $(($(date +%s) - t0)) s)"
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the badge-neighbour wiring check cannot run."
+  fail=1
+else
+  rm -rf "$OUT/badge-wired-plants"   # this block's own copies, from the last run
+  "$PY" "$ROOT/scripts/check_badge_neighbour_wired.py" --root "$ROOT" --plants "$OUT/badge-wired-plants"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the badge-neighbour wiring check could not read the tree (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h)"
+
 echo
 echo "== touch reads: every edition through ReadTouch; the Reset row at x1/x2/x3 (REG-P4-TOUCHSCALE) =="
 # The radar read the touch driver directly while every other edition went through ReadTouch (include/TouchPoll.h),
@@ -2219,6 +2258,10 @@ if [ -z "$PY" ]; then
 else
   "$PY" "$ROOT/scripts/wx-fb-check.py" --selftest
   [ "$?" -ne 0 ] && fail=1
+  # Its glyphs come from a fixture, so it needs no .pio. Here the fixture is held to the LovyanGFX version platformio.ini
+  # pins and, where a build has fetched the library, to its font.
+  "$PY" -I "$ROOT/scripts/wx-fb-check.py" --glyphs
+  [ "$?" -ne 0 ] && fail=1
 fi
   exit "$fail"
 )
@@ -2743,6 +2786,27 @@ fi
 exit "$rc"
 )
 note_block $? "MapCompose"
+
+# The radar map scaled up for a bigger screen (REG-UPSCALE U1, U1c, U1t, U2, C1): include/UpscaleSmooth.h against a double-precision
+# reference, on random and edged pictures and the three map fixtures, at scale 2 and 3, with nearest neighbour as the control that must
+# fail; and MapCompose.h's Compose at any size.
+echo
+echo "== the map scaled up smoothly (UpscaleSmooth.h) =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_upscale_smooth.cpp" -o "$OUT/test_upscale_smooth.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the upscale test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_upscale_smooth.exe" "$ROOT/test/fixtures/wx"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the upscale test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "the map scaled up smoothly (UpscaleSmooth.h)"
 
 # Step D (docs/blipscope-map-client-steps.md, "Step D" and "Step D's other half"): the page's map section
 # (include/MapSettingsHtml.h: DOC2, DNC2, D1's page row), the terrain setting (include/MapTerrain.h: D1; D3 against

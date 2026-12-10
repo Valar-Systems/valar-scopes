@@ -37,6 +37,9 @@ export interface ParsedSnapshot {
   aircraftTotal: number;
   /** The entries with a numeric lat/lon, slimmed to KEEP_FIELDS. Only these can answer a point query. */
   positions: HeldAircraft[];
+  /** How many of those entries carried a type code (`t`) and a type name (`desc`). Counted, not kept (B3). */
+  withType: number;
+  withTypeName: number;
 }
 
 export type ParseRefusal = { refused: "not_object" | "no_now" | "no_aircraft_array" };
@@ -53,6 +56,10 @@ function finite(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
+function named(v: unknown): boolean {
+  return typeof v === "string" && v.trim() !== "";
+}
+
 /**
  * A parsed JSON body to a held snapshot. Refuses (never coerces) a body without a usable `now` or an aircraft array:
  * the holder then keeps serving its last good picture with that picture's honest `now`, and the chain's degraded
@@ -66,13 +73,17 @@ export function parseSnapshot(json: unknown): ParsedSnapshot | ParseRefusal {
   const list = Array.isArray(body.aircraft) ? body.aircraft : Array.isArray(body.ac) ? body.ac : null;
   if (list === null) return { refused: "no_aircraft_array" };
   const positions: HeldAircraft[] = [];
+  let withType = 0;
+  let withTypeName = 0;
   for (const raw of list) {
     if (raw === null || typeof raw !== "object") continue;
     const r = raw as Record<string, unknown>;
     if (!finite(r.lat) || !finite(r.lon)) continue;
     positions.push(slim(r));
+    if (named(r.t)) withType++;
+    if (named(r.desc)) withTypeName++;
   }
-  return { nowRaw: body.now as number, nowMs, aircraftTotal: list.length, positions };
+  return { nowRaw: body.now as number, nowMs, aircraftTotal: list.length, positions, withType, withTypeName };
 }
 
 /** One aircraft reduced to KEEP_FIELDS (a field absent from the source stays absent; nothing is invented). */
