@@ -43,6 +43,16 @@
 //    same ProjectMs and MAX_DR_SECONDS cap as the dead reckoning, so the hold stops it on the same frame. The blend
 //    then eases only the correction between the old track and the new one.
 //
+// 6. A REPEATED SNAPSHOT IS NOT A REPORT (the owner, 2026-12-09 22:57Z: "no-report aircraft: hide until they report";
+//    REG_BADGES H28). When its upstream fails, the cloud keeps answering with its last tile, the same time t in it.
+//    Merging that tile again at every poll moved each contact on by one poll's flight, so the hold held nothing, and it
+//    marked every contact as just seen, so one that had stopped reporting was drawn on past the freeze. Two halves:
+//    a. While the sky is held, a snapshot no newer than the one merged changes no aircraft (NothingNew). Only while
+//       held: live, the cloud serves one tile to several polls as a matter of course, and the absence grace relies on
+//       each of them counting as seen. And only when it is NOT NEWER: a newer tile is news even if it is itself old, or a
+//       feed that ran steadily late would freeze the sky for good.
+//    b. At the merge that ends the hold, a contact that is not in the snapshot is dropped with no grace (DropAbsent).
+//
 // Header-only, including only DiscGeometry.h (itself pure), <cmath>, <cstdint> and <cstdio>, so
 // test/host/test_stale_look.cpp compiles it as is.
 
@@ -196,6 +206,20 @@ inline void CarryForward(float lat, float lon, float velMs, float trkDeg, float 
     const double h = (double)trkDeg * kDegToRad;
     outLat = (float)((double)lat + d * std::cos(h) / kMetresPerDeg);
     outLon = (float)((double)lon + d * std::sin(h) / (kMetresPerDeg * std::cos((double)lat * kDegToRad)));
+}
+
+// RULE 6a. True when a snapshot taken at snapshotT tells a held sky nothing it has not been told: it is no newer than
+// the one last merged. A source that states no time (0), or no merge since the settings were read (mergedT 0), is news.
+inline bool NothingNew(const Hold& h, long snapshotT, long mergedT)
+{
+    return h.on && snapshotT > 0 && mergedT > 0 && snapshotT <= mergedT;
+}
+
+// RULE 6b. Whether a contact missing from the snapshot being merged is dropped now. Live, only past the grace: sources
+// lose a contact for one poll as a matter of course. At the merge that ends the hold, at once.
+inline bool DropAbsent(bool endsHold, unsigned long sinceSeenMs, unsigned long graceMs)
+{
+    return endsHold || sinceSeenMs > graceMs;
 }
 
 }  // namespace stalelook

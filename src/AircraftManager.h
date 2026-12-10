@@ -904,6 +904,9 @@ private:
     // part of the honest total data age. Non-cloud sources leave the lag at 0.
     unsigned long lastGoodDataMs = 0;   // millis() at merge; 0 = no data yet
     unsigned long dataLagAtMergeMs = 0; // (device epoch - snapshot t) * 1000 at merge
+#ifdef FEATURE_CLOUD_FEED
+    long mergedEpoch = 0;               // the last merged tile's t; 0 = none since Initialise (StaleLook.h, rule 6)
+#endif
 
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION -- a cloud 401/403 that has persisted, which is the one

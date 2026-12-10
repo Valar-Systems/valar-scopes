@@ -70,6 +70,13 @@ SWAPSTATE = "        state = newState;\n"
 CARRY_CALL = ("        stalelook::CarryForward(blendFromLat, blendFromLon, blendFromVel, blendFromTrk, carried, fromLat, "
               "fromLon);\n")
 CARRIED = "        float carried = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;\n"
+# rule 6, a repeated snapshot is not a report (REG_BADGES H28b)
+NEWS = "    return h.on && snapshotT > 0 && mergedT > 0 && snapshotT <= mergedT;\n"
+ABSENT = "    return endsHold || sinceSeenMs > graceMs;\n"
+RUNS_ON = "        if (nothingNew) dataLagAtMergeMs = ageMs;\n        else            mergedEpoch = res->dataEpoch;\n"
+SKIPS = "        if (nothingNew) {\n            delete res;\n            return;\n        }\n"
+FORGETS = "    mergedEpoch = 0;\n"
+ENDS = "        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();\n"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
 # W ids for the wiring check)
@@ -146,11 +153,33 @@ PLANTS = [
      [(CAPTURE, ""), (SWAPSTATE, SWAPSTATE + CAPTURE)], "wired", {"W14"}),
     ("S-FROMLIVE the carry reads the live clock", TRACKED,
      [(CARRIED, "        float carried = (millis() - lastSeen) / 1000.0f;\n")], "wired", {"W14"}),
+    # RULE 6, A REPEATED SNAPSHOT IS NOT A REPORT (REG_BADGES H28b; P and Q rows, W15, W16; red sets registered H28d).
+    ("S-NEVERSEEN a repeated tile is ignored on a live sky too", HEADER,
+     [(NEWS, "    (void)h; return snapshotT > 0 && mergedT > 0 && snapshotT <= mergedT;\n")], "test", {"P1"}),
+    ("S-REMERGED nothing is ever old news", HEADER,
+     [(NEWS, "    (void)h; (void)snapshotT; (void)mergedT; return false;\n")], "test", {"P2", "P3"}),
+    ("S-SAMEONLY an older tile counts as news", HEADER, [(NEWS, NEWS.replace("<=", "=="))], "test", {"P3"}),
+    ("S-FROZEN a newer tile is ignored too", HEADER,
+     [(NEWS, "    return h.on && snapshotT > 0 && mergedT > 0;\n")], "test", {"P4"}),
+    ("S-NOTIME a source with no time is compared", HEADER,
+     [(NEWS, "    return h.on && mergedT > 0 && snapshotT <= mergedT;\n")], "test", {"P5"}),
+    ("S-LINGER the hold's end keeps the grace", HEADER,
+     [(ABSENT, "    (void)endsHold; return sinceSeenMs > graceMs;\n")], "test", {"Q4"}),
+    ("S-EARLYOUT the grace is one tick short", HEADER, [(ABSENT, ABSENT.replace("> graceMs", ">= graceMs"))], "test",
+     {"Q2"}),
+    ("S-FLAP no grace at all", HEADER, [(ABSENT, "    (void)endsHold; (void)sinceSeenMs; (void)graceMs; return true;\n")],
+     "test", {"Q1", "Q2"}),
+    ("S-CREEP the repeated tile is merged anyway", SOURCE, [(SKIPS, "")], "wired", {"W15"}),
+    ("S-AGESTEP the age restarts at a repeated tile", SOURCE,
+     [(RUNS_ON, "        mergedEpoch = res->dataEpoch;\n")], "wired", {"W15"}),
+    ("S-KEEPT a settings save keeps the old tile's time", SOURCE, [(FORGETS, "")], "wired", {"W15"}),
+    ("S-NOEND the prune never sees the hold end", SOURCE, [(ENDS, "        const bool endsHold = false;\n")], "wired",
+     {"W16"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 39
+TEST_COUNT = 48
 WIRED_READS = (SOURCE, TRACKED, HEADER)
 
 
@@ -169,7 +198,7 @@ def deps(rel, seen=None):
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNR]\d+[a-z]?)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNPQR]\d+[a-z]?)\s", output, re.M)}
 
 
 def wired_red(output):

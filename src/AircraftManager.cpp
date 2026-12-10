@@ -1642,6 +1642,10 @@ void AircraftManager::Initialise()
     // a full interval; subtracting the interval (unsigned millis() wraparound)
     // makes the next "now - lastFetch >= fetchInterval" check true at any uptime.
     lastFetch = millis() - fetchInterval;
+#ifdef FEATURE_CLOUD_FEED
+    // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
+    mergedEpoch = 0;
+#endif
 
     // seed the touch clock to now, so enrichment is paused for the first few seconds after
     // boot/reload -- that gives the touch poll the bus first while the radar populates.
@@ -4340,9 +4344,11 @@ void AircraftManager::ConsumeFetchResult()
         // MEASUREMENT: the gap since the last good merge is time WE were not
         // polling (contention); dataLagAtMergeMs below is age the snapshot already
         // carried (upstream drought). Captured here, before lastGoodDataMs moves.
+        unsigned long ageMs = 0;   // the picture's age as this result finds it
         if (lastGoodDataMs != 0) {
             const unsigned long gap = now - lastGoodDataMs;
             if (gap > perf.gapMaxMs) perf.gapMaxMs = gap;
+            ageMs = gap + dataLagAtMergeMs;
         }
         lastGoodDataMs = now;
         dataLagAtMergeMs = 0;
@@ -4352,6 +4358,11 @@ void AircraftManager::ConsumeFetchResult()
             if (nowEpoch > 1600000000 && (long)nowEpoch > res->dataEpoch)
                 dataLagAtMergeMs = (unsigned long)((long)nowEpoch - res->dataEpoch) * 1000UL;
         }
+        // A REPEATED TILE IS NOT A REPORT (StaleLook.h, rule 6a). The fetch worked, so the poll clock above is stamped;
+        // the picture is the one already drawn, so its age runs on.
+        const bool nothingNew = stalelook::NothingNew(TrackedAircraft::skyHold, res->dataEpoch, mergedEpoch);
+        if (nothingNew) dataLagAtMergeMs = ageMs;
+        else            mergedEpoch = res->dataEpoch;
 #endif
         perf.polls++;
         perf.fetchBusyMs += res->requestMs;
@@ -4384,6 +4395,14 @@ void AircraftManager::ConsumeFetchResult()
                 }
             }
         }
+
+#ifdef FEATURE_CLOUD_FEED
+        // Rule 6a: no aircraft moves, appears, leaves or counts as seen.
+        if (nothingNew) {
+            delete res;
+            return;
+        }
+#endif
 
         for (auto& ac : res->aircraft) {
             // Country of registration, when the feed did not supply one. OpenSky
@@ -4479,11 +4498,16 @@ void AircraftManager::ConsumeFetchResult()
         // miss, so keep the entry for ~2 poll intervals (bounded 5-30 s; the cadence
         // machine's current interval in cloud mode, so idle/night cadences don't
         // evict everything between polls -- the 30 s ceiling still applies).
+        //
+        // EXCEPT at the merge that ends the hold (StaleLook.h, rule 6b; the owner, 2026-12-09): the sky has stood still
+        // for a while, so a plane this snapshot does not report is hidden until one does. If it reports again at the
+        // next poll it comes back as a new contact, with the repeats listed above.
+        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();
         const unsigned long graceMs = constrain(2UL * CurrentPollIntervalMs(), 5000UL, 30000UL);
         for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
             const bool present = std::any_of(res->aircraft.begin(), res->aircraft.end(),
                 [&](const Aircraft& ac) { return ac.icao24 == it->first; });
-            if (!present && (now - it->second.lastSeen) > graceMs)
+            if (!present && stalelook::DropAbsent(endsHold, now - it->second.lastSeen, graceMs))
                 it = trackedAircraft.erase(it);
             else
                 ++it;
