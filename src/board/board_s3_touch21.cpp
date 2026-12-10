@@ -181,8 +181,9 @@ void board::BeginFrame(LGFX& tft, LGFX_Sprite& canvas)
     canvas.setBuffer(Rgb(tft).FreeBuffer(), SCREEN_SIZE, SCREEN_SIZE, 16);
 }
 
-void board::Present(LGFX& tft, LGFX_Sprite&, int)
+void board::Present(LGFX& tft, LGFX_Sprite& frame, int)
 {
+    if (frame.getBuffer() == nullptr) return;   // no canvas: whatever was drawn on the panel itself stays, not flipped away
     // Until the next BeginFrame the canvas stays on the buffer being shown, so /diag/fb reads the picture on the glass.
     Rgb(tft).Show();
 }
