@@ -289,12 +289,14 @@ inline void DrawNames(Map& m, const bmpk::Package& pk, const Key& k, AirportsFn 
 }
 
 // S3's last step: the layer, then every non-zero weather pixel over it; 0 off the disc.
-inline void Compose(const uint16_t* layer, const uint16_t* wx, uint16_t* out)
+// n: the three pictures' side. The composite's own (kSize) unless a bigger screen passes its native size (REG-UPSCALE: the map
+// scaled up once, its weather already native).
+inline void Compose(const uint16_t* layer, const uint16_t* wx, uint16_t* out, int n = kSize)
 {
-    for (int y = 0; y < kSize; ++y)
-        for (int x = 0; x < kSize; ++x) {
-            const size_t p = (size_t)y * kSize + x;
-            out[p] = wxlayer::OffDisc(x, y, kSize) ? 0 : (wx[p] != 0 ? wx[p] : layer[p]);
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            const size_t p = (size_t)y * n + x;
+            out[p] = wxlayer::OffDisc(x, y, n) ? 0 : (wx[p] != 0 ? wx[p] : layer[p]);
         }
 }
 
