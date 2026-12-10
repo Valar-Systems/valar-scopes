@@ -29,3 +29,12 @@ export const B2_PLAN: readonly B2Step[] = [
   ...(["gzip", "gzip", "br, gzip", "br, gzip", "none", "none"] as const).map((encoding): B2Step => ({ role: "eu", encoding })),
   ...ANCHOR_URLS.map((url): B2Step => ({ role: "anchor", url })),
 ];
+
+/**
+ * B3 rides on B2: right after the last EU fetch, in the same alarm, the holder runs the every-place check on the picture
+ * it has just taken (core.ts, proof). It is not a step: it fetches nothing and the 28 steps are unchanged. The radius is
+ * the website's (27 NM covers its 40 km radar and the margin it keeps around it).
+ */
+export const PROOF_AFTER_STEP = B2_PLAN.map((s) => s.role).lastIndexOf("eu");
+export const PROOF_STEP_DEG = 5;
+export const PROOF_DIST_NM = 27;

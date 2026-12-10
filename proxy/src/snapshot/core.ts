@@ -14,7 +14,7 @@
 // isolate, at the first fetch and every TRACE_EVERY-th), x-snap-fb-ms (the held snapshot's first-byte time) and
 // x-snap-now (the snapshot's own `now`, never restamped).
 
-import { PointIndex, worldCellCounts } from "./geo";
+import { PointIndex, checkEveryPlace, worldCellCounts } from "./geo";
 import { type HeldAircraft, type ParsedSnapshot, parseSnapshot } from "./parse";
 
 export const MIN_INTERVAL_MS = 5000;
@@ -199,6 +199,38 @@ export class SnapshotCore {
     } catch (err) {
       this.emit({ evt: "snap_anchor", ...tags, ok: false, err: err instanceof Error ? err.name : "unknown" });
     }
+  }
+
+  /**
+   * B3: the every-place check (geo.ts) on the picture this holder already holds, as ONE log line of counts. It fetches
+   * nothing, and no place it asks about is in the line. How long it took is not reported: a Worker's clock does not
+   * run while it computes, so a time measured in here would be wrong. The load test times queries from outside.
+   */
+  proof(stepDeg: number, distNm: number, tags: Record<string, unknown> = {}): void {
+    if (!this.held) {
+      this.emit({ evt: "snap_proof", ...tags, ok: false, reason: "no_snapshot" });
+      return;
+    }
+    const { snap, index } = this.held;
+    const p = checkEveryPlace(snap.positions, (lat, lon, d) => index.within(lat, lon, d), stepDeg, distNm);
+    this.emit({
+      evt: "snap_proof",
+      ...tags,
+      ok: p.sum === p.positions && p.mismatched === 0,
+      step_deg: stepDeg,
+      dist_nm: distNm,
+      age_ms: this.deps.now() - snap.nowMs,
+      places: p.places,
+      occupied: p.occupied,
+      positions: p.positions,
+      sum: p.sum,
+      ctl_overlap_sum: p.overlapSum,
+      hits: p.hits,
+      mismatched: p.mismatched,
+      ctl_short_mismatched: p.shortMismatched,
+      with_type: snap.withType,
+      with_type_name: snap.withTypeName,
+    });
   }
 
   private proofHeaders(): Record<string, string> {
