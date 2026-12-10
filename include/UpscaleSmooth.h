@@ -20,8 +20,9 @@ namespace upscale {
 constexpr int kSmoothMaxSource = 240;   // the composite's side; the working row below is this wide
 
 constexpr int kBlueAt = 0, kRedAt = 11, kGreenAt = 21;   // where each channel's field starts; green's ends at bit 32
-static_assert(((31u << kBlueAt) | (31u << kRedAt) | (63u << kGreenAt)) == 0x07E0F81Fu, "Spread565's mask is not these fields");
-static_assert(((8u << kBlueAt) | (8u << kRedAt) | (8u << kGreenAt)) == 0x01004008u, "Round565<2> does not add a half to each field");
+static_assert(kBlueAt == 0 && kRedAt == 11 && kGreenAt == 5 + 16, "v | v << 16 does not put each channel of RGB565 at its field");
+constexpr uint32_t kChannels = (31u << kBlueAt) | (31u << kRedAt) | (63u << kGreenAt);   // 0x07E0F81F
+constexpr uint32_t kHalves2 = (8u << kBlueAt) | (8u << kRedAt) | (8u << kGreenAt);       // half of 16 in every field
 // A field holds its channel's largest sum: every one of the weights on the channel's top value, plus the half that rounds.
 constexpr bool FieldHolds(uint32_t top, uint32_t weights, int bits) { return top * weights + weights / 2 < (1u << bits); }
 static_assert(FieldHolds(31, 16, kRedAt - kBlueAt) && FieldHolds(31, 16, kGreenAt - kRedAt) && FieldHolds(63, 16, 32 - kGreenAt),
@@ -29,18 +30,20 @@ static_assert(FieldHolds(31, 16, kRedAt - kBlueAt) && FieldHolds(31, 16, kGreenA
 static_assert(FieldHolds(31, 9, kRedAt - kBlueAt) && FieldHolds(31, 9, kGreenAt - kRedAt) && FieldHolds(63, 9, 32 - kGreenAt),
               "a channel's sum at S = 3 carries into its neighbour");
 
-inline uint32_t Spread565(uint16_t v) { return ((uint32_t)v | ((uint32_t)v << 16)) & 0x07E0F81Fu; }
+inline uint32_t Spread565(uint16_t v) { return ((uint32_t)v | ((uint32_t)v << 16)) & kChannels; }
 
 // The weighted sum of a pixel's spread channels, over 16 (S = 2) or 9 (S = 3), each channel rounded half up, as one RGB565 pixel.
 template <int S> uint16_t Round565(uint32_t sum);
 template <> inline uint16_t Round565<2>(uint32_t sum)
 {
-    const uint32_t m = ((sum + 0x01004008u) >> 4) & 0x07E0F81Fu;   // 8 added to each channel, then all three divided at once
+    const uint32_t m = ((sum + kHalves2) >> 4) & kChannels;   // all three channels divided at once
     return (uint16_t)(m | (m >> 16));
 }
 template <> inline uint16_t Round565<3>(uint32_t sum)
 {
-    const uint32_t b = ((sum & 0x7FFu) + 4u) / 9u, r = (((sum >> 11) & 0x3FFu) + 4u) / 9u, g = ((sum >> 21) + 4u) / 9u;
+    const uint32_t b = ((sum & ((1u << kRedAt) - 1u)) + 4u) / 9u;
+    const uint32_t r = (((sum >> kRedAt) & ((1u << (kGreenAt - kRedAt)) - 1u)) + 4u) / 9u;
+    const uint32_t g = ((sum >> kGreenAt) + 4u) / 9u;
     return (uint16_t)((r << 11) | (g << 5) | b);
 }
 
