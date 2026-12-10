@@ -192,7 +192,8 @@ def provision_one(port: str, cfg, state) -> tuple[str, str, str]:
         status, dev_id, detail = po.provision(
             port, mac, esptool_cmd=cfg.esptool_cmd, dashed=cfg.dashed, baud=cfg.baud,
             salt=cfg.salt, mint_fn=cfg.mint_fn, nvs_offset=cfg.nvs_offset, nvs_size=cfg.nvs_size,
-            cloud_url=cfg.cloud_url, verify_url=cfg.verify_url, log_file=log_file)
+            cloud_url=cfg.cloud_url, verify_url=cfg.verify_url, log_file=log_file,
+            model=pd.model_for_env(cfg.env))   # main() already refused an env without one
         if status != "OK":
             return port, "FAIL", detail
 
@@ -248,6 +249,7 @@ def main() -> None:
     print(f"\n=== batch provisioning [{args.env}] ===")
     salt = pd.salt_from_sources(args.env)
     nvs_offset, nvs_size = pd.nvs_geometry(args.env)
+    print(f"  key check names the board {pd.model_for_env(args.env)}")   # refused here, before any board
     esptool_cmd, dashed = pd.find_esptool()   # once: it mutates PYTHONPATH
     if not args.skip_build and not args.dry_run:
         build_once(args.env)
