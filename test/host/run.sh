@@ -473,6 +473,26 @@ fi
 note_block $? "radar swipe-to-zoom: the ladder, one step, the idle test (RadarZoom.h)"
 
 echo
+echo "== radar badges inside the round edge: every position on the disc, every badge group (BadgePlace.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_badge_edge.cpp" -o "$OUT/test_badge_edge.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-edge test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_badge_edge.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "radar badges inside the round edge: every position on the disc, every badge group (BadgePlace.h)"
+
+echo
 echo "== long press to toggle zoom: ring start, threshold, rejoin, consumed release (LongPressPolicy.h) =="
 (
   fail=0
@@ -1154,6 +1174,45 @@ fi
 )
 note_block $? "follow privacy (spec 17)"
 
+# No badge over another aircraft's badges, or under the screen's fixed boxes (BadgePlace.h's neighbour step, ChromeBox.h;
+# registration REG_BADGES). The full sweep, then that DrawRadar really goes through it: the wiring check on the tree, and
+# its two plants on copies. The sweep is the longest single test here, so its time is printed. Its sabotages (a sparse
+# sweep per plant): python -I test/host/sabotage_badge_neighbour.py
+echo
+echo "== radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_badge_neighbour.cpp" -o "$OUT/test_badge_neighbour.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-neighbour test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+t0=$(date +%s)
+"$OUT/test_badge_neighbour.exe"
+rc=$?
+echo "  (the sweep took $(($(date +%s) - t0)) s)"
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the badge-neighbour wiring check cannot run."
+  fail=1
+else
+  rm -rf "$OUT/badge-wired-plants"   # this block's own copies, from the last run
+  "$PY" "$ROOT/scripts/check_badge_neighbour_wired.py" --root "$ROOT" --plants "$OUT/badge-wired-plants"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the badge-neighbour wiring check could not read the tree (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h)"
+
 echo
 echo "== touch reads: every edition through ReadTouch; the Reset row at x1/x2/x3 (REG-P4-TOUCHSCALE) =="
 # The radar read the touch driver directly while every other edition went through ReadTouch (include/TouchPoll.h),
@@ -1416,6 +1475,42 @@ fi
   exit "$fail"
 )
 note_block $? "DayNight SY: no product symbol in include/DayNight.h"
+
+# What old data looks like (include/StaleLook.h; registration REG_STALEGLOW): while the sweep is hidden the contacts
+# hold one steady brightness instead of pulsing to an unseen beam and hold their place (the hold, H rows), and the stale
+# banner is painted last on its own box, clear of the touch strip. The rules (G, H rows) and their wiring (W rows).
+# Its plants: python -I test/host/sabotage_stale_look.py
+echo
+echo "== what old data looks like: steady brightness, the banner's box (StaleLook.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_stale_look.cpp" -o "$OUT/test_stale_look.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the stale-look test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_stale_look.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the stale-look wiring check cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/check_stale_look_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the stale-look wiring check could not read the tree (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "what old data looks like: steady brightness, the banner's box (StaleLook.h)"
 
 # The WXC1 weather-crop decoder (include/WxCrop.h), shared by Weatherscope and the Blipscope weather
 # layer, against crops the weather spike's OWN encoder wrote (test/fixtures/wx/, two references in
@@ -2201,10 +2296,42 @@ if [ -z "$PY" ]; then
 else
   "$PY" "$ROOT/scripts/wx-fb-check.py" --selftest
   [ "$?" -ne 0 ] && fail=1
+  # Its glyphs come from a fixture, so it needs no .pio. Here the fixture is held to the LovyanGFX version platformio.ini
+  # pins and, where a build has fetched the library, to its font.
+  "$PY" -I "$ROOT/scripts/wx-fb-check.py" --glyphs
+  [ "$?" -ne 0 ] && fail=1
 fi
   exit "$fail"
 )
 note_block $? "WX frame check (WD5e's analysis, selftest)"
+
+# The frame check's highlight test ports include/BadgePlace.h to Python (a THIRD copy of the rule, REG-BADGE-128
+# Correction 11). The port is held to the rule itself here: badge_place_dump.cpp is BadgePlace.h with no other logic,
+# fed the port's own cases -- every position on the 240 square times every badge set -- and the two are compared WHOLE
+# line by whole line. Its sabotage (that the comparison can fail): python -I test/host/sabotage_badge_port.py
+echo
+echo "== badge port parity: wx-fb-check.py's port of BadgePlace.h against the C++ (every position, every badge set) =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the badge port's parity cannot run."
+  exit 2
+fi
+if ! "$CXX" $FLAGS "$ROOT/test/host/badge_place_dump.cpp" -o "$OUT/badge_place_dump.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-place dump did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$PY" -I "$ROOT/scripts/wx-fb-check.py" --parity "$OUT/badge_place_dump.exe"
+rc=$?
+if [ "$rc" -gt 1 ]; then
+  echo "FAIL: the parity could not run (exit $rc). This is the RIG, not the port."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "badge port parity: wx-fb-check.py's port of BadgePlace.h against the C++ (every position, every badge set)"
 
 # Weatherscope's feed interfaces (src/weatherscope/WxFeeds.h) against fakes, with no Arduino core and no stored
 # implementation (docs/weatherscope-stage3.md A6.2, D1). Its sabotage: python -I tools/weatherscope/s32/s32.py d1host --sabotage

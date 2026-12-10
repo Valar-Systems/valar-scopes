@@ -97,6 +97,7 @@ import { RULE_REV, routeEndpoints } from "./routerule";
 import { type BackupPayload, backupPathRefusal, writeBackup } from "./routes-backup";
 import { fk1Refusal } from "./routes-fk1";
 import { bulkGet } from "./routes-kvread";
+import { POLL, POLL_LIMIT_S, pollLine, pollUntil } from "./routes-poll";
 import { sweepAtStart, tmpDir } from "./routes-tmp";
 import * as G from "./routes-guards";
 import { q, sh } from "./shquote";
@@ -157,6 +158,7 @@ interface Args {
   allowRemoved: string[];
   outWritten?: string;
   outDeleted?: string;
+  outPlan?: string;   // CNT2 (2026-12-08): the planned writes and deletes, written before the first KV write
   sourceDate?: string;
   replay: boolean;
   backup?: string;    // 2q: the file a writing run saves every touched key's pre-run value to, before any write
@@ -228,6 +230,7 @@ function parseArgs(argv: string[]): Args {
     else if (argv[i] === "--allow-removed") a.allowRemoved.push(shardNameArg("--allow-removed", val("--allow-removed")));
     else if (argv[i] === "--out-written") a.outWritten = val("--out-written");
     else if (argv[i] === "--out-deleted") a.outDeleted = val("--out-deleted");
+    else if (argv[i] === "--out-plan") a.outPlan = val("--out-plan");
     else if (argv[i] === "--source-date") a.sourceDate = val("--source-date");
     else if (argv[i] === "--replay") a.replay = true;
     else if (argv[i] === "--backup") a.backup = val("--backup");
@@ -554,17 +557,30 @@ const journalSha = (p: Pending): string | null => (p.kind === "absent" ? null : 
  *  neither a clean not-found nor a parseable journal is a refusal, never "absent" -- an unreadable journal assumed empty
  *  would re-open exactly the hole it closes. */
 function readPending(env: string, metaRaw: string): Pending {
+  const r = getPendingRaw(env);
+  if (r.kind === "absent") return { kind: "absent" };
+  if (r.kind === "error") refuse(1, pendingReadRefusal(r.status));
+  return judgePending((r as { raw: string }).raw, metaRaw);
+}
+const pendingReadRefusal = (status: string) =>
+  `REFUSING (JN2): could not read ${META_PENDING_KEY} (exit ${status}), and this is not a clean not-found. Nothing written.`;
+/** One read of the journal key that never exits (the read-after-write fix, 2026-12-08): a clean not-found, a read
+ *  error -- which is not an answer, so a poll retries it (POLL4) -- or the bytes. */
+function getPendingRaw(env: string): { kind: "absent" } | { kind: "error"; status: string } | { kind: "raw"; raw: string } {
   const cmd = ["node", KV_CLI, "kv", "key", "get", q(META_PENDING_KEY), "--binding=ENRICH_KV", `--env=${env}`, "--remote"].join(" ");
-  let raw: string;
   try {
     // N1 (docs/route-weekly-code.md 4b): the verify's listing bound, so the two never disagree about what is readable.
     // Node's default (1 MiB) threw on a journal of ~80,000 keys, and JN2 then refused every later run of every kind.
-    raw = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 512 * 1024 * 1024 });
+    return { kind: "raw", raw: execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 512 * 1024 * 1024 }) };
   } catch (e) {
     const err = e as { status?: number; stdout?: string; stderr?: string };
     if (isCleanNotFound(`${err.stdout ?? ""}\n${err.stderr ?? ""}`)) return { kind: "absent" };
-    refuse(1, `REFUSING (JN2): could not read ${META_PENDING_KEY} (exit ${err.status ?? "?"}), and this is not a clean not-found. Nothing written.`);
+    return { kind: "error", status: String(err.status ?? "?") };
   }
+}
+/** D1's judgement of a journal's bytes against the meta just read. Its three refusals are corruption that no copy a run
+ *  wrote could be, so they stay IMMEDIATE, inside a poll as well (POLL4). */
+function judgePending(raw: string, metaRaw: string): Pending {
   let j: { v?: number; since?: string; keys?: unknown };
   try { j = JSON.parse(raw) as typeof j; } catch { refuse(1, `REFUSING (JN2): ${META_PENDING_KEY} does not parse. Nothing written.`); }
   if (j.v !== 1 || typeof j.since !== "string" || !Array.isArray(j.keys) || !j.keys.every((k) => typeof k === "string")) {
@@ -693,7 +709,7 @@ function restoreMain(args: Args) {
   kvChunks("delete", dels, env, tmp);
   kvChunks(bk.journal === null ? "delete" : "put", bk.journal === null ? [META_PENDING_KEY] : [{ key: META_PENDING_KEY, value: bk.journal }], env, tmp);
   kvChunks("put", [{ key: META_KEY, value: bk.meta }], env, tmp);   // meta last, as in every write here
-  console.log(`restore: re-put ${puts.length} key(s), deleted ${dels.length} key(s) (added by the run, or the sentinel), journal ${bk.journal === null ? "removed (there was none)" : "restored"}, meta:routes restored`);
+  console.log(`restore: re-put ${puts.length} key(s), deleted ${dels.length} key(s) (added by the run, or the sentinel), journal ${bk.journal === null ? "removed (there was none)" : "restored"}, meta:routes restored (accepted by KV, not read back)`);
 }
 
 /**
@@ -799,7 +815,19 @@ function repairMain(args: Args) {
   console.log(`backup: ${keys.length} key(s) (${list.missing.length} missing, ${list.ttl.length} ttl), meta and journal saved, sha256 ${digest}`);
   const puts = keys.map((k) => ({ key: k, value: newVal.get(k) as string }));
   kvChunks("put", puts, env, tmp);
-  const back = bulkGet(keys, env, tmp, KV_CLI);
+  // RAW6 (the read-after-write fix, 2026-12-08): RM2 read these very keys moments ago, so one read can answer that cached
+  // not-found. The read-back goes in ROUNDS over the keys not yet equal to their sealed value, up to the limit; RM9's
+  // line counts each key's LAST read. A read that throws is retried; if the last one threw, it is thrown, as before.
+  const back = new Map<string, string | null | undefined>();
+  let left = keys;
+  const rp = pollUntil(() => {
+    const got = bulkGet(left, env, tmp, KV_CLI);
+    for (const k of left) back.set(k, got.get(k));
+    left = left.filter((k) => back.get(k) !== newVal.get(k));
+    return left.length;
+  }, (n) => n === 0);
+  console.log(pollLine("repair", rp.ok ? "matched" : "timeout", rp));
+  if (!rp.ok && rp.error !== undefined) throw rp.error;
   const same = keys.filter((k) => back.get(k) === newVal.get(k)).length;
   if (args.outWritten) {
     writeFileSync(args.outWritten, JSON.stringify({ v: 1, env, mode: "repair", sourceCommit: nw.commit, written: Object.fromEntries(puts.map((p) => [p.key, p.value])) }));
@@ -839,9 +867,22 @@ function sealOnlyMain(args: Args) {
   // J7 (2n): the receipt must name the journal now stored. A newer unsealed run rewrote it, so an older receipt describes
   // writes that are no longer the last ones -- and meta has not changed, so GR9 cannot see it. Absent and null are both
   // "no journal".
-  const nowJournal = journalSha(readPending(env, (m as { raw: string }).raw));
+  // RAW5 (the read-after-write fix, 2026-12-08): the journal is read until its sha equals the receipt's, up to the limit,
+  // because one read can answer an older copy. J7's own job is kept: a NEWER unsealed run's journal never matches, so it
+  // still refuses -- after the limit instead of at once. A read error is a wait; if the LAST read was one, the refusal
+  // is the read's, not J7's, since nothing was seen to change.
   const saw = typeof r.journalSha256 === "string" && r.journalSha256 !== "" ? r.journalSha256 : null;
-  if (saw !== nowJournal) refuse(1, "REFUSING (J7): the journal changed since the verified run, so this receipt no longer describes the last writes. Nothing sealed.");
+  const sealMetaRaw = (m as { raw: string }).raw;
+  let lastReadErr = "";
+  const j7 = pollUntil((): string | null | undefined => {
+    const p = getPendingRaw(env);
+    if (p.kind === "error") { lastReadErr = p.status; return undefined; }
+    lastReadErr = "";
+    return p.kind === "absent" ? null : journalSha(judgePending(p.raw, sealMetaRaw));
+  }, (sha) => sha !== undefined && sha === saw);
+  console.log(pollLine("seal journal", j7.ok ? "matched" : "timeout", j7));
+  if (!j7.ok && lastReadErr !== "") refuse(1, pendingReadRefusal(lastReadErr));
+  if (!j7.ok) refuse(1, "REFUSING (J7): the journal changed since the verified run, so this receipt no longer describes the last writes. Nothing sealed.");
   const meta = {
     v: 1,
     ruleRev: RULE_REV,
@@ -1082,6 +1123,11 @@ async function keyLevelMain(args: Args) {
     console.log(`backup: ${touched.length} key(s) (${dels.length} to delete, ${writes.length} to write), meta and journal saved, sha256 ${digest}`);
   }
 
+  // CNT2 (the read-after-write fix, 2026-12-08): the PLAN -- every route write (key -> new value) and every delete --
+  // goes to a local file BEFORE the first KV write, so a failed run's report can count what READ BACK of it
+  // (routes-count.ts) and never prints the plan's own numbers. Never printed: it holds keys.
+  if (args.outPlan) writeFileSync(args.outPlan, JSON.stringify({ v: 1, env, runId, writes: Object.fromEntries(writes), deletes: dels }));
+
   // D1 (2n), WRITE-AHEAD: before the first data write, the journal names every key this run may touch, plus a current
   // journal's keys. If the run then dies or never seals, the next run still knows them. A stale journal is overwritten.
   const journalKeys = [...new Set([...pendingKeys, ...writes.map(([k]) => k), ...dels])].sort();
@@ -1089,20 +1135,30 @@ async function keyLevelMain(args: Args) {
   if (journalKeys.length > 0) {
     // J7 (2n): the journal names its writer (source and runId), so a later run over the same meta and the same key set
     // still changes it -- and an older receipt can never match it again.
-    journalRaw = JSON.stringify({ v: 1, since: sha256Text(metaRaw), source: nw.commit, runId, keys: journalKeys });
-    kvChunks("put", [{ key: META_PENDING_KEY, value: journalRaw }], env, tmp);
-    // N2 (the re-review, 2q): the receipt's journal hash is taken from the journal AS READ BACK, through readPending --
-    // the reader the seal uses -- so both sides of J7 hash the same bytes even if the store's output adds one.
-    const back = readPending(env, metaRaw);
-    if (back.kind !== "current") refuse(1, `REFUSING (JN2): the journal just put reads back as ${back.kind}. The route keys are untouched; nothing else written.`);
-    journalRaw = (back as { raw: string }).raw;
+    const put = JSON.stringify({ v: 1, since: sha256Text(metaRaw), source: nw.commit, runId, keys: journalKeys });
+    kvChunks("put", [{ key: META_PENDING_KEY, value: put }], env, tmp);
+    // RAW1 (the read-after-write fix, 2026-12-08): the read-back WAITS for exactly the journal just put -- this run's
+    // runId and keys, field for field -- up to the limit. One read is not evidence: a cached older journal, or an older
+    // one still stored under a put KV silently dropped, is `current` too, and one read of it passed JN2 and let a run
+    // seal against a journal that never held its keys. Not-found, an older journal and a read error are waits; a corrupt
+    // journal refuses at once (judgePending). N2 (2q) is kept: the receipt's hash is of the bytes AS READ BACK, through
+    // the seal's own reader, so both sides of J7 hash the same bytes even if the store's output adds one.
+    const back = pollUntil((): string | null => {
+      const r = getPendingRaw(env);
+      if (r.kind !== "raw") return null;
+      judgePending(r.raw, metaRaw);
+      return r.raw;
+    }, (raw) => raw !== null && JSON.stringify(JSON.parse(raw)) === put);
+    console.log(pollLine("journal", back.ok ? "read back as written" : "timeout", back));
+    if (!back.ok) refuse(1, `REFUSING (JN2): the journal just put did not read back as written within ${POLL_LIMIT_S} s (${POLL.reads} reads). The route keys are untouched; nothing else written.`);
+    journalRaw = back.value;
     console.log(`journal: ${journalKeys.length} key(s) recorded in ${META_PENDING_KEY} before the first write`);
   }
 
   const retries = kvChunks("put", toWrite.map(([key, value]) => ({ key, value })), env, tmp)
     + kvChunks("delete", dels, env, tmp);
   if (retries > 0) console.log(`(${retries} chunk retries were needed)`);
-  console.log(`wrote ${writes.length} route keys${live ? " (+1 sentinel)" : ""}; deleted ${dels.length}`);
+  console.log(`wrote ${writes.length} route keys${live ? " (+1 sentinel)" : ""}; deleted ${dels.length} (accepted by KV, not read back)`);
 
   if (live) {
     const want = JSON.parse(sentinelVal) as { o: string; d: string };
@@ -1137,28 +1193,38 @@ async function keyLevelMain(args: Args) {
   // routes-refresh CI log, which keeps callsigns out (routes-refresh-run.sh's masked()). Its sample POSITION is printed,
   // and the keys go to a file beside --out-written that outlives this process (A1: the run's tmp is removed on exit).
   const SAMPLE = 12, stride = Math.max(1, Math.floor(writes.length / SAMPLE));
-  let sampleOk = 0, sampleChecked = 0, mismatched = 0, absentN = 0;
-  const readErrors: string[] = [];
-  const failing: { pos: number; key: string; outcome: string }[] = [];
-  for (let i = 0; i < writes.length && sampleChecked < SAMPLE; i += stride) {
+  const sample: { pos: number; key: string; want: string }[] = [];
+  for (let i = 0; i < writes.length && sample.length < SAMPLE; i += stride) {
     const [k, v] = writes[i] as [string, string];
-    const pos = sampleChecked++;
+    sample.push({ pos: sample.length, key: k, want: v });
+  }
+  // RAW2 (the read-after-write fix, 2026-12-08): the sample is read in ROUNDS, up to the limit. Each round re-reads only
+  // the keys not yet equal to their new value: MISMATCH (an older copy) and ABSENT (a cached not-found) are waits, and a
+  // READ-ERROR is not an answer and is retried in the same rounds. The counts below are each key's LAST read, so the
+  // refusal keeps today's form.
+  const outcome = new Map<number, string>(); // pos -> MATCH | MISMATCH | ABSENT | READ-ERROR <class> exit <n>
+  const readOne = (k: string, v: string): string => {
     try {
       const got = execSync(["node", KV_CLI, "kv", "key", "get", q(k), "--binding=ENRICH_KV", `--env=${env}`, "--remote"].join(" "),
         { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-      if (got === v) sampleOk++;
-      else { mismatched++; failing.push({ pos, key: k, outcome: "MISMATCH" }); }
+      return got === v ? "MATCH" : "MISMATCH";
     } catch (e) {
       const err = e as { status?: number; stdout?: string; stderr?: string };
       const blob = `${err.stdout ?? ""}\n${err.stderr ?? ""}`;
-      if (isCleanNotFound(blob)) { absentN++; failing.push({ pos, key: k, outcome: "ABSENT" }); }
-      else {
-        const cls = `${readErrorClass(blob)} exit ${err.status ?? "?"}`;
-        readErrors.push(cls);
-        failing.push({ pos, key: k, outcome: `READ-ERROR ${cls}` });
-      }
+      return isCleanNotFound(blob) ? "ABSENT" : `READ-ERROR ${readErrorClass(blob)} exit ${err.status ?? "?"}`;
     }
-  }
+  };
+  const sp = pollUntil(() => {
+    for (const s of sample) if (outcome.get(s.pos) !== "MATCH") outcome.set(s.pos, readOne(s.key, s.want));
+    return sample.filter((s) => outcome.get(s.pos) !== "MATCH").length;
+  }, (n) => n === 0);
+  console.log(pollLine("sample", sp.ok ? "matched" : "timeout", sp));
+  const sampleChecked = sample.length;
+  const failing = sample.filter((s) => outcome.get(s.pos) !== "MATCH").map((s) => ({ pos: s.pos, key: s.key, outcome: outcome.get(s.pos) as string }));
+  const sampleOk = sampleChecked - failing.length;
+  const mismatched = failing.filter((f) => f.outcome === "MISMATCH").length;
+  const absentN = failing.filter((f) => f.outcome === "ABSENT").length;
+  const readErrors = failing.filter((f) => f.outcome.startsWith("READ-ERROR ")).map((f) => f.outcome.slice("READ-ERROR ".length));
   if (sampleOk !== sampleChecked) {
     let where = "their keys are not saved (no --out-written given)";
     if (args.outWritten) {
@@ -1211,10 +1277,10 @@ async function main() {
   if (args.keyLevel || args.sealOnly) return keyLevelMain(args);
   const keyLevelOnly = args.noSeal || args.prev || args.prevAlso || args.prevManifest || args.receipt || args.readback === "off"
     || args.maxDeletes !== undefined || args.allowShards.length > 0 || args.allowRemoved.length > 0
-    || args.outWritten || args.outDeleted || args.sourceDate !== undefined || args.replay
+    || args.outWritten || args.outDeleted || args.outPlan || args.sourceDate !== undefined || args.replay
     || args.backup !== undefined || args.restore !== undefined
     || args.repairMissing !== undefined || args.maxRepairs !== undefined;
-  if (keyLevelOnly) refuse(2, "REFUSING: --no-seal, --prev, --prev-also, --prev-manifest, --receipt, --readback, --out-written, --out-deleted, --source-date, --replay, --backup, --restore, --repair-missing, --max-repairs and the overrides belong to --key-level.");
+  if (keyLevelOnly) refuse(2, "REFUSING: --no-seal, --prev, --prev-also, --prev-manifest, --receipt, --readback, --out-written, --out-deleted, --out-plan, --source-date, --replay, --backup, --restore, --repair-missing, --max-repairs and the overrides belong to --key-level.");
   if (!args.dryRun && !args.env) {
     console.error("refusing to run: pass --env <staging|production> or --dry-run");
     process.exit(2);
@@ -1488,7 +1554,7 @@ async function main() {
   }
   if (retries > 0) console.log(`(${retries} chunk retries were needed)`);
   const writtenData = written - 1; // the sentinel is not a route
-  console.log(`wrote ${writtenData} route keys (+1 sentinel)`);
+  console.log(`wrote ${writtenData} route keys (+1 sentinel) (accepted by KV, not read back)`);
 
   // ---- rule 3, part 2: the sentinel, read back through the LIVE path -------
   //

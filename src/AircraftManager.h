@@ -69,6 +69,8 @@
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
 #include "PictureAge.h"   // the ghosts rule: never merge an older picture, never alert from an old one (pure)
+#include "StaleLook.h" // what old data looks like: the steady brightness and the stale banner's box (pure)
+#include "ChromeBox.h" // the clock's and the page dots' rects, and the radar's keep-out list (pure)
 
 class AircraftManager
 {
@@ -906,6 +908,9 @@ private:
     // The ghosts rule (include/PictureAge.h): the newest snapshot t merged. A picture older than this is refused onto
     // the keep path. Moves only through pictureage::Advance; 0 = nothing merged yet, or no clock to vouch for a t.
     long newestPictureT = 0;
+#ifdef FEATURE_CLOUD_FEED
+    long mergedEpoch = 0;               // the last merged tile's t; 0 = none since Initialise (StaleLook.h, rule 6)
+#endif
 
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION -- a cloud 401/403 that has persisted, which is the one
@@ -1072,7 +1077,8 @@ private:
     // else the live dead-reckoned position at full brightness. Hit-testing uses the
     // position form too, so taps land on the blip as drawn, not where it really is.
     std::pair<float, float> RadarBlipPosition(const TrackedAircraft& tracked) const;
-    float RadarBlipBrightness(const TrackedAircraft& tracked) const;
+    // sweepHidden: the frame's SweepSuppressed(), read once in DrawRadar (include/StaleLook.h)
+    float RadarBlipBrightness(const TrackedAircraft& tracked, bool sweepHidden) const;
     // WHERE THE LABEL'S LINES ACTUALLY LAND -- chosen, capped and clipped once,
     // for both callers.
     //
@@ -1245,7 +1251,16 @@ private:
     // age too). Drawn as a small tag on the radar so a quietly-failing feed is
     // visible instead of a frozen-looking sky.
     bool IsDataStale() const;
-    void DrawStaleIndicator(BandCanvas& backbuffer) const;
+    // The banner's text, colour and box this frame -- the one computation DrawStaleIndicator paints and the badge
+    // keep-out reads (include/StaleLook.h). False when nothing shows.
+    bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;
+    void DrawStaleIndicator(BandCanvas& backbuffer) const;   // painted last on the radar screen (Draw)
+    // The NEEDS VERIFY remedy row under the banner: whether it is painted, its text and its place. One computation,
+    // read by DrawStaleIndicator and the badge keep-out (fe's ruling F-a). Leaves the canvas at text size 1.
+    bool StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, String& url, stalelook::Remedy& rr) const;
+    // The boxes painted over the radar's badges this frame, each only while drawn (REG_BADGES (H2), I6-I8): at most
+    // chromebox::kMaxKeepOuts, returns the count. Leaves the canvas at text size 1.
+    int BadgeKeepOuts(BandCanvas& c, chromebox::Rect* out) const;
 
 public:
     // Escalation ladder for stale data. The failure this exists to prevent is a
