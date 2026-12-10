@@ -15,6 +15,10 @@
  *
  * STRICTER THAN "Look up!" (the owner, 2026-12-10): no card opens while the STALE line shows, and for v21 none opens on a
  * board fed by its own receiver or by OpenSky. A card already open keeps its own end. Taps are not affected.
+ *
+ * THE PHOTO ONLY (the owner, 2026-12-10): the card opens with its photo already on it, or not at all. So the choice has two
+ * steps: the plane whose photo to load, and, once that photo is in memory, the card. Nothing shows in between. A tap on
+ * the photo turns to the details, as on a tapped card.
  */
 namespace autocard {
 
@@ -27,10 +31,10 @@ namespace autocard {
  *  that turns it off, and refuses this default becoming false. */
 constexpr bool DEFAULT_ON = true;
 
-/** How long an untouched auto card stays open, at most: 30 s, decided by the owner 2026-12-08 as the pass count of
- *  that day proposed it (rule P-T, see docs/autocard.md): a suburban pass spends a median 41.8 s inside 3 km, rounded
- *  to 40 and held to the registered 10-30 s, so 30 s. */
-constexpr uint32_t DWELL_MS = 30000;
+/** How long an untouched auto card stays: 15 s from its photo being on the screen, decided by the owner 2026-12-10 (it was
+ *  30 s). The card opens with its photo, so that is 15 s from opening. THE ONE VALUE: the settings page prints it from
+ *  here, and check_autocard_open.py (S11) holds README.md and the release note to it. */
+constexpr uint32_t DWELL_MS = 15000;
 /** The minimum gap between one auto card closing and the next opening: 2 min, decided by the owner 2026-12-08 as the
  *  same count proposed it (rule P-G): the smallest gap at which cards fill at most 20% of a daylight hour next to a
  *  big airport (16.5% at 120 s, 24.3% at 60 s). */
@@ -41,11 +45,22 @@ constexpr uint32_t TOUCH_QUIET_MS = 15000;
 /** One contact, as the decision needs it. distKm is IsOverhead()'s distance, from the dead-reckoned position.
  *  tooOld is "Look up!"'s own age rule (the owner, 2026-12-08: the auto card follows the same rule): a cloud picture
  *  over 60 s old when it arrived, or a board past 75 s without data (include/PictureAge.h). */
+/** What the board has of a plane's photo. Ready: decoded and in memory, so the card draws it on its first frame. None: the
+ *  library has none, or it failed this pass, or the plane's lookup is waiting out a failure. Unknown: the rest; load it. */
+enum class Photo : uint8_t { Unknown, Ready, None };
+
 struct Candidate {
     float distKm;
     bool onGround;
     bool firedThisPass;   // its auto card already opened in this tracking session ("once per pass")
     bool tooOld;          // "Look up!" may not fire for it now: !AircraftManager::PictureFreshForAlert
+    Photo photo;          // AircraftManager::AutoCardPhoto
+};
+
+/** Pick's answer: which contact, or -1. open: its photo is ready, so its card opens now; otherwise its photo is to be loaded. */
+struct Choice {
+    int index;
+    bool open;
 };
 
 /** Everything that can veto an auto card right now. */
@@ -68,24 +83,29 @@ struct Gate {
 inline int32_t Since(uint32_t now, uint32_t then) { return (int32_t)(now - then); }
 
 /**
- * The contact whose card opens now, or -1. Closest first among the contacts that qualify: airborne, within
- * overheadKm (<=, as IsOverhead), not already shown this pass, and one "Look up!" may fire for now.
+ * The contact to show. Closest first among the contacts that qualify: airborne, within overheadKm (<=, as IsOverhead), not
+ * already shown this pass, one "Look up!" may fire for now, and not without a photo. loading is the contact whose photo was
+ * being loaded at the last check, or -1: it is kept while it still qualifies, so that two planes crossing over cannot keep
+ * throwing each other's photo out. Every gate is asked at every check, so also at the moment the card opens.
  */
-inline int Pick(const Gate& g, const Candidate* c, int n, float overheadKm)
+inline Choice Pick(const Gate& g, const Candidate* c, int n, float overheadKm, int loading)
 {
-    if (!g.enabled || !g.clockSynced || g.night) return -1;
-    if (g.cardOpen || g.menuOpen || g.followOnScreen) return -1;
-    if (!g.cloudSource) return -1;
-    if (g.staleLine) return -1;
-    if (Since(g.nowMs, g.lastTouchMs) < (int32_t)TOUCH_QUIET_MS) return -1;
-    if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return -1;
+    const Choice none = {-1, false};
+    if (!g.enabled || !g.clockSynced || g.night) return none;
+    if (g.cardOpen || g.menuOpen || g.followOnScreen) return none;
+    if (!g.cloudSource) return none;
+    if (g.staleLine) return none;
+    if (Since(g.nowMs, g.lastTouchMs) < (int32_t)TOUCH_QUIET_MS) return none;
+    if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return none;
     int best = -1;
     for (int i = 0; i < n; ++i) {
         if (c[i].onGround || c[i].firedThisPass || c[i].tooOld) continue;
+        if (c[i].photo == Photo::None) continue;
         if (!(c[i].distKm <= overheadKm)) continue;   // a NaN distance never qualifies
+        if (i == loading) { best = i; break; }
         if (best < 0 || c[i].distKm < c[best].distKm) best = i;
     }
-    return best;
+    return Choice{best, best >= 0 && c[best].photo == Photo::Ready};
 }
 
 /** An open auto card. touched turns true at the first touch sample after it opened, and stays true. */
@@ -95,15 +115,14 @@ struct Open {
 };
 
 /**
- * Whether an open auto card closes now. Untouched, it closes at DWELL_MS, or sooner when its contact leaves the
- * distance (present = still tracked; distKm from the dead-reckoned position, since an open card pauses the feed).
- * Touched, it is the owner's card: never closed here (the ordinary card rules still apply to it).
+ * Whether an open auto card closes now. Untouched, it closes at DWELL_MS, whether or not its contact has left the distance by
+ * then ("It stays for 15 seconds", the owner, 2026-12-10), or when the contact is no longer tracked (present), since there
+ * is then nothing to draw. Touched, it is the owner's card: never closed here (the ordinary card rules still apply to it).
  */
-inline bool ShouldClose(const Open& o, uint32_t nowMs, bool present, float distKm, float overheadKm)
+inline bool ShouldClose(const Open& o, uint32_t nowMs, bool present)
 {
     if (o.touched) return false;
     if (!present) return true;
-    if (!(distKm <= overheadKm)) return true;
     return Since(nowMs, o.openedMs) >= (int32_t)DWELL_MS;
 }
 

@@ -1923,8 +1923,14 @@ void AircraftManager::Update()
     // ProcessDetailLookups()/ConsumeEnrichResults() above, and normal fetching
     // resumes the instant the card closes (lastFetch is already stale, so the next
     // Update() refreshes immediately).
-    if (inDetail)
+    // THE PHONE ALERTS CARRY ON BEHIND A CARD THAT OPENED BY ITSELF (#427; the owner, 2026-12-10). It opens on "Look up!"'s own
+    // trigger, so stopping here held the owner's alert back until it closed, or lost it. The alert is queued to the
+    // enrichment task, so it costs this loop nothing. A card the owner tapped, or touched, still pauses them, as before.
+    if (inDetail) {
+        if (autoCardOpen && !autoCard.touched)
+            ProcessAlerts();
         return;
+    }
 
     // Merge a completed background fetch into trackedAircraft. The blocking GET +
     // JSON decode already ran on the fetch task; this is just a fast map merge.
@@ -10773,7 +10779,7 @@ void AircraftManager::HandleTap(int tx, int ty)
             // tap. Let the flip/close below have it rather than swallowing it.
         }
 
-        const bool hasPhoto = photoReady && photoIcao == selectedIcao && photoSprite.getBuffer() != nullptr;
+        const bool hasPhoto = PhotoHeld(selectedIcao);
         Serial.printf("[touch] tap-in-detail hasPhoto=%d page=%d -> %s\n",
                       (int)hasPhoto, detailPage, (hasPhoto && detailPage == 0) ? "flip-to-data" : "CLOSE");
         if (hasPhoto && detailPage == 0)
@@ -11226,12 +11232,20 @@ bool AircraftManager::HandleResetMenuTap(int tx, int ty)
     return true;
 }
 
+bool AircraftManager::PhotoHeld(const String& icao) const
+{
+    return photoReady && photoIcao == icao && photoSprite.getBuffer() != nullptr;
+}
+
 void AircraftManager::ProcessDetailLookups()
 {
-    if (!inDetail)
-        return;
+    if (inDetail)
+        LoadDetails(selectedIcao);
+}
 
-    auto it = trackedAircraft.find(selectedIcao);
+void AircraftManager::LoadDetails(const String& icao)
+{
+    auto it = trackedAircraft.find(icao);
     if (it == trackedAircraft.end())
         return;
     TrackedAircraft& tracked = it->second;
@@ -11243,7 +11257,7 @@ void AircraftManager::ProcessDetailLookups()
 
     // Same for a leaderboard submit that is already due -- but the check MUST be
     // here, at the top, and not left to the Request* calls below. This function
-    // commits state BEFORE it enqueues ("photoIcao = selectedIcao" is marked
+    // commits state BEFORE it enqueues ("photoIcao = icao" is marked
     // attempted regardless of outcome, with no retry; metadataState goes to
     // Fetching). A deferral swallowed inside RequestPhoto would therefore burn
     // the single attempt and the card would never load its photo -- the exact
@@ -11268,7 +11282,7 @@ void AircraftManager::ProcessDetailLookups()
     // through to adsbdb here would silently substitute a third party for the
     // source the user actually picked.
     if (useLocalSource && !UseCloudEnrich()) {
-        photoIcao = selectedIcao;   // mark resolved so the card stops saying "Loading"
+        photoIcao = icao;   // mark resolved so the card stops saying "Loading"
         photoResolved = true;
         return;
     }
@@ -11292,7 +11306,7 @@ void AircraftManager::ProcessDetailLookups()
             // fleet's failed type lookups when measured (2026-08-12), so this is
             // real traffic removed, not a micro-optimisation. The card shows
             // exactly what it would have shown anyway.
-            if (SpecialAircraft::IsNonIcaoAddress(selectedIcao)) {
+            if (SpecialAircraft::IsNonIcaoAddress(icao)) {
                 // MEASURING THE FEATURE BEFORE BUILDING IT. Many of these relayed
                 // contacts broadcast their REGISTRATION as the callsign, and a tail
                 // resolves perfectly well -- N998JS did, by hand, after its hex came
@@ -11315,14 +11329,14 @@ void AircraftManager::ProcessDetailLookups()
             // The LRU keeps the last few enrichments across aircraft eviction, so
             // re-inspecting a contact that flapped out of range is instant and
             // network-free. On a hit, fall through to the photo step below.
-            if (const CloudFeed::Enrichment* cached = enrichCache.Find(selectedIcao)) {
+            if (const CloudFeed::Enrichment* cached = enrichCache.Find(icao)) {
                 ApplyEnrichment(tracked, *cached, EnrichOutcome::Cached);
             } else {
                 String callsign = tracked.state.callsign;
                 callsign.trim();
                 auto [acLat, acLon] = tracked.GetDisplayPosition();
                 tracked.metadataState = TrackedAircraft::MetadataState::Fetching;
-                RequestCloudEnrich(selectedIcao, callsign, acLat, acLon,
+                RequestCloudEnrich(icao, callsign, acLat, acLon,
                                tracked.state.trueTrack, tracked.state.velocity > 1.0f);
                 return;
             }
@@ -11334,12 +11348,12 @@ void AircraftManager::ProcessDetailLookups()
         // authenticated with the cloud key (the /api/v1/blipscope/photo route requires it).
         // photoUrl is the absolute proxy URL ApplyEnrichment built from `p`, or
         // "" when the library has no image (-> silhouette, as before).
-        if (photoIcao != selectedIcao) {
-            photoIcao = selectedIcao; // mark attempted regardless of outcome (no retry)
+        if (photoIcao != icao) {
+            photoIcao = icao; // mark attempted regardless of outcome (no retry)
             photoReady = false;
             if (!tracked.photoUrl.isEmpty()) {
                 photoResolved = false; // a fetch is coming; card shows "Loading..." until it lands
-                RequestPhoto(selectedIcao, tracked.photoUrl, cloudKey);
+                RequestPhoto(icao, tracked.photoUrl, cloudKey);
             } else {
                 photoResolved = true;  // no licensed image: resolved now, card shows the silhouette
             }
@@ -11378,7 +11392,7 @@ void AircraftManager::ProcessDetailLookups()
             cs.trim();
             tracked.metadataState = TrackedAircraft::MetadataState::Fetching;
             auto [dLat, dLon] = tracked.GetDisplayPosition();
-            RequestCloudEnrich(selectedIcao, cs, dLat, dLon,
+            RequestCloudEnrich(icao, cs, dLat, dLon,
                                tracked.state.trueTrack, tracked.state.velocity > 1.0f);
         }
 #endif
@@ -11392,12 +11406,12 @@ void AircraftManager::ProcessDetailLookups()
     //    lookup existed only because adsbdb had two endpoints.
 
     // 3. photo, once per aircraft
-    if (photoIcao != selectedIcao) {
-        photoIcao = selectedIcao; // mark attempted regardless of outcome (no retry)
+    if (photoIcao != icao) {
+        photoIcao = icao; // mark attempted regardless of outcome (no retry)
         photoReady = false;
         if (!tracked.photoUrl.isEmpty()) {
             photoResolved = false; // a fetch is coming; the card shows "Loading..." until it lands
-            RequestPhoto(selectedIcao, tracked.photoUrl);
+            RequestPhoto(icao, tracked.photoUrl);
         } else {
             photoResolved = true;  // adsbdb has none: resolved now, so the card shows the silhouette
         }
@@ -11894,12 +11908,9 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
         }
         if (autoCard.touched)
             return;
-        auto it = trackedAircraft.find(selectedIcao);
-        const bool present = it != trackedAircraft.end();
-        const float distKm = present ? CentreDistanceKm(it->second) : NAN;
-        if (autocard::ShouldClose(autoCard, (uint32_t)now, present, distKm, (float)overheadKm)) {
-            Serial.printf("[autocard] close: %s\n",
-                          !present ? "contact gone" : !(distKm <= (float)overheadKm) ? "left the distance" : "dwell");
+        const bool present = trackedAircraft.find(selectedIcao) != trackedAircraft.end();
+        if (autocard::ShouldClose(autoCard, (uint32_t)now, present)) {
+            Serial.printf("[autocard] close: %s\n", present ? "dwell" : "contact gone");
             ExitDetail();
         }
         return;
@@ -11933,24 +11944,58 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
     g.haveLastCard = haveLastAutoCard;
     g.lastCardEndMs = lastAutoCardEndMs;
 
+    // The photo it was loading has had its answer and is not there: none for this contact this session. The slot is freed, so
+    // that a tap on it asks again.
+    if (!autoCardLoading.isEmpty() && photoIcao == autoCardLoading && photoResolved && !photoReady) {
+        auto failed = trackedAircraft.find(autoCardLoading);
+        if (failed != trackedAircraft.end())
+            failed->second.autoCardNoPhoto = true;
+        Serial.println("[autocard] no photo: no card");
+        photoIcao = "";
+        photoResolved = false;
+    }
+
     // One candidate per tracked contact, in map order, on the loop task's stack (8 B each, 480 B at the cap).
     // MAX_AIRCRAFT is the tracked set's cap; were it ever exceeded, the overflow is logged here, never silent.
     autocard::Candidate cand[MAX_AIRCRAFT];
-    int n = 0;
+    int n = 0, loading = -1;
     for (const auto& kv : trackedAircraft) {
         if (n == (int)MAX_AIRCRAFT) {
             Serial.printf("[autocard] tracked %u > cap %u: the rest not considered\n",
                           (unsigned)trackedAircraft.size(), (unsigned)MAX_AIRCRAFT);
             break;
         }
+        if (kv.first == autoCardLoading)
+            loading = n;
         cand[n++] = {CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired,
-                     !PictureFreshForAlert(kv.second)};
+                     !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)};
     }
-    const int pick = autocard::Pick(g, cand, n, (float)overheadKm);
-    if (pick < 0)
+    const autocard::Choice choice = autocard::Pick(g, cand, n, (float)overheadKm, loading);
+    if (choice.index < 0) {
+        autoCardLoading = "";
         return;
-    auto it = std::next(trackedAircraft.begin(), pick);   // the map has not changed since the loop above
-    AutoOpenCard(it->second, it->first, now);
+    }
+    auto it = std::next(trackedAircraft.begin(), choice.index);   // the map has not changed since the loop above
+    autoCardLoading = choice.open ? String() : it->first;
+    if (choice.open)
+        AutoOpenCard(it->second, it->first, now);
+    else
+        LoadDetails(it->first);   // the card's own lookups, one step a check; the screen stays as it is
+}
+
+// What the auto card may count on (AutoCard.h, Photo). Ready is the very test the card draws by, so a card that opens by itself
+// shows its photo on its first frame. A library photo of the aircraft's TYPE counts: the card captions it.
+autocard::Photo AircraftManager::AutoCardPhoto(const String& icao, const TrackedAircraft& tracked) const
+{
+    if (PhotoHeld(icao))
+        return autocard::Photo::Ready;
+    if (tracked.autoCardNoPhoto)
+        return autocard::Photo::None;
+    if (tracked.metadataState == TrackedAircraft::MetadataState::Fetched && tracked.photoUrl.isEmpty())
+        return autocard::Photo::None;      // the details are here and name no photo
+    if (tracked.metadataState == TrackedAircraft::MetadataState::NotFetched && millis() < tracked.metadataRetryAfter)
+        return autocard::Photo::None;      // the lookup failed and is waiting; the next nearest gets its turn
+    return autocard::Photo::Unknown;
 }
 
 // SILENT, AND NOT THE OWNER'S ACTION (A7): no logbook claim, no usage count, no tone, no ntfy, no MQTT, no NVS write.
@@ -12728,7 +12773,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
     //   !hasPhoto  -- no photo at all: the slot layout, silhouette or "Loading...",
     //                 with full telemetry beneath it
     //   otherwise  -- the data page, tapped over from a full-bleed photo
-    const bool hasPhoto = photoReady && photoIcao == selectedIcao && photoSprite.getBuffer() != nullptr;
+    const bool hasPhoto = PhotoHeld(selectedIcao);
     const bool showPhoto = hasPhoto && detailPage == 0;
     const bool photoSettled = photoIcao == selectedIcao && photoResolved; // we now know there's no photo
     const bool useSlot = !hasPhoto;                                       // silhouette / loading layout

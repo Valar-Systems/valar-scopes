@@ -560,6 +560,7 @@ private:
     bool haveLastAutoCard = false;         // an auto card has closed since boot (the gap applies)
     uint32_t lastAutoCardEndMs = 0;        // when it closed, stamped in ExitDetail whoever closed it
     uint32_t lastAutoCardCheckMs = 0;      // the open check runs every AUTO_CARD_CHECK_MS, not every frame
+    String autoCardLoading;                // the contact whose photo is being loaded for its auto card, or ""
 
     // Spotting logbook ("lifelist"): persistent tally of unique types/airlines/
     // countries seen. Opt-in, because it forces an adsbdb lookup on every contact
@@ -1420,6 +1421,11 @@ private:
     // in progressively without ever blocking the loop. Runs for the inspected
     // aircraft even when the radar's enrichment fields are disabled.
     void ProcessDetailLookups();
+    // ... the same steps for one tracked aircraft, whoever wants them: the open card, or the auto card before it opens.
+    void LoadDetails(const String& icao);
+    // Is this aircraft's photo decoded and in the photo sprite? The one test: the card draws its photo page by it, a tap
+    // turns the page by it, and the auto card opens by it.
+    bool PhotoHeld(const String& icao) const;
 
     // Queue type/operator/registration lookups for tracked aircraft via adsbdb.com,
     // one at a time and throttled, so enrichment never blocks the render loop.
@@ -1441,6 +1447,7 @@ private:
     float CentreDistanceKm(const TrackedAircraft& tracked) const;
     void UpdateAutoCard(unsigned long now);     // #427: close an open auto card, or open one (AutoCard.h decides)
     void AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now); // silent: no claim, no count
+    autocard::Photo AutoCardPhoto(const String& icao, const TrackedAircraft& tracked) const; // may its card open with a photo?
     // The ghosts rule's alert gate (include/PictureAge.h, rules 3 and 4): may this contact raise "Look up!" (or an
     // auto card)? Cloud only; OpenSky and a local receiver always may, as before. (The auto card has two stricter rules
     // of its own on top, per board: AutoCard.h, Gate::cloudSource and Gate::staleLine.)

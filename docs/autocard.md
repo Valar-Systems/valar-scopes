@@ -8,8 +8,16 @@ the spec. The registration, which freezes the predictions, assumptions and sizin
 ## What the owner sees
 
 When a plane passes within the Look up! distance (`lookup-dist`, default 3 in the radar's unit), its card opens by
-itself, silently. It closes after a set time, or sooner when the plane leaves the distance, and the screen it covered
-comes back. Touching it keeps it open: it is then an ordinary card.
+itself, silently, with the plane's photo filling the screen. The photo stays for 15 seconds, whether or not the plane has
+left the distance by then, and the screen it covered comes back. A tap on the photo turns to the card's details, and from
+then on it is an ordinary card, as if the owner had tapped the plane.
+
+**No photo, no card.** The board knows before it opens anything. The details Blipscope Cloud sends for a plane say whether
+the library has a photo of it. If so, the board fetches the photo in the background, while the screen stays as it is, and
+opens the card only once the photo is decoded and in memory. A photo that does not arrive, or does not decode, counts as
+none for that pass, and the next nearest plane gets its turn. A library photo of the plane's type counts as its photo; the
+card captions it "representative photo". About 1 plane in 15 has none: 6.5 % of lookups in the week to 2026-11-12
+([card-nophoto-fix.md](card-nophoto-fix.md), Q1).
 
 It never opens:
 
@@ -30,7 +38,11 @@ The last two are the owner's, 2026-12-10: "auto card: stricter. Shut while the S
 and OpenSky boards for v21." They stop a card from opening; a card already open keeps its own end. A tap opens a card on
 every board, as before, and Look up!'s ring, tone and alerts keep their own rule.
 
-It opens at most once per plane per pass, closest plane first, and it works with no photo.
+It opens at most once per plane per pass, closest plane first. While one plane's photo is loading, that plane is kept even
+if another comes nearer, as long as it still qualifies; everything in the list above is asked again when the card opens.
+
+The photo, the 15 seconds and the tap are the owner's, 2026-12-10: "The auto card shows only the photo page, not the text
+page. It stays for 15 seconds, counted from when the photo is on the screen. ... No photo for that plane: no card opens."
 
 **On by default, existing owners included.** Its own switch, "Open the card by itself", sits under Look up! on the
 settings page (key `lookup-card`, default on). It is independent of the Look up! ring and its phone alert, which stay
@@ -45,6 +57,10 @@ off by default. It changes no other setting, and it plays no sound, posts no pho
 | the age rule (shared with them too) | `AircraftManager::PictureFreshForAlert`, asked per contact in `UpdateAutoCard` (`check_autocard_open.py`, S4) |
 | the STALE line's rule | `AircraftManager::StaleLineShows`, the same question the banner asks before it paints (S5, S6) |
 | the source's rule | `Gate::cloudSource`, from `useCloudSource` (S7) |
+| the photo's state: ready, none, or to be loaded | `AircraftManager::AutoCardPhoto`; ready is `PhotoHeld`, the test the card draws its photo page by (S8, S9) |
+| the lookups, the same ones a tapped card makes | `AircraftManager::LoadDetails`, called for the open card and for the plane whose photo is wanted |
+| the 15 seconds, one value | `autocard::DWELL_MS`; the settings page prints it, and S11 holds README.md and the release note below to it |
+| the phone alerts carry on behind an untouched auto card | `Update()`, at its `inDetail` return (S10) |
 | each rule broken once, on purpose | `test/host/sabotage_autocard.py`, run by `run.sh` |
 | inputs, open and close | `AircraftManager::UpdateAutoCard`, before `Update()`'s `inDetail` return |
 | the open itself: no claim, no count, no tone, no ntfy, no MQTT, no NVS | `AircraftManager::AutoOpenCard`, held by `test/host/check_autocard_open.py` (S1) |
@@ -64,25 +80,27 @@ it, because `SaveToggle` writes "false" only for names the page's `cfg-toggles` 
 (`test/host/fixtures/v20_form_checkboxes.txt`, generated from the v20 tag by `gen_v20_form_checkboxes.py`). **Changing
 `DEFAULT_ON` later needs a ConfigMigration entry.**
 
-## Known fault, waiting for the owner (2026-12-10)
+## The phone alert carries on behind the card
 
-**This must be settled before the card ships.** While any card is open, `Update()` sends no phone alerts and merges no
-new pictures. The card and the Look up! phone alert share a trigger, and the card is checked first, so the card holds
-the alert back. Simulated with one plane crossing the 3 km circle, 8 start times each:
+The card and the Look up! phone alert share a trigger, and `Update()` stops at an open card before it sends phone alerts. So
+the card held the alert back, or lost it. Simulated before this was changed, with one plane crossing the 3 km circle, 8
+start times each and a card of 30 seconds:
 
 | | plane inside for 44 s | plane inside for 12 s |
 |---|---|---|
 | card off | alert within 2 s, 8 of 8 | alert within 2 s, 8 of 8 |
 | card on | alert 30 s late, 8 of 8 | never sent, 8 of 8 |
 
-The data also ages while the card is up: with pictures 20 s old on arrival, `STALE DATA` shows for 0.65 s when it
-closes. The ring, the tone, MQTT and the emergency flash run before that return and are not affected. The fix is the
-owner's choice: an untouched card that pauses nothing, or only the phone alerts carrying on behind it.
+The owner chose on 2026-12-10 that the phone alerts carry on behind the card. So behind a card that opened by itself, until
+it is touched, `Update()` sends the phone alerts and nothing else. No new pictures are merged there, so a plane that first
+reports while the card is up alerts after it closes. A card the owner tapped, or touched, still holds the alerts back, as
+it always has.
 
 ## The sizing (decided by the owner, 2026-12-08)
 
 **Decided by the owner 2026-12-08: distance 3 / 30 s / 2 min; web and kiosk on** ("auto card: as proposed" and "auto
-card on the web and kiosk: on"). The distance is 3 in the radar's own unit, the Look up! default (`lookup-dist` is
+card on the web and kiosk: on"). The 30 s became 15 s on 2026-12-10. The shares of time below were worked out with 30 s, so
+with 15 s cards take less of the day. The distance is 3 in the radar's own unit, the Look up! default (`lookup-dist` is
 entered in the radar's unit): 3 km on a km radar, 3 mi on a mile one. The count below measured 3 km.
 
 Real passes were counted through Blipscope Cloud on 2026-12-08, 04:56-13:45Z, at three public places in UK daylight,
@@ -103,8 +121,8 @@ capped, and the data was a median 1.3 s old. Two predictions missed: the suburb 
 The proposals, by those frozen rules, which the owner took as proposed:
 
 - **Distance: 3** (unchanged). Moving to 5 needed both a quiet town (0.5 < 1: yes) and a quiet suburb (32.4 <= 12: no).
-- **Card time (`DWELL_MS`): 30 s.** A suburban pass spends a median 41.8 s inside 3 km (117 passes); rounded to 40
-  and held to the registered 10-30 s.
+- **Card time (`DWELL_MS`): 30 s**, then **15 s** by the owner on 2026-12-10. A suburban pass spends a median 41.8 s inside
+  3 km (117 passes); rounded to 40 and held to the registered 10-30 s.
 - **Gap (`GAP_MS`): 120 s**, the smallest of 30/60/120/180/300/600 s at which cards fill at most 20% of a daylight hour
   next to the airport (16.5%; 24.3% at 60 s). At 120 s the gap skips 299 of 400 airport passes, 55 of 117 suburban
   ones and none of the town's 2; an owner near the airport sees about 20 cards a daylight hour, in the suburb about 12.
@@ -120,15 +138,21 @@ The proposals, by those frozen rules, which the owner took as proposed:
   code, and its config map (`tools/web-renderer/web/web_config.cpp`) leaves `lookup-card` unset, so `DEFAULT_ON`
   applies. `tools/web-renderer/check_autocard_on.mjs`, run by `build.sh` with its selftest before anything compiles,
   refuses a config entry that turns it off, a web data source other than the cloud (the card opens nowhere else), and
-  `DEFAULT_ON` becoming false. Not covered by it: a page passing
+  `DEFAULT_ON` becoming false. **But no card opens there yet:** the web build fetches no photos
+  (`tools/web-renderer/web/web_http.cpp`), and since 2026-12-10 there is no card without one. The switch stays on, with
+  one condition (the owner, 2026-12-10): **when photos come to the website or the kiosk, the owner is asked before the card
+  starts opening there.** The same check holds it: with the switch on, it fails with "ask the owner first" as soon as that
+  build can get a photo or its code names one. Not covered by it: a page passing
   `lookup-card` at runtime (`web_config_set`); the website's page code lives in another repo.
 - **Lookups.** An auto card makes the lookups a tapped card makes (its photo, and `/enrich` for a contact not yet
-  enriched): at most one photo request per card shown, and at most 3600 / (GAP + DWELL) cards per daylight hour.
+  enriched), before it opens: at most one photo request per plane per pass unless the loading is interrupted, and only while
+  every rule above would let a card open. At most 3600 / (GAP + DWELL) cards per daylight hour.
 
 ## Release note (draft)
 
-> **New: the card opens by itself.** When a plane passes within your Look up! distance, its card now opens for up to half
-> a minute, silently, then your screen comes back. Touch it to keep it open. It never opens at night, while you're using
-> the screen or while your planes are out of date, and shows each plane only once per pass. It's on for every Blipscope
-> that gets its planes from Blipscope Cloud; it doesn't open yet if yours uses your own receiver or OpenSky. To turn it
-> off: open your Blipscope's settings page, find **Look up!**, untick **Open the card by itself**, and save.
+> **New: the card opens by itself.** When a plane passes within your Look up! distance, its photo shows for about 15
+> seconds, silently, then your screen comes back. Want more? Tap the photo for its details. It never opens at night, while
+> you're using the screen, while your planes are out of date or for a plane with no photo, and shows each plane only once
+> per pass. It's on for every Blipscope that gets its planes from Blipscope Cloud; it doesn't open yet if yours uses your own
+> receiver or OpenSky. To turn it off: open your Blipscope's settings page, find **Look up!**, untick **Open the card by
+> itself**, and save.

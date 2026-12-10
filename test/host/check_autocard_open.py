@@ -22,7 +22,14 @@ paints: StaleLineShows asks NeedsReverify() and the stage, and StaleBanner's onl
 the line and the card cannot disagree. S7: the gate's cloudSource is useCloudSource, and the gate starts at all false, so a
 build without the cloud feed opens no card. CONTROL: the three bodies and the gate are found.
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S7 off; 2 the rig (a
+THE OWNER, THE PHOTO ONLY (2026-12-10). S8: AutoOpenCard is called once, behind the choice's open, so a card opens only for a
+photo that is ready. S9: the candidate row's photo state is AutoCardPhoto(), whose one Ready comes from PhotoHeld(), and the
+card's draw and the tap ask that same PhotoHeld(), so a card that opens by itself draws the photo page on its first frame.
+S10 (his "B"): behind a card, Update() runs ProcessAlerts() and nothing else, and only for an untouched auto card. S11: the
+seconds in the texts are DWELL_MS: the settings page takes them from the constant, and README.md and the release note in
+docs/autocard.md say the same number. CONTROL: ProcessAlerts is called in Update(), and the constant is found.
+
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S11 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -54,15 +61,23 @@ def strip_comments(s):
     return re.sub(r"//[^\n]*", "", s)
 
 
+def words(s):
+    """A document's text on one line: no quote marks, no line breaks."""
+    return re.sub(r"\s+", " ", re.sub(r"(?m)^>\s?", "", s))
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
         return 2
-    try:
-        src = open(f"{sys.argv[1]}/src/AircraftManager.cpp", encoding="utf-8").read()
-    except OSError as e:
-        print(f"RIG: cannot read src/AircraftManager.cpp ({type(e).__name__})")
-        return 2
+    text = {}
+    for rel in ("src/AircraftManager.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "README.md", "docs/autocard.md"):
+        try:
+            text[rel] = open(f"{sys.argv[1]}/{rel}", encoding="utf-8").read()
+        except OSError as e:
+            print(f"RIG: cannot read {rel} ({type(e).__name__})")
+            return 2
+    src = text["src/AircraftManager.cpp"]
     tap = body(src, "HandleTap")
     if tap is None or "ClaimTappedAircraft" not in strip_comments(tap):
         print("RIG: CONTROL blind: HandleTap's body was not found, or holds no ClaimTappedAircraft")
@@ -111,7 +126,39 @@ def main():
     cloud = ("autocard::Gate g{};" in uac and uac.count("g.cloudSource") == 1
              and re.search(r"g\.cloudSource = useCloudSource;", uac) is not None)
     print(f"S7 the gate's cloudSource is useCloudSource, from all false: {cloud}")
-    return 1 if (hits or not spares or not asks or not line or not same or not cloud) else 0
+    opens = (len(re.findall(r"(?<!::)\bAutoOpenCard\(", strip_comments(src))) == 1
+             and re.search(r"if \(choice\.open\)\s*AutoOpenCard\(", uac) is not None)
+    print(f"S8 a card opens by itself only behind the choice's open: {opens}")
+    state, held = body(src, "AutoCardPhoto"), body(src, "PhotoHeld")
+    state, held = strip_comments(state or ""), strip_comments(held or "")
+    draw = strip_comments(body(src, "DrawDetailCard") or "")
+    asked = "const bool hasPhoto = PhotoHeld(selectedIcao);"
+    photo = ("AutoCardPhoto(kv.first, kv.second)" in row.group(0)
+             and state.count("Photo::Ready") == 1
+             and re.search(r"if \(PhotoHeld\(icao\)\)\s*return autocard::Photo::Ready;", state) is not None
+             and all(t in held for t in ("photoReady", "photoIcao == icao", "photoSprite.getBuffer() != nullptr"))
+             and asked in draw and asked in strip_comments(tap))
+    print(f"S9 ready means the photo the card will draw: {photo}")
+    if ucode.count("ProcessAlerts();") < 1:
+        print("RIG: CONTROL blind: Update() holds no ProcessAlerts() call")
+        return 2
+    behind = (ucode.count("ProcessAlerts();") == 2
+              and re.search(r"if \(inDetail\) \{\s*if \(autoCardOpen && !autoCard\.touched\)\s*ProcessAlerts\(\);\s*"
+                            r"return;\s*\}", ucode) is not None)
+    print(f"S10 the phone alerts, and nothing else, carry on behind an untouched auto card: {behind}")
+    dwell = re.search(r"constexpr uint32_t DWELL_MS = (\d+);", text["include/AutoCard.h"])
+    if dwell is None:
+        print("RIG: CONTROL blind: include/AutoCard.h's DWELL_MS was not found")
+        return 2
+    ms, page = int(dwell.group(1)), text["src/ConfigurationWebServer.cpp"]
+    said = {rel: re.findall(r"its photo shows for about (\d+) seconds", words(text[rel])) for rel in ("README.md", "docs/autocard.md")}
+    texts = (ms % 1000 == 0
+             and page.count("its photo shows for about %LOOKUP_CARD_S% seconds") == 1
+             and page.count('if (var == "LOOKUP_CARD_S")  return String(autocard::DWELL_MS / 1000);') == 1
+             and all(v and set(v) == {str(ms // 1000)} for v in said.values()))
+    print(f"S11 the texts' seconds are DWELL_MS ({ms} ms; README.md {said['README.md']}, docs {said['docs/autocard.md']}): {texts}")
+    ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
