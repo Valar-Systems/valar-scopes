@@ -5562,3 +5562,103 @@ lines in 2 minutes. That is WF3's guarantee on glass, but no row predicted it an
 
 **#609 merged** at 21:54:13Z as `848330eb2863`, at the approved head `972d5347fafd`, under Q-M1. Its first attempt refused
 because main's head had one red leg, a package download reset before any compile; that leg was re-run and passed first.
+
+## The neighbour step and the frame checker (2026-12-09)
+
+From v21 on, a NEAR, HIGH or FAST tag moves when it would land on another aircraft's badges, or on the clock, the page
+dots, the STALE banner, the touch strip or the NEEDS VERIFY row (`badgeplace::PlaceAvoiding`, `include/BadgePlace.h`).
+`scripts/wx-fb-check.py` sets a highlight's pixels apart by where its tags can be, so it had to learn that a tag can be
+somewhere else. This section says how, and what it cannot see.
+
+### Why it reads a moved tag and does not predict it
+
+The first design computed where the firmware would put a tag and accepted only that box. It cannot work: a frame does
+not hold what the answer depends on.
+
+- A move is refused when it covers more of the other aircraft's **labels**. Their width and line count come from the
+  aircraft's data and the owner's settings.
+- Which of two aircraft was placed first depends on their **addresses**.
+- A neighbour's MIL, SPC, HELI or NEW badge is an obstacle too, and the checker does not look for those.
+
+Each of these makes such a checker fail a tag that is exactly where it belongs. So a moved tag is **read**.
+
+### The rule
+
+A pixel in the highlight's colour, outside the wedge, is the highlight's when it is one of these:
+
+- **(a)** on a highlight's circle (as before);
+- **(b)** in a box the tags can have at `PlaceAll`'s own answer (as before);
+- **(c)** in the 24 x 8 box of a moved tag that can be read in this frame. The box is where one tag row of a circle's
+  contact goes at one of the other 13 candidates, where the whole set still fits the disc. All of NEAR, HIGH or FAST
+  shows there, and every other pixel of that colour in the box is a circle's or the wedge's.
+
+`highlight_centres` returns a circle's true centre and its neighbours, which would let (c) read a tag 1 px out of place.
+So (c) uses one centre a circle: the one whose own raster shows strictly more of the colour than every returned
+neighbour's.
+
+Whether the firmware chose the right candidate is `test/host/test_badge_neighbour.cpp`'s question, not this script's.
+
+### KR-KO: no tag over the clock or the page dots
+
+A second verdict, beside the weather ones and never mixed with them. On a trustworthy frame whose clock can be read at
+the place it was measured, no tag ink lies over the clock or the dots. Both rectangles were measured on stored frames
+(`test/host/fixtures/wx_clock.json`, 42 frames; `wx_screen_dots.json`), not read from `include/ChromeBox.h`.
+
+- A highlight's own circle may cross them: it marks the aircraft, and the rule does not move it.
+- **A red is a defect, or a refusal.** The rule leaves a tag where it is when no place is free. For one aircraft alone
+  near the clock that never happens (0 of 274,226 host cases). With other badges around it can, so the line prints how
+  many circles the frame has.
+- "Exercised" counts the circles whose lowest tag, left where `PlaceAll` puts it, would show ink there whatever its word
+  and whatever else the contact wears. A pass with none says nothing about the rule, and the report says so.
+- Exit 5 means the weather checks pass and KR-KO fails.
+
+The 48 stored frames hold no such circle (clock read in 42, exercised 0, red 0), so no real frame has tested KR-KO yet.
+
+### What holds it
+
+| row | what it checks | result |
+|---|---|---|
+| MR1 | the port's 13 candidates, fit flag and boxes against the C++ (`--parity`) | 115,200 cases, 0 differences; `PlaceAll`'s 1,036,800 still 0 |
+| MR2a, MR2b | a tag moved one row down, and a tag flipped to the other side, both across the middle ring | PASS; main's checker, with only its source lines updated, FAILS both |
+| MR3a-d | the moved tag with a pixel missing, 1 px off its place, as a solid box, without its aircraft's circle | FAIL, each |
+| MR4 | another aircraft's circle across the moved tag's box | PASS |
+| MR5 | how much more the checker accepts with a moved tag | 1.11 and 1.15 times |
+| KR1-KR4, KR8 | the clock rows: covered, moved clear, circle only, no clock, box but no ink | as their names say |
+| the scenes | where each scene's tags go is the C++'s answer (`badge_place_dump --scenes`) | 6 scenes, 0 differences |
+
+`test/host/sabotage_wx_fb_check.py` and `test/host/sabotage_badge_port.py` break each part on purpose and name the cases
+that must turn red.
+
+The scenes were searched for, not built to pass: of 96,800 pairs of aircraft, 4,937 met MR2a's conditions, and the one
+with the most ring pixels was taken. MR2b: 3,485 of 96,800. KR2: 78 of 3,008 places.
+
+### What it does not see
+
+- **A moved tag partly covered by something drawn later is not read, so it FAILS.** The line then says "moved tag partly
+  covered?" with the count of glyph pixels that show. A later aircraft's label, marker, trail, badges or circle can do
+  it, and so can a toast, the zoom text, the hold ring or the alert ring.
+- **A highlight circle more than about half covered gives no centre** (fewer than 20 of its pixels show), so its tag is
+  not accounted for and the frame FAILS, whether the tag moved or not. The checker had this limit before the step was
+  read too. Near the clock the circle's pixels would also count as tag ink, so KR-KO could show a false red; how often
+  is not measured.
+- **Two highlighted aircraft exactly 1 px apart** tie, and neither centre is kept: a moved tag there FAILS, and near the
+  clock their circles count as tag ink. Rare, and loud rather than silent.
+
+The reviewer ran the first two on made-up crowds: two sets of 4,000 groups of three highlighted aircraft, a two-line
+label on every contact, two plain aircraft as well, placements from the C++, no weather drawn. These are synthetic
+sweeps, not a rate on real frames.
+
+| spread of the aircraft | scenes with a moved tag | would FAIL | moved tags partly covered | circles over half covered |
+|---|---|---|---|---|
+| 22 px either way | 2,360 | 82 | 46 | 38 |
+| 40 px either way | 1,167 | 23 | 17 | 6 |
+
+The last two columns count aircraft, not scenes. The partly covered moved tag is the more common of the two, and it is
+new with this reading. No moved tag that showed whole was missed. If stored captures start to hit either limit, a rule
+for it is registered from the measured rate.
+
+### The glyphs are a fixture
+
+`test/host/fixtures/glcd_glyphs.json` holds the 22 characters the script needs, because a capture is often graded in a
+tree that was never built. `--glyphs` (run by `run.sh`) holds it to the LovyanGFX version `platformio.ini` pins and,
+where the library is present, to its font. A missing or damaged fixture stops the script with the rig exit, 4.

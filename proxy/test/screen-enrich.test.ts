@@ -26,7 +26,7 @@
 // COUNTS, NAMED ONCE. "0 resolutions, 0 store reads" (D3') is read as: 0 upstream hex fetches and 0 KV reads other
 // than the two cfg: keys. A call that reaches the DO costs exactly 1 DO request; Worker-side refusals cost 0.
 //
-// Rows (predicted first, in screen-enrich-red.md): P-S1 P-S2 P-S3 P-E1 P-E2 (a-f) P-C1 P-K1 P-R1 P-G1 P-L1 (strict,
+// Rows (predicted first, in screen-enrich-red.md): P-S1 P-S2 P-S3 P-E1 P-E2 (a-f; a absent fails closed, a' its control) P-C1 P-K1 P-R1 P-G1 P-L1 (strict,
 // two locations) P-L1b P-T1 P-V1 P-D1 P-J1 P-G2 P-G3 P-M1 (the 8 new outcomes) P-T1g (the test seams reach no RPC
 // surface) P-H3 (no per-outcome counts exposed); and G1-G3 (ruled 15:21-15:23Z): P-P1-P-P4 (private rows redacted at the
 // source, the site's daily-ID construction with a UTC day), P-B3 ("~" stripped for the block check), P-V2 (v1: null
@@ -227,7 +227,10 @@ beforeAll(() => {
   mockHex(H.NS2);
   for (const hex of MF_PUBLIC_HEXES) mockHex(hex); // P-MF3's public cells resolve in the background
 });
-beforeEach(() => {
+beforeEach(async () => {
+  // The block list, PRESENT and empty: the fixtures' default, not the code's. An ABSENT list fails closed (P-E2a), so
+  // every row that wants aircraft served states the list it runs under; a row that needs another list puts its own.
+  await env.ENRICH_KV.put("cfg:screen-blocked", "[]");
   routesetPosts = 0;
   for (const k of Object.keys(hexFetches)) hexFetches[k] = 0;
   clock = T0;
@@ -321,7 +324,18 @@ describe("the class rules (P-E1, P-E2a-f, P-J1)", () => {
     tally(h);
   });
 
-  it("P-E2a: cfg:screen-blocked absent -> an empty list; a public aircraft is answered", async () => {
+  it("P-E2a: cfg:screen-blocked ABSENT fails closed -> snapshot and enrich refuse blocked_unknown, 0 hex fetches", async () => {
+    await env.ENRICH_KV.delete("cfg:screen-blocked"); // the fixtures' default removed: no list at all
+    const h = harness();
+    expect(await site(h.loc, "snapshot")).toEqual({ ok: false, reason: "blocked_unknown" });
+    expect(await site(h.loc, "enrich", { hex: H.E })).toEqual({ ok: false, reason: "blocked_unknown" });
+    expect(hexFetches[H.E]).toBe(0);
+    expect(outcomes(h.counter).slice(-2)).toEqual(["blocked_unknown", "blocked_unknown"]);
+    tally(h);
+  });
+
+  it("P-E2a': the control -- the list PRESENT as [] -> a public aircraft is answered", async () => {
+    await env.ENRICH_KV.put("cfg:screen-blocked", "[]"); // stated here, not left to the fixtures' default
     const h = harness();
     expect((await site(h.loc, "enrich", { hex: H.E })).ok).toBe(true);
     tally(h);

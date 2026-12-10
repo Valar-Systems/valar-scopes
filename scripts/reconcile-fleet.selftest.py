@@ -497,22 +497,22 @@ def rc56(mod) -> dict:
     res["RC5b"] = l0 == ["  Route refresh: 0 open route-refresh issue(s)"] and w0 == []
     ln, wn = f(None)
     res["RC5c"] = ln == ["  Route refresh: could not count route-refresh issues"] and wn == ["route refresh: could not count its issues"]
-    d = tempfile.mkdtemp()
-    p = os.path.join(d, "tokens")
-    old = os.environ.get("BLIPSCOPE_TOKEN_FILE")
-    try:
-        with open(p, "w", encoding="utf-8") as fh:
-            fh.write("test-device=0123456789abcdef\nci-test-device=beefbeefbeefbeef\n")
-        os.environ["BLIPSCOPE_TOKEN_FILE"] = p
-        res["RC6"] = mod.test_device_ids() == {"0123456789abcdef", "beefbeefbeefbeef"}
-        with open(p, "w", encoding="utf-8") as fh:
-            fh.write("test-device=0123456789abcdef\n")
-        res["RC6-ctl"] = mod.test_device_ids() == {"0123456789abcdef"}  # without the line, only test-device is left out
-    finally:
-        if old is None:
-            os.environ.pop("BLIPSCOPE_TOKEN_FILE", None)
-        else:
-            os.environ["BLIPSCOPE_TOKEN_FILE"] = old
+    with tempfile.TemporaryDirectory() as d:   # removed on exit (it was mkdtemp, which left a folder behind every run)
+        p = os.path.join(d, "tokens")
+        old = os.environ.get("BLIPSCOPE_TOKEN_FILE")
+        try:
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("test-device=0123456789abcdef\nci-test-device=beefbeefbeefbeef\n")
+            os.environ["BLIPSCOPE_TOKEN_FILE"] = p
+            res["RC6"] = mod.test_device_ids() == {"0123456789abcdef", "beefbeefbeefbeef"}
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("test-device=0123456789abcdef\n")
+            res["RC6-ctl"] = mod.test_device_ids() == {"0123456789abcdef"}  # without the line, only test-device is left out
+        finally:
+            if old is None:
+                os.environ.pop("BLIPSCOPE_TOKEN_FILE", None)
+            else:
+                os.environ["BLIPSCOPE_TOKEN_FILE"] = old
     return res
 
 
@@ -520,6 +520,26 @@ got = rc56(load(SRC))
 red = sorted(k for k, v in got.items() if not v)
 off += bool(red)
 print("RC5-RC6 (the real source): %s -- red %s" % ("as predicted" if not red else "OFF-PREDICTION", red or "none"))
+
+# --- RC6-tmp (_handoffs/uk-data/rc6-tempdir-registration-20261209.frozen.md): rc56's fixture folder is gone afterwards. ----
+# rc56 runs with tempfile's directory pointed at a private, empty folder, and what it leaves there is counted. The control
+# makes one folder there itself, so a count that cannot see a leaked folder reads off. Printed apart from the RC5-RC6 line,
+# which the sabotage driver parses.
+with tempfile.TemporaryDirectory() as td:
+    old_tmp = tempfile.tempdir
+    tempfile.tempdir = td
+    try:
+        rc56(load(SRC))
+        left = len(os.listdir(td))
+        probe = tempfile.mkdtemp()
+        counted = len(os.listdir(td)) - left
+        os.rmdir(probe)
+    finally:
+        tempfile.tempdir = old_tmp
+off += left != 0
+print("RC6-tmp (the fixture leaves no folder): %s -- %d left" % ("as predicted" if left == 0 else "OFF-PREDICTION", left))
+off += counted != 1
+print("RC6-tmp-ctl (a leaked folder is counted): %s -- %d counted" % ("as predicted" if counted == 1 else "OFF-PREDICTION", counted))
 
 # --- P-MF7 and MF7-S9: the site feed's malformed-flags line (the malformed-flags registration, Addendum 1) -----------
 # sitefeed_lines is run on /healthz bodies built here: no network. Whole (lines, warnings) pairs are compared, never

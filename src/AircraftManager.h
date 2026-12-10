@@ -70,6 +70,9 @@
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
 #include "ConfigMigration.h" // ResolveToggle: the auto card's switch, read the same way as the config page reads it
 #include "AutoCard.h" // #427: the auto card's rule -- which contact, when it opens, when it closes (pure, host-tested)
+#include "PictureAge.h"   // the ghosts rule: never merge an older picture, never alert from an old one (pure)
+#include "StaleLook.h" // what old data looks like: the steady brightness and the stale banner's box (pure)
+#include "ChromeBox.h" // the clock's and the page dots' rects, and the radar's keep-out list (pure)
 
 class AircraftManager
 {
@@ -914,6 +917,16 @@ private:
     // part of the honest total data age. Non-cloud sources leave the lag at 0.
     unsigned long lastGoodDataMs = 0;   // millis() at merge; 0 = no data yet
     unsigned long dataLagAtMergeMs = 0; // (device epoch - snapshot t) * 1000 at merge
+    // The ghosts rule (include/PictureAge.h): the newest snapshot t merged. A picture older than this is refused onto
+    // the keep path. Moves only through pictureage::Advance; 0 = nothing merged yet, or no clock to vouch for a t.
+    long newestPictureT = 0;
+#ifdef FEATURE_CLOUD_FEED
+    long mergedEpoch = 0;               // the last merged tile's t; 0 = none since Initialise (StaleLook.h, rule 6)
+    // Whose the two marks above are (pictureage::MarkFor). Initialise() runs on every settings save and moves placeSeq
+    // on; a cloud request takes it, and its answer brings it back.
+    uint32_t placeSeq = 0;
+    uint32_t mergedPlace = 0;           // the place of the last cloud or other feed answer
+#endif
 
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION -- a cloud 401/403 that has persisted, which is the one
@@ -1080,7 +1093,8 @@ private:
     // else the live dead-reckoned position at full brightness. Hit-testing uses the
     // position form too, so taps land on the blip as drawn, not where it really is.
     std::pair<float, float> RadarBlipPosition(const TrackedAircraft& tracked) const;
-    float RadarBlipBrightness(const TrackedAircraft& tracked) const;
+    // sweepHidden: the frame's SweepSuppressed(), read once in DrawRadar (include/StaleLook.h)
+    float RadarBlipBrightness(const TrackedAircraft& tracked, bool sweepHidden) const;
     // WHERE THE LABEL'S LINES ACTUALLY LAND -- chosen, capped and clipped once,
     // for both callers.
     //
@@ -1253,7 +1267,16 @@ private:
     // age too). Drawn as a small tag on the radar so a quietly-failing feed is
     // visible instead of a frozen-looking sky.
     bool IsDataStale() const;
-    void DrawStaleIndicator(BandCanvas& backbuffer) const;
+    // The banner's text, colour and box this frame -- the one computation DrawStaleIndicator paints and the badge
+    // keep-out reads (include/StaleLook.h). False when nothing shows.
+    bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;
+    void DrawStaleIndicator(BandCanvas& backbuffer) const;   // painted last on the radar screen (Draw)
+    // The NEEDS VERIFY remedy row under the banner: whether it is painted, its text and its place. One computation,
+    // read by DrawStaleIndicator and the badge keep-out (fe's ruling F-a). Leaves the canvas at text size 1.
+    bool StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, String& url, stalelook::Remedy& rr) const;
+    // The boxes painted over the radar's badges this frame, each only while drawn (REG_BADGES (H2), I6-I8): at most
+    // chromebox::kMaxKeepOuts, returns the count. Leaves the canvas at text size 1.
+    int BadgeKeepOuts(BandCanvas& c, chromebox::Rect* out) const;
 
 public:
     // Escalation ladder for stale data. The failure this exists to prevent is a
@@ -1272,6 +1295,10 @@ public:
         Aging,  // the picture is old enough that a glance must not read as live
         NoData, // past the dead-reckoning cap: stop presenting a plausible picture
     };
+
+    // The ladder's Aging point (see CurrentStaleStage for why 75 s). A class constant so the ghosts rule's alert gate
+    // (PictureFreshForAlert) reads the same number as the banner and the sweep, never a copy of it.
+    static constexpr unsigned long STALE_AGING_MS = 75000UL;
 
     // Age of the newest data we have merged, including the lag the snapshot
     // already carried. 0 before the first merge.
@@ -1413,6 +1440,9 @@ private:
     float CentreDistanceKm(const TrackedAircraft& tracked) const;
     void UpdateAutoCard(unsigned long now);     // #427: close an open auto card, or open one (AutoCard.h decides)
     void AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now); // silent: no claim, no count
+    // The ghosts rule's alert gate (include/PictureAge.h, rules 2 and 3): may this contact raise "Look up!" (or an
+    // auto card)? Cloud only; OpenSky and a local receiver always may, as before.
+    bool PictureFreshForAlert(const TrackedAircraft& tracked) const;
     // Score a freshly-enriched contact for "aircraft of the day" and adopt it if
     // it beats the day's current holder.
     void ConsiderAircraftOfDay(const TrackedAircraft& tracked, bool newType, bool newOperator);

@@ -17,6 +17,9 @@ T="$(mktemp -d)"; F="$T/fx"; trap 'rm -rf "$T"' EXIT
 # TMP1: every child's temp dirs go to a private dir, so what a run LEAVES can be counted exactly (2026-11-14: the tools
 # left 371 dirs, 4.7 GB, in the system temp). Windows node reads TEMP/TMP, POSIX reads TMPDIR.
 mkdir -p "$T/tmp"; PT="$(cygpath -w "$T/tmp" 2>/dev/null || echo "$T/tmp")"; export TMPDIR="$T/tmp" TEMP="$PT" TMP="$PT"
+# POLL3 (_handoffs/uk-data/routes-raw-fix-registration-20261208.frozen.md): every read-after-write poll this file reaches
+# waits 1 ms between reads instead of 15 s. Read only with the fake KV (ROUTES_KV_CLI); it never changes the number of reads.
+export ROUTES_POLL_INTERVAL_MS=1
 npx tsx scripts/routes-fixture.mts "$F" > "$T/fixture.out" 2>&1 || { cat "$T/fixture.out"; echo "SELFTEST FAILED: the fixture did not build"; exit 1; }
 # The base store is a mirror built from prev: its meta AND every prev key at its value (the fixture writes it). So "a
 # deleted key is gone" and "a changed key holds its new value" can each fail, and the verify's whole-prefix listing
@@ -611,6 +614,147 @@ console.log(ok&&named?"ok":(ok?"the path is not printed":"the file does not hold
 ' "$T/sr1w.json.sample-failing.json" "$T/sr1.out")
 if [ "$v7" = ok ]; then ok SR7; else bad SR7 "$v7"; fi
 if [ ! -e "$T/srw.json.sample-failing.json" ]; then ok SR7-ctl; else bad SR7-ctl "a clean run left a sample-failing file"; fi
+
+# =================================== SAW: read-after-write (the fix of 2026-12-08) ==================================
+# _handoffs/uk-data/routes-raw-fix-registration-20261208.frozen.md, section 5. Each plant goes through
+# routes-stalemark.mjs, which proves it took (SAW-C2) or prints VOID; a VOID row is never a PASS. Every line a row names
+# is compared WHOLE (SAW-C3). Keys are chosen and compared inside node and never printed. A FAIL prints what the
+# registration's "today" column predicts for the code before the fix, so a red can be read against its prediction.
+SM() { node scripts/routes-stalemark.mjs "$@"; }
+J=meta:routes-pending
+JN2T="REFUSING (JN2): the journal just put did not read back as written within 300 s (21 reads). The route keys are untouched; nothing else written."
+J7L="REFUSING (J7): the journal changed since the verified run, so this receipt no longer describes the last writes. Nothing sealed."
+pollline() { grep -qxE -- "poll: $2 on attempt $3 after [0-9]+s" "$1"; }   # pollline <out> <site and outcome> <attempt>
+yn() { "$@" && echo yes || echo no; }
+rtsha() { # rtsha <store>: one sha256 over every rt: key and its value, sorted
+  node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).staging; const h=require("crypto").createHash("sha256");
+for (const k of Object.keys(s).filter((x)=>x.startsWith("rt:")).sort()) h.update(k+"\0"+s[k]+"\0"); process.stdout.write(h.digest("hex"))' "$1"
+}
+jsha() { # jsha <store>: the sha256 of the stored journal, or "absent"
+  node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).staging["meta:routes-pending"];
+process.stdout.write(j===undefined?"absent":require("crypto").createHash("sha256").update(j).digest("hex"))' "$1"
+}
+wjs() { # wjs <out-written>: its journalSha256, or "no file"
+  node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).journalSha256))}catch{process.stdout.write("no file")}' "$1"
+}
+jrel() { # jrel <journalSha256> <the old journal's sha> <the stored journal's sha>: which journal a run's hash names
+  if [ "$1" = "no file" ]; then echo "no out-written file"; elif [ "$1" = "$2" ]; then echo "the OLD journal's"
+  elif [ "$1" = "$3" ]; then echo "the stored journal's"; else echo "neither"; fi
+}
+whose() { # whose <store>: the stored journal is "this run's" (source the new commit, a real runId), "the OLD one", or absent
+  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).staging["meta:routes-pending"];
+if (r===undefined) { process.stdout.write("absent"); process.exit(0); }
+const j=JSON.parse(r); process.stdout.write(j.runId==="OLD01" ? "the OLD one" : j.source==="2".repeat(40) ? "this run\x27s" : "another")' "$1"
+}
+wrun() { # wrun <tag>: the key-level write of new.tar.gz, out files $T/<tag>w.json and $T/<tag>d.json; echoes the exit
+  run "$T/$1.out" "${KL[@]}" --file "$F/new.tar.gz" --no-seal --readback off --out-written "$T/$1w.json" --out-deleted "$T/$1d.json"
+}
+# The plant sites come from a CLEAN run's own write order (--out-written keeps it) and the writer's own stride rule.
+# i3: the first SAMPLED write index past 0 holding a changed key (p3 is its sample position); i4: the first UNSAMPLED
+# index past 0 holding one, so neither the writer's sample nor the verify's GR10m reads it. Indices only are printed.
+fresh; rm -f "$T/saw0w.json"; c0=$(wrun saw0)
+read -r i3 p3 i4 < <(node -e '
+const fs=require("fs"),[W,E]=process.argv.slice(1); const ks=Object.keys(JSON.parse(fs.readFileSync(W,"utf8")).written??{});
+const ch=new Set(JSON.parse(fs.readFileSync(E,"utf8")).changedKeys), stride=Math.max(1,Math.floor(ks.length/12));
+const sampled=(i)=>i%stride===0 && i/stride<12;
+const i3=ks.findIndex((k,i)=>i>0 && sampled(i) && ch.has(k)), i4=ks.findIndex((k,i)=>i>0 && !sampled(i) && ch.has(k));
+console.log(i3, i3<0 ? -1 : i3/stride, i4)' "$T/saw0w.json" "$F/expect.json" 2>/dev/null || echo "-1 -1 -1")
+wkey() { node -e 'process.stdout.write(Object.keys(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).written)[Number(process.argv[2])]??"")' "$T/saw0w.json" "$1"; }
+SAWBASE=""; [ "$c0" = 0 ] && [ "${i3:--1}" -gt 0 ] && [ "${i4:--1}" -gt 0 ] && SAWBASE=1
+echo "SAW sites: clean run exit $c0; sampled changed index $i3 (sample position $p3); unsampled changed index $i4"
+
+# ---- SAW1: an OLDER current journal stored, answering every read-back (the owner's sabotage 1) --------------------
+# Today: JN2 passes on the old bytes, the route keys are written, exit 0, journalSha256 the OLD journal's (RED).
+fresh; rm -f "$T/saw1w.json"
+p=$(SM old-journal "$T/s.json" staging "$F/expect.json"); q=$(SM_KEY=$J SM mark "$T/s.json" staging stored -1 write "$F/expect.json")
+if [ -z "$SAWBASE" ] || [ "$p" != planted ] || [ "$q" != planted ]; then bad SAW1 "VOID: the plant did not take ($p; $q; base $c0)"
+else
+  oj=$(jsha "$T/s.json"); r0=$(rtsha "$T/s.json"); rc=$(wrun saw1)
+  if [ "$rc" = 1 ] && line_is "$T/saw1.out" "$JN2T" && pollline "$T/saw1.out" "journal timeout" 21 \
+    && [ "$(rtsha "$T/s.json")" = "$r0" ] && [ "$(whose "$T/s.json")" = "this run's" ] && [ ! -e "$T/saw1w.json" ]; then ok SAW1
+  else bad SAW1 "exit $rc; route keys $([ "$(rtsha "$T/s.json")" = "$r0" ] && echo untouched || echo written); journalSha256: $(jrel "$(wjs "$T/saw1w.json")" "$oj" "$(jsha "$T/s.json")"); stored journal: $(whose "$T/s.json")"; fi
+fi
+
+# ---- SAW2: no journal stored; the journal reads not-found three times after its put (slow but correct) -------------
+# Today: `REFUSING (JN2): the journal just put reads back as absent. ...` (RED).
+fresh; rm -f "$T/saw2w.json"
+q=$(SM_KEY=$J SM mark "$T/s.json" staging null 3 write "$F/expect.json")
+if [ -z "$SAWBASE" ] || [ "$q" != planted ]; then bad SAW2 "VOID: the plant did not take ($q; base $c0)"
+else
+  rc=$(wrun saw2)
+  if [ "$rc" = 0 ] && pollline "$T/saw2.out" "journal read back as written" 4 && [ "$(wjs "$T/saw2w.json")" = "$(jsha "$T/s.json")" ]; then ok SAW2
+  else bad SAW2 "exit $rc; the absent refusal printed: $(yn line_is "$T/saw2.out" "REFUSING (JN2): the journal just put reads back as absent. The route keys are untouched; nothing else written."); journalSha256: $(jrel "$(wjs "$T/saw2w.json")" - "$(jsha "$T/s.json")")"; fi
+fi
+
+# ---- SAW2b: as SAW1, but the old journal answers three reads only -------------------------------------------------
+# Today: passes on its single read with the old bytes; journalSha256 the OLD journal's, not the stored one's (RED).
+fresh; rm -f "$T/saw2bw.json"
+p=$(SM old-journal "$T/s.json" staging "$F/expect.json"); q=$(SM_KEY=$J SM mark "$T/s.json" staging stored 3 write "$F/expect.json")
+if [ -z "$SAWBASE" ] || [ "$p" != planted ] || [ "$q" != planted ]; then bad SAW2b "VOID: the plant did not take ($p; $q; base $c0)"
+else
+  oj=$(jsha "$T/s.json"); rc=$(wrun saw2b)
+  if [ "$rc" = 0 ] && pollline "$T/saw2b.out" "journal read back as written" 4 && [ "$(wjs "$T/saw2bw.json")" = "$(jsha "$T/s.json")" ]; then ok SAW2b
+  else bad SAW2b "exit $rc; journalSha256: $(jrel "$(wjs "$T/saw2bw.json")" "$oj" "$(jsha "$T/s.json")")"; fi
+fi
+
+# ---- SAW3, SAW3b: one SAMPLED written key reads its OLD value after its put: twice (3), or always (3b) -------------
+# Today: both refuse with `REFUSING: 11/12 ... (MISMATCH 1, ABSENT 0, READ-ERROR 0); failing sample position(s) <p3>; ...`
+# -- SAW3 RED (it asserts a pass). SAW3b asserts that same line AND the poll's timeout line, which does not exist before
+# the fix: today it reads "refusal line yes, poll line no". Each row's id is a literal ok/bad call (W8 declares them so).
+refusal3() { grep -qxE -- "REFUSING: $nm1/$n sampled written keys read back byte-identical \(MISMATCH 1, ABSENT 0, READ-ERROR 0\); failing sample position\(s\) $p3; their keys are in a local file, not printed: .+" "$1"; }
+saw3() { # saw3 <reads> <tag>: "ok" when the FIXED behaviour holds, else what was seen
+  fresh; local q rc
+  q=$( [ -n "$SAWBASE" ] && SM_KEY="$(wkey "$i3")" SM mark "$T/s.json" staging stored "$1" write "$F/expect.json")
+  if [ -z "$SAWBASE" ] || [ "$q" != planted ]; then echo "VOID: the plant did not take ($q; base $c0)"; return; fi
+  rc=$(wrun "$2")
+  if [ "$1" = 2 ]; then
+    if [ "$rc" = 0 ] && line_is "$T/$2.out" "sample: $n/$n written keys read back byte-identical" && pollline "$T/$2.out" "sample matched" 3; then echo ok
+    else echo "exit $rc; the MISMATCH 1 refusal at position $p3 printed: $(yn refusal3 "$T/$2.out")"; fi
+  elif [ "$rc" = 1 ] && refusal3 "$T/$2.out" && pollline "$T/$2.out" "sample timeout" 21; then echo ok
+  else echo "exit $rc; refusal line $(yn refusal3 "$T/$2.out"), poll line $(yn pollline "$T/$2.out" "sample timeout" 21)"; fi
+}
+v=$(saw3 2 saw3); if [ "$v" = ok ]; then ok SAW3; else bad SAW3 "$v"; fi
+v=$(saw3 -1 saw3b); if [ "$v" = ok ]; then ok SAW3b; else bad SAW3b "$v"; fi
+
+# ---- SAW4: one written key that neither the sample nor GR10m reads holds its OLD value for two reads after its put --
+# Today: the verify FAILs with `values: checked 70, match 69, MISMATCH 1, ABSENT 0` (RED).
+fresh; q=$( [ -n "$SAWBASE" ] && SM_KEY="$(wkey "$i4")" SM mark "$T/s.json" staging stored 2 write "$F/expect.json")
+if [ -z "$SAWBASE" ] || [ "$q" != planted ]; then bad SAW4 "VOID: the plant did not take ($q; base $c0)"
+else
+  rw=$(wrun saw4); rv=$(vrun "$T/saw4v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/saw4w.json" --expect-absent "$T/saw4d.json")
+  if [ "$rw" = 0 ] && [ "$rv" = 0 ] && $CMP "$T/saw4v.out" "values: checked 70, match 70, MISMATCH 0, ABSENT 0"; then ok SAW4
+  else bad SAW4 "writer $rw; verify $rv; $(grep -E '^values: checked ' "$T/saw4v.out" | head -1)"; fi   # verify prints TWO `values: ` lines (self-loops, then checked)
+fi
+
+# ---- SAW5: one deleted key still answers its OLD value for two reads after its delete --------------------------------
+# Today: the verify FAILs with `absence: checked 25, absent 24, PRESENT 1` (RED).
+fresh; q=$(SM_KEY="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).deletedKeys[0])' "$F/expect.json")" SM mark "$T/s.json" staging stored 2 write "$F/expect.json")
+if [ "$q" != planted ]; then bad SAW5 "VOID: the plant did not take ($q)"
+else
+  rw=$(wrun saw5); rv=$(vrun "$T/saw5v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/saw5w.json" --expect-absent "$T/saw5d.json")
+  if [ "$rw" = 0 ] && [ "$rv" = 0 ] && $CMP "$T/saw5v.out" "absence: checked 25, absent 25, PRESENT 0"; then ok SAW5
+  else bad SAW5 "writer $rw; verify $rv; $(grep -E '^absence: ' "$T/saw5v.out" | head -1)"; fi
+fi
+
+# ---- SAW6, SAW6b: after a PASS receipt, the seal's journal read answers an OLDER current journal: twice (6), always (6b)
+# Today: both `REFUSING (J7): ...` -- SAW6 RED (it asserts a seal). SAW6b asserts that same line AND the poll's timeout
+# line, which does not exist before the fix: today it reads "J7 line yes, poll line no".
+saw6() { # saw6 <reads> <tag>: "ok" when the FIXED behaviour holds, else what was seen
+  fresh; rm -f "$T/${2}r.json"; local rw rv q m6 m7 rc
+  rw=$(wrun "$2")
+  rv=$(vrun "$T/${2}v.out" --env staging --file "$F/new.tar.gz" --check-values "$T/${2}w.json" --expect-absent "$T/${2}d.json" --receipt "$T/${2}r.json")
+  if [ "$rw" != 0 ] || [ "$rv" != 0 ] || [ ! -f "$T/${2}r.json" ]; then echo "VOID: the run before the plant did not PASS (writer $rw, verify $rv)"; return; fi
+  q=$(SM_KEY=$J SM mark "$T/s.json" staging old-journal "$1" now "$F/expect.json")
+  if [ "$q" != planted ]; then echo "VOID: the plant did not take ($q)"; return; fi
+  m6=$(metasha "$T/s.json"); rc=$(run "$T/${2}s.out" "${SO[@]}" --receipt "$T/${2}r.json"); m7=$(metasha "$T/s.json")
+  if [ "$1" = 2 ]; then
+    if [ "$rc" = 0 ] && pollline "$T/${2}s.out" "seal journal matched" 3 && [ "$m7" != "$m6" ]; then echo ok
+    else echo "seal exit $rc; J7 line $(yn line_is "$T/${2}s.out" "$J7L"); meta $([ "$m7" = "$m6" ] && echo unchanged || echo sealed)"; fi
+  elif [ "$rc" = 1 ] && line_is "$T/${2}s.out" "$J7L" && pollline "$T/${2}s.out" "seal journal timeout" 21 && [ "$m7" = "$m6" ]; then echo ok
+  else echo "seal exit $rc; J7 line $(yn line_is "$T/${2}s.out" "$J7L"), poll line $(yn pollline "$T/${2}s.out" "seal journal timeout" 21); meta $([ "$m7" = "$m6" ] && echo unchanged || echo sealed)"; fi
+}
+v=$(saw6 2 saw6); if [ "$v" = ok ]; then ok SAW6; else bad SAW6 "$v"; fi
+v=$(saw6 -1 saw6b); if [ "$v" = ok ]; then ok SAW6b; else bad SAW6b "$v"; fi
 
 # ---- TMP1: the tools leave no temp dir behind; TMP1-ctl: the children really used the private temp -----------------
 seen=$(node -e 'process.stdout.write(require("os").tmpdir())')

@@ -83,6 +83,7 @@ namespace variant {
     constexpr bool HAS_IMU       = true;  // QMI8658 6-axis accel/gyro on the shared I2C bus
     constexpr bool TOUCH_WATCHDOG = false;      // the CST820 (CST816-compatible) has shown no wedge on the
                                                 // dual-core S3; the supervisor compiles here but stays off
+    constexpr bool WIFI_CREDS_ON_HOST = false;  // on-chip radio: the SDK's own store keeps the credentials (HostWifiCopy.h)
 
     // OTA + identity. SLUG names the per-SKU release asset (firmware-<SLUG>.bin / version-<SLUG>.txt).
     constexpr char SLUG[] = "s3-21";

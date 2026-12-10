@@ -42,6 +42,7 @@
 #                  missileer-photo  E7:94  Missileer photo     YKUSH port 1: any firmware
 #                  weatherscope     6E:64  Weatherscope bench  YKUSH port 2: any firmware
 #                  blipscope-bench  E2:08  Blipscope bench     YKUSH port 3: any firmware
+#                  p4-40            74:28  Blipscope 4-inch    own hub: P4 envs only, on the owner's go
 #                (the three YKUSH boards: the owner, 2026-11-22; a reservation first, every
 #                flash and switch logged). A board outside this table is never touched; the
 #                closed set refuses it.
@@ -67,7 +68,7 @@
 # script written to close a second-path defect is not a trade worth making.
 param(
     [Parameter(Mandatory=$true)][string]$PioEnv,
-    [Parameter(Mandatory=$true)][ValidateSet('missileer','missileer-photo','weatherscope','blipscope-bench')][string]$Board,
+    [Parameter(Mandatory=$true)][ValidateSet('missileer','missileer-photo','weatherscope','blipscope-bench','p4-40')][string]$Board,
     [Parameter(Mandatory=$true)][string]$Label,
     [Parameter(Mandatory=$true)][string]$By,
     [switch]$DanielApproved,
@@ -96,7 +97,19 @@ function Say($t) { Write-Host "[bench-flash] $t" }
 #
 # So the rules left are the closed -Board set and the reservation (0b, exit 6). A board outside
 # the table is never touched; the closed set refuses it at parameter binding, before this script
-# runs a line. -DanielApproved is accepted and ignored, so an older command line still runs.
+# runs a line. -DanielApproved is accepted and ignored for those three, so an older command line still runs;
+# the 4-inch (p4-40) requires it, below.
+# The 4-inch (p4-40, label 74:28; the owner, 2026-12-02): flashed on the owner's go, P4 envs only, and P4 envs
+# only on it. It is on its own hub, never on E2:08's YKUSH.
+if ($Board -eq 'p4-40' -and -not $DanielApproved) {
+    Say "REFUSING: the 4-inch is flashed on the owner's go."
+    Say "  Ask him, then re-run with -DanielApproved. (CLAUDE.md, Bench boards.)"
+    exit 4
+}
+if (($Board -eq 'p4-40') -ne ($PioEnv -like 'blipscope-p4-40*')) {
+    Say "REFUSING: P4 firmware goes only on the P4 board, and the P4 board takes only P4 envs."
+    exit 4
+}
 if ($RulesOnly) {
     Say "RULES OK: $Board may take $PioEnv (the owner's rule of 2026-11-22); a reservation is still required."
     exit 0

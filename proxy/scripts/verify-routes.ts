@@ -38,6 +38,7 @@ import { isGenuineSelfLoop, routeEndpoints } from "./routerule";
 import { fk1Refusal } from "./routes-fk1";
 import { MIRROR_KEY } from "./routes-guards";
 import { bulkGet as readBulk } from "./routes-kvread";
+import { pollLine, pollUntil } from "./routes-poll";
 import { sweepAtStart, tmpDir } from "./routes-tmp";
 import { q, sh } from "./shquote";
 
@@ -365,9 +366,22 @@ async function main() {
     console.log(`CONTROL (GR10a): the made-up key reads ${madeUp === null ? "null" : "NOT null"} (must be null)`);
     if (madeUp !== null) { console.error("REFUSING TO JUDGE: the read cannot see absence."); process.exit(2); }
   }
+  const kvEnv = args.env as string;
   if (wf) {
     const written = (wf.written ?? {}) as Record<string, string>;
-    const got = bulkGet(Object.keys(written), args.env, tmp);
+    // RAW3 (the read-after-write fix, 2026-12-08): in ROUNDS over the keys not yet equal to their value, up to the
+    // limit, because one read can answer an older copy. The `values:` line counts each key's LAST read. A read that
+    // throws is retried; if the last one threw, it is thrown, as before.
+    const got = new Map<string, string | null | undefined>();
+    let left = Object.keys(written);
+    const vp = pollUntil(() => {
+      const g = bulkGet(left, kvEnv, tmp);
+      for (const k of left) got.set(k, g.get(k));
+      left = left.filter((k) => !same(written[k] as string, got.get(k)));
+      return left.length;
+    }, (n) => n === 0);
+    console.log(pollLine("values", vp.ok ? "matched" : "timeout", vp));
+    if (!vp.ok && vp.error !== undefined) throw vp.error;
     let match = 0, absent = 0, mismatch = 0;
     for (const [k, v] of Object.entries(written)) {
       const g = got.get(k);
@@ -380,7 +394,18 @@ async function main() {
   }
   if (df) {
     const deleted = (df.deleted ?? []) as string[];
-    const got = bulkGet(deleted, args.env, tmp);
+    // RAW4 (the read-after-write fix, 2026-12-08): in ROUNDS over the keys still PRESENT, up to the limit -- a stale copy
+    // of a deleted key answers its old value. The `absence:` line counts each key's LAST read.
+    const got = new Map<string, string | null | undefined>();
+    let left = deleted;
+    const ap = pollUntil(() => {
+      const g = bulkGet(left, kvEnv, tmp);
+      for (const k of left) got.set(k, g.get(k));
+      left = left.filter((k) => { const v = got.get(k); return v !== null && v !== undefined; });
+      return left.length;
+    }, (n) => n === 0);
+    console.log(pollLine("absence", ap.ok ? "matched" : "timeout", ap));
+    if (!ap.ok && ap.error !== undefined) throw ap.error;
     let absent = 0;
     for (const k of deleted) { const g = got.get(k); if (g === null || g === undefined) absent++; else { presentBad++; bad.push(k); } }
     console.log(`absence: checked ${deleted.length}, absent ${absent}, PRESENT ${presentBad}`);

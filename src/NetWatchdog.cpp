@@ -1,5 +1,7 @@
 #include "NetWatchdog.h"
 #include "OtaUpdater.h"
+#include "DocBase.h"
+#include "HostWifiCopyEsp.h"
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -26,6 +28,18 @@ uint32_t g_lastTickMs = 0;
 // reason to make it adaptive and one more thing to be wrong.
 constexpr uint32_t TICK_MS = 5000;
 
+// REG-P4-NETWD X2: HELD on an image whose cloud base is a documentation address (RFC 5737). The 4-inch bench envs build
+// CLOUD_FEED_BASE = "https://192.0.2.1" (the Q-ID hold), so every request fails by design and the ladder would escalate
+// against an outage nobody can fix -- and on a P4 its radio-reset rung wiped the C6's config (2026-12-05). Decided at
+// COMPILE TIME, so an image built with a real base cannot carry the hold: the branch below is discarded and its string
+// is not in the image (proved on the ELF). -DBLIPSCOPE_NETWD_FORCE_ARMED is the bench control C2L, which arms the ladder
+// on a documentation base so the radio-reset rung can be watched firing.
+#if defined(FEATURE_CLOUD_FEED) && defined(CLOUD_FEED_BASE) && !defined(BLIPSCOPE_NETWD_FORCE_ARMED)
+constexpr bool kHeld = docbase::IsDocumentationBase(CLOUD_FEED_BASE);
+#else
+constexpr bool kHeld = false;
+#endif
+
 void ActReconnect()
 {
     // Cheapest rung: keep the radio and the driver up, drop the association and
@@ -49,6 +63,9 @@ void ActRadioReset()
     delay(500);
     WiFi.mode(WIFI_STA);
     delay(100);
+    // REG-P4-NETWD X1: on a P4 the re-init above emptied the C6's RAM-only config, so "saved credentials" would be
+    // none (ESP_ERR_WIFI_SSID). Hand the P4's own copy back first. Compiled out on every on-chip radio.
+    hostwifi::ReseedAfterReinit();
     WiFi.begin(); // saved credentials; never erases them
 }
 
@@ -67,6 +84,14 @@ void Begin()
         g_rebootedBy = Stage::Reboot;
         Serial.println("[netwd] this boot was armed by the REACHABILITY watchdog "
                        "(the network was unreachable for the full ladder)");
+    }
+
+    if constexpr (kHeld) {
+        // Said once per boot in place of the ladder, so a bench log that never shows a rung is a held ladder and not
+        // one that could not fire.
+        Serial.println("[netwd] held: the cloud base is a documentation address (RFC 5737); "
+                       "the ladder never escalates on this image");
+        return;
     }
 
     // THE LADDER IS PRINTED IN FULL, EVERY BOOT, WHETHER OR NOT IT EVER FIRES.
@@ -90,6 +115,7 @@ void Begin()
 
 void Tick()
 {
+    if constexpr (kHeld) return;   // X2: nothing to escalate against a documentation base
     const uint32_t now = millis();
     if (now - g_lastTickMs < TICK_MS) return;
     g_lastTickMs = now;

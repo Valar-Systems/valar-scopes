@@ -1053,6 +1053,7 @@ export const supportHtml = `<!DOCTYPE html>
     <p>Your device updates itself. New firmware is picked up and installed on its
        own, and each model only ever downloads the build made for it — there is
        nothing for you to do, and nothing to plug into a computer.</p>
+    <p>After an update or the nightly restart, the map can take up to about two hours to appear.</p>
     <p>Your current firmware version is shown on the config page. If you are
        reporting a problem, include it.</p>
   </section>

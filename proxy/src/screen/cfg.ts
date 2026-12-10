@@ -3,8 +3,8 @@
 // Both FAIL CLOSED.
 //
 //   cfg:screen-places   exactly "any" -> any; absent, unreadable or anything else -> "circle" (D7)
-//   cfg:screen-blocked  absent -> an empty list; a JSON array of 6-hex strings (either case) -> that list;
-//                       anything else, or a read that throws -> UNKNOWN, which refuses every call (C1)
+//   cfg:screen-blocked  a JSON array of 6-hex strings (either case) -> that list, and "[]" -> an empty one;
+//                       ABSENT, anything else, or a read that throws -> UNKNOWN, which refuses every call (C1, P-E2a)
 //
 // No value of either key is ever logged or counted (C1, P-E2f): the list is the set of aircraft whose owners asked to
 // be hidden.
@@ -22,7 +22,9 @@ export function parsePlaces(v: string | null): Places {
 }
 
 export function parseBlocked(v: string | null): Blocked {
-  if (v === null) return { ok: true, set: new Set() };
+  // ABSENT is not "nobody asked": a namespace that never got the key, or lost it, cannot say who asked to be hidden.
+  // An empty list is the owner's explicit "[]".
+  if (v === null) return { ok: false };
   let j: unknown;
   try {
     j = JSON.parse(v);

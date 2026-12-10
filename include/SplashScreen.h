@@ -175,7 +175,7 @@ inline void DrawSplash([[maybe_unused]] LGFX& tft, [[maybe_unused]] LGFX_Sprite&
     if constexpr (!variant::BANDED_RENDER) {
         if (fb.getBuffer() != nullptr) {
             paint(fb);
-            fb.pushSprite(0, 0);
+            board::Present(tft, fb, 0);   // REG-F5 S1: pushSprite everywhere but the 4-inch, which shows it 3x
         } else {
             paint(tft);
         }

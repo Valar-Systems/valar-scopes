@@ -1,0 +1,9 @@
+{
+ "what": "the radar clock, measured on stored /diag/fb frames by searching every pixel position, never read from the source; docs/wx-device.md, The neighbour step and the frame checker",
+ "frames": 42,
+ "x": 105,
+ "y": 210,
+ "w": 30,
+ "h": 8,
+ "colour": "0x0540"
+}
