@@ -1,0 +1,48 @@
+// blipscope-snapshot: the Worker around the one snapshot holder (snapshot build plan; config snapshot.wrangler.toml).
+//
+// It has no route and no workers.dev URL. The only ways in are a service binding from our own proxies (fetch) and its
+// own cron (scheduled), which keeps the holder's loop armed while a run is open and logs one line saying which state
+// it found, so "not fetching" always says why (closed run, no key, no URL) instead of being silence.
+//
+// The worker's fetch reaches only the MAIN holder. The B2 control holder (holder.ts, CONTROL_NAME) is addressed by
+// the main holder alone, during B2, so no caller can ever query or wake it.
+//
+// PLACEMENT (plan section 2): the holder is created with a locationHint on its first get(). A Durable Object never
+// moves, so a hint that lands in the wrong place is answered by a NEW name (world-eu-2, "weur"), never a retry.
+
+import { type HolderState, type SnapshotEnv, SnapshotHolderDO } from "./holder";
+
+export { SnapshotHolderDO };
+
+export const HOLDER_NAME = "world-eu-1";
+export const HOLDER_HINT: DurableObjectLocationHint = "eeur";
+
+function holder(env: SnapshotEnv) {
+  return env.HOLDER.get(env.HOLDER.idFromName(HOLDER_NAME), { locationHint: HOLDER_HINT });
+}
+
+export default {
+  async fetch(request: Request, env: SnapshotEnv): Promise<Response> {
+    return holder(env).fetch(request);
+  },
+
+  async scheduled(_controller: ScheduledController, env: SnapshotEnv): Promise<void> {
+    let state: HolderState | "error";
+    try {
+      state = await holder(env).ensure();
+    } catch {
+      state = "error";
+    }
+    // Presence as booleans only, never a value or a length: B1 reads key_present to confirm the owner's entry landed
+    // while the run is still closed (the state alone would say inert_run_closed either way).
+    console.log(
+      JSON.stringify({
+        evt: "snap_tick",
+        state,
+        run: env.SNAP_RUN === "1" || env.SNAP_RUN === "b2" ? env.SNAP_RUN : "closed",
+        key_present: Boolean(env.ADSBFI_SNAPSHOT_KEY),
+        url_present: Boolean(env.SNAP_URL),
+      }),
+    );
+  },
+} satisfies ExportedHandler<SnapshotEnv>;
