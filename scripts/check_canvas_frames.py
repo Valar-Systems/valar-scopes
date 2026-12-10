@@ -12,6 +12,8 @@ because the same functions draw on all of them:
       hidden buffer, so a screen drawn that way could be missing. Found by search, in three spellings: `tft.fill...(`, a paint handed the
       panel (`paint(tft)`), and the panel under another name (`auto& g = tft`), which a search for "tft." cannot see.
   F4  The canvas that is a panel buffer and the push task (BLIPSCOPE_PUSH_TASK) are two ways of owning the buffers: main.cpp refuses both.
+  F5  The screenshot page (/diag/fb) runs on another task, and on the 2.1 the next frame begins as soon as one is shown. So there it copies
+      the glass with board::CopyGlass, and BeginFrame moves the canvas only while it holds the same lock.
 
 Read: src/ and include/, without the probes, the benches and the hardware tests (NOT_PRODUCT). Comments are removed first.
 
@@ -98,7 +100,7 @@ def function_around(code, at):
 
 
 def rows(root):
-    bad = {"F1": [], "F2": [], "F3": [], "F4": []}
+    bad = {"F1": [], "F2": [], "F3": [], "F4": [], "F5": []}
     seen = {"present": 0, "direct": set()}
     files = dict(product_files(root))
     if "src/main.cpp" not in files or "include/Board.h" not in files:
@@ -145,6 +147,14 @@ def rows(root):
         raise Unreadable("board::Present is called nowhere")
     if not re.search(r"#if defined\(BLIPSCOPE_PUSH_TASK\) && defined\(BLIPSCOPE_VARIANT_S3_21\)\s*\n\s*#error", files["src/main.cpp"]):
         bad["F4"].append("src/main.cpp does not refuse the push task on the 2.1")
+    page = files.get("src/ConfigurationWebServer.cpp", "")
+    if not re.search(r"#elif defined\(BLIPSCOPE_VARIANT_S3_21\)(?:(?!#e)[\s\S])*?board::CopyGlass\(", page):
+        bad["F5"].append("src/ConfigurationWebServer.cpp: the 2.1's screenshot does not come from board::CopyGlass")
+    panel = files.get("src/board/board_s3_touch21.cpp", "")
+    for name, inside in (("BeginFrame", r"canvas\.setBuffer\("), ("CopyGlass", r"memcpy\(")):
+        m = re.search(r"board::" + name + r"\([^)]*\)\s*\{([\s\S]*?)\n\}", panel)
+        if not m or not re.search(r"xSemaphoreTake\(s_swing[\s\S]*" + inside + r"[\s\S]*xSemaphoreGive\(s_swing", m.group(1)):
+            bad["F5"].append(f"src/board/board_s3_touch21.cpp: {name} does not hold the lock around its work")
     return bad, seen
 
 
@@ -158,6 +168,8 @@ PLANTS = [
      "void drawStatus(LGFX& tft, LGFX_Sprite& fb, const String& msg)\n{\n    auto& screen = tft;\n", "F3"),
     ("the update bar direct on the 2.1 again", "src/OtaUpdater.cpp", " || defined(BLIPSCOPE_VARIANT_S3_21)\n    auto& g = fb;", "\n    auto& g = fb;", "F3"),
     ("both ways of owning the buffers", "src/main.cpp", "#if defined(BLIPSCOPE_PUSH_TASK) && defined(BLIPSCOPE_VARIANT_S3_21)", "#if 0", "F4"),
+    ("the screenshot copied the old way on the 2.1", "src/ConfigurationWebServer.cpp", "finished = board::CopyGlass(snap, total, kWaitBoundUs / 1000);", "finished = true;", "F5"),
+    ("the canvas moved without the lock", "src/board/board_s3_touch21.cpp", "    if (s_swing != nullptr) xSemaphoreTake(s_swing, portMAX_DELAY);   // at most one copy of a frame (CopyGlass)\n", "", "F5"),
 ]
 
 

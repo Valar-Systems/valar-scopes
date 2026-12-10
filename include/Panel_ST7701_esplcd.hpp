@@ -49,6 +49,7 @@ public:
   void display(uint_fast16_t x, uint_fast16_t y, uint_fast16_t w, uint_fast16_t h) override;
 
   uint8_t* FreeBuffer() const { return _fbs[_draw]; }   // the buffer not on the glass, once WaitFree() has returned
+  const uint8_t* ShownBuffer() const { return _fbs[_scan]; }   // the one Show() last put on the glass
   void Show();                                          // FreeBuffer() goes on the glass at the next frame wrap; returns at once
   void WaitFree();                                      // until it has, so the other buffer may be drawn into
 

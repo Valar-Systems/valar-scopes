@@ -162,6 +162,8 @@ void board::DisplayFlush(LGFX& tft)
 
 // The canvas is one of the panel's two buffers (REG-DRAW-21, include/Board.h). LGFX.h gives this variant that panel and no other.
 static Panel_ST7701_esplcd& Rgb(LGFX& tft) { return *static_cast<Panel_ST7701_esplcd*>(tft.getPanel()); }
+static Panel_ST7701_esplcd* s_glass = nullptr;   // for CopyGlass, which has no tft
+static SemaphoreHandle_t    s_swing = nullptr;   // held while the canvas moves to a buffer, and while the glass is copied
 
 void* board::AdoptCanvas(LGFX& tft, LGFX_Sprite& canvas)
 {
@@ -170,6 +172,8 @@ void* board::AdoptCanvas(LGFX& tft, LGFX_Sprite& canvas)
         Serial.println("[disp] the panel gave no buffers; no canvas");
         return nullptr;
     }
+    s_glass = &Rgb(tft);
+    s_swing = xSemaphoreCreateMutex();
     canvas.setBuffer(b, SCREEN_SIZE, SCREEN_SIZE, 16);
     return b;
 }
@@ -178,14 +182,25 @@ void board::BeginFrame(LGFX& tft, LGFX_Sprite& canvas)
 {
     if (canvas.getBuffer() == nullptr) return;
     Rgb(tft).WaitFree();
+    if (s_swing != nullptr) xSemaphoreTake(s_swing, portMAX_DELAY);   // at most one copy of a frame (CopyGlass)
     canvas.setBuffer(Rgb(tft).FreeBuffer(), SCREEN_SIZE, SCREEN_SIZE, 16);
+    if (s_swing != nullptr) xSemaphoreGive(s_swing);
 }
 
 void board::Present(LGFX& tft, LGFX_Sprite& frame, int)
 {
     if (frame.getBuffer() == nullptr) return;   // no canvas: whatever was drawn on the panel itself stays, not flipped away
-    // Until the next BeginFrame the canvas stays on the buffer being shown, so /diag/fb reads the picture on the glass.
     Rgb(tft).Show();
+}
+
+bool board::CopyGlass(uint8_t* out, size_t bytes, uint32_t waitMs)
+{
+    if (s_swing == nullptr || bytes != (size_t)SCREEN_SIZE * SCREEN_SIZE * 2) return false;
+    if (xSemaphoreTake(s_swing, pdMS_TO_TICKS(waitMs)) != pdTRUE) return false;
+    // The loop may finish and show the frame it is on: that is the other buffer. It cannot begin one in this buffer until the give.
+    memcpy(out, s_glass->ShownBuffer(), bytes);
+    xSemaphoreGive(s_swing);
+    return true;
 }
 
 #endif // BLIPSCOPE_VARIANT_S3_21

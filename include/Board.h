@@ -46,6 +46,9 @@ namespace board {
     void* AdoptCanvas(LGFX& tft, LGFX_Sprite& canvas);   // in place of createSprite; nullptr when the panel has no buffers
     void BeginFrame(LGFX& tft, LGFX_Sprite& canvas);
     void Present(LGFX& tft, LGFX_Sprite& frame, int bandY);
+    // The picture on the glass, whole, for the screenshot page, which runs on another task. BeginFrame waits while it is copied, so
+    // never hold it for anything but the copy. false: no canvas, or a wait longer than waitMs; `out` is then untouched.
+    bool CopyGlass(uint8_t* out, size_t bytes, uint32_t waitMs);
 #elif defined(BLIPSCOPE_VARIANT_P4_40)
     // REG-U U2: the UI frame shown UI_SCALE times larger on the panel (src/board/board_p4_40.cpp).
     inline void BeginFrame(LGFX&, LGFX_Sprite&) {}
