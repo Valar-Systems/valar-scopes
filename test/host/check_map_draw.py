@@ -18,7 +18,8 @@ step C's CD8 (registered 2026-11-12, "Step C: the wedge's green added to the map
   CB8b Q-MB9 (b): the three other drawers the names avoid are left as they are, and pinned. DrawRadarCircles and
        DrawScreenIndicator must still hold the exact expressions the names transcribe, AND every value MapPlaces.h uses
        (between its PINNED VALUES markers) must equal what those expressions give, derived here from the drawers' own
-       text: SCREEN_SIZE from include/variants/s3_128.h, RING_LABEL_OUTER_INSET from AircraftManager.cpp, and the
+       text: SCREEN_SIZE from include/variants/s3_128.h, RING_LABEL_OUTER_INSET from AircraftManager.cpp, the dots' row,
+       spacing and radii from include/ChromeBox.h (the one place DrawScreenIndicator takes them from), and the
        carousel's dot count from the Screen enum and InCarousel. A changed formula and a changed constant both fail.
   CD1  F8 for the map's files: MapCompose.h, MapPlaces.h, AirportBoxes.h, MapSweep.h and every draw region hold no
        Preferences, no
@@ -232,9 +233,12 @@ RINGS = ["constexpr int CENTRE = SCREEN_SIZE_DIV_2 - 1;",
          "const int px = CENTRE + (int)lroundf(labelR * cosf(a));",
          "const int py = CENTRE + (int)lroundf(labelR * sinf(a));",
          "backbuffer.drawString(p.c, px - (int)backbuffer.textWidth(p.c) / 2, py - 4);"]
-DOTS = ["constexpr int cx = SCREEN_SIZE_DIV_2;",
-        "const int y = SCREEN_SIZE - 16;",
-        "backbuffer.fillCircle(cx - (shown - 1) * 6 + slot * 12, y, active ? 3 : 2,"]
+DOTS = ["const int y = chromebox::DotsRowY(SCREEN_SIZE);",
+        "backbuffer.fillCircle(chromebox::DotX(shown, slot, SCREEN_SIZE), y, "
+        "active ? chromebox::DOT_R_ACTIVE : chromebox::DOT_R_IDLE,"]
+# The dots' numbers are stated once, in include/ChromeBox.h: its two formulas are pinned here and its constants are read.
+CHROME = ["constexpr int DotsRowY(int screenSize) { return screenSize - DOTS_ROW_FROM_BOTTOM; }",
+          "return screenSize / 2 - (shown - 1) * (DOT_PITCH / 2) + slot * DOT_PITCH;"]
 
 
 def one_int(pattern, text, rel):
@@ -255,6 +259,12 @@ def cb8b(root):
     for need in DOTS:
         if need not in dots:
             why.append(f"DrawScreenIndicator no longer holds `{need}`")
+    chrome = read(root, "include/ChromeBox.h")
+    for need in CHROME:
+        if need not in flat(chrome):
+            why.append(f"include/ChromeBox.h no longer holds `{need}`")
+    row, pitch, r_active, r_idle = (one_int(rf"constexpr int {k} = (\d+);", chrome, "include/ChromeBox.h") for k in
+                                    ("DOTS_ROW_FROM_BOTTOM", "DOT_PITCH", "DOT_R_ACTIVE", "DOT_R_IDLE"))
     size = one_int(r"constexpr int SCREEN_SIZE = (\d+);", read(root, "include/variants/s3_128.h"), "include/variants/s3_128.h")
     inset = one_int(r"static constexpr int RING_LABEL_OUTER_INSET = (\d+);", amcpp, "src/AircraftManager.cpp")
     amh = read(root, "src/AircraftManager.h")
@@ -266,12 +276,13 @@ def cb8b(root):
     outer = size // 2 - 1
     ring_px = [outer, (outer // 3) * 2, outer // 3]
     insets = [inset, 3, 3]
-    cx, y = size // 2, size - 16
-    xs = [cx - (shown - 1) * 6 + slot * 12 for slot in range(shown)]
+    y = size - row
+    xs = [size // 2 - (shown - 1) * (pitch // 2) + slot * pitch for slot in range(shown)]
     derived = {"kRingCentre": centre, "kRingLabelX": centre + 4,
                "kRingLabelY0": centre - ring_px[0] + insets[0], "kRingLabelY1": centre - ring_px[1] + insets[1],
                "kRingLabelY2": centre - ring_px[2] + insets[2], "kCardinalR": centre - 7,
-               "kDotsX0": xs[0] - 3, "kDotsY0": y - 3, "kDotsX1": xs[-1] + (2 if shown > 1 else 3), "kDotsY1": y + 3}
+               "kDotsX0": xs[0] - r_active, "kDotsY0": y - r_active,
+               "kDotsX1": xs[-1] + (r_idle if shown > 1 else r_active), "kDotsY1": y + r_active}
     places = read(root, "include/MapPlaces.h")
     a, b = places.find("// THE PINNED VALUES BEGIN"), places.find("// THE PINNED VALUES END")
     if a < 0 or b < a:

@@ -492,45 +492,6 @@ fi
 )
 note_block $? "radar badges inside the round edge: every position on the disc, every badge group (BadgePlace.h)"
 
-# No badge over another aircraft's badges, or under the screen's fixed boxes (BadgePlace.h's neighbour step, ChromeBox.h;
-# registration REG_BADGES). The full sweep, then that DrawRadar really goes through it: the wiring check on the tree, and
-# its two plants on copies. The sweep is the longest single test here, so its time is printed. Its sabotages (a sparse
-# sweep per plant): python -I test/host/sabotage_badge_neighbour.py
-echo
-echo "== radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h) =="
-(
-  fail=0
-if ! "$CXX" $FLAGS "$ROOT/test/host/test_badge_neighbour.cpp" -o "$OUT/test_badge_neighbour.exe" 2>"$OUT/build.log"; then
-  echo "FAIL: the badge-neighbour test did not compile"
-  cat "$OUT/build.log"
-  exit 2
-fi
-t0=$(date +%s)
-"$OUT/test_badge_neighbour.exe"
-rc=$?
-echo "  (the sweep took $(($(date +%s) - t0)) s)"
-if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
-  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
-  exit 2
-fi
-[ "$rc" -ne 0 ] && fail=1
-if [ -z "$PY" ]; then
-  echo "FAIL: no WORKING python found; the badge-neighbour wiring check cannot run."
-  fail=1
-else
-  rm -rf "$OUT/badge-wired-plants"   # this block's own copies, from the last run
-  "$PY" "$ROOT/scripts/check_badge_neighbour_wired.py" --root "$ROOT" --plants "$OUT/badge-wired-plants"
-  rc=$?
-  if [ "$rc" -ge 2 ]; then
-    echo "FAIL: the badge-neighbour wiring check could not read the tree (exit $rc). This is the RIG, not the code."
-    exit 2
-  fi
-  [ "$rc" -ne 0 ] && fail=1
-fi
-  exit "$fail"
-)
-note_block $? "radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h)"
-
 echo
 echo "== long press to toggle zoom: ring start, threshold, rejoin, consumed release (LongPressPolicy.h) =="
 (
@@ -1212,6 +1173,45 @@ fi
   exit "$fail"
 )
 note_block $? "follow privacy (spec 17)"
+
+# No badge over another aircraft's badges, or under the screen's fixed boxes (BadgePlace.h's neighbour step, ChromeBox.h;
+# registration REG_BADGES). The full sweep, then that DrawRadar really goes through it: the wiring check on the tree, and
+# its two plants on copies. The sweep is the longest single test here, so its time is printed. Its sabotages (a sparse
+# sweep per plant): python -I test/host/sabotage_badge_neighbour.py
+echo
+echo "== radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_badge_neighbour.cpp" -o "$OUT/test_badge_neighbour.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-neighbour test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+t0=$(date +%s)
+"$OUT/test_badge_neighbour.exe"
+rc=$?
+echo "  (the sweep took $(($(date +%s) - t0)) s)"
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the badge-neighbour wiring check cannot run."
+  fail=1
+else
+  rm -rf "$OUT/badge-wired-plants"   # this block's own copies, from the last run
+  "$PY" "$ROOT/scripts/check_badge_neighbour_wired.py" --root "$ROOT" --plants "$OUT/badge-wired-plants"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the badge-neighbour wiring check could not read the tree (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h)"
 
 echo
 echo "== touch reads: every edition through ReadTouch; the Reset row at x1/x2/x3 (REG-P4-TOUCHSCALE) =="
