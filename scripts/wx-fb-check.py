@@ -5,10 +5,12 @@ frames of the radar, with the weather layer on (WD5e) or off (WD5f's marker clau
     python -I scripts/wx-fb-check.py --off [--drop-untrustworthy] <frame.raw> [...]         layer off: WD5f, R5
     python -I scripts/wx-fb-check.py --selftest                                             synthetic cases below
     python -I scripts/wx-fb-check.py --parity <badge_place_dump exe>    the BadgePlace.h port against the C++ itself
+    python -I scripts/wx-fb-check.py --glyphs      the glyph fixture against platformio.ini's LovyanGFX and its font
     raw = the /diag/fb body: RGB565, big-endian, 240 x 240
 
 Exit: 0 PASS, 1 FAIL, 2 UNTRUSTWORTHY (a frame's rings are not where the source draws them: a torn or mid-draw
-frame, or the wrong geometry), 3 BLIND (no frame put the thing being checked where it can be seen), 4 rig.
+frame, or the wrong geometry), 3 BLIND (no frame put the thing being checked where it can be seen), 4 rig,
+5 the weather checks PASS but KR-KO (below) is FAIL: a tag over the clock or the page dots, never a weather failure.
 --drop-untrustworthy (for captures taken before #480's finished-frame /diag/fb): an UNTRUSTWORTHY frame is dropped,
 counted and reported, and the rest are graded together; with none left the verdict is UNTRUSTWORTHY.
 
@@ -51,6 +53,12 @@ TWO THINGS THE RADAR DRAWS ON PURPOSE, set apart as ruled (2026-10-30; docs/wx-d
       ported below and held to the C++ by --parity; any badge set, since a frame does not say which one a contact
       carries). By geometry, never by colour: any other 0xF81F outside the mask, a real lit magenta cell included, is
       still an exception.
+      A TAG THE NEIGHBOUR STEP MOVED is READ, not predicted (docs/wx-device.md, "The neighbour step and the frame
+      checker"): a box one tag can be moved to (K1..K13 of PlaceAvoiding's table, where it fits the disc) counts when
+      all of NEAR, HIGH or FAST is there and no other highlight-coloured pixel, circles and the wedge apart. Where the
+      firmware SHOULD have put it cannot be worked out from a frame: that depends on the other aircraft's labels and
+      addresses. test/host/test_badge_neighbour.cpp grades that. A moved tag partly covered by something drawn later is
+      not read, so it FAILS, and the frame says so.
   THE SCREEN DOTS (DrawScreenIndicator) sit at fixed positions inside the disc. A pixel inside a dot's fill_circle
       raster, while the whole raster shows that dot's colour, is no weather test's business, and a marker that lies
       wholly in such dots is not a marker. A pixel of the same colour outside a raster is never set apart.
@@ -58,6 +66,13 @@ TWO THINGS THE RADAR DRAWS ON PURPOSE, set apart as ruled (2026-10-30; docs/wx-d
       a label colour (a later contact's label stroke, drawn over this one's outline), the marker is COUNTED APART and
       listed, never failed and never passed silently. THE COST, accepted and named: a real weather pixel in one of
       those label greens beside a dart is not seen as one.
+
+KR-KO, THE KEEP-OUT ON A REAL FRAME, its own verdict beside the others: on a trustworthy frame whose clock can be read
+at the place it was MEASURED (test/host/fixtures/wx_clock.json), no tag ink lies over the clock or the page dots. A
+highlight's own circle may (the aircraft's, not a tag), and a pixel inside the wedge is the sweep's. A red is a defect,
+or a refusal if other badges crowd that spot (the step leaves a tag where it is when no place is free). EXERCISED counts
+the circles whose lowest tag, left where PlaceAll puts it, would show ink there whatever its word and whatever else the
+contact wears; a pass with none of them says nothing about the keep-out.
 """
 import glob
 import json
@@ -77,7 +92,37 @@ DOT_FIXTURE = os.path.join(ROOT, "test", "host", "fixtures", "wx_screen_dots.jso
 
 def fixture_dots():
     d = json.load(open(DOT_FIXTURE, encoding="utf-8"))
-    return [(e["x"], e["y"], e["r"], int(e["colour"], 16)) for e in d["dots"]]
+    try:
+        return [(e["x"], e["y"], e["r"], int(e["colour"], 16)) for e in d["dots"]]
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"{os.path.basename(DOT_FIXTURE)}: {type(e).__name__} {e}")
+
+
+# The glcd glyphs this script draws and reads, and the radar's clock as measured on stored frames. Both are loaded with
+# the source, before anything is graded: a capture is often graded in a tree that has never been built, so no .pio.
+GLYPH_FIXTURE = os.path.join(ROOT, "test", "host", "fixtures", "glcd_glyphs.json")
+CLOCK_FIXTURE = os.path.join(ROOT, "test", "host", "fixtures", "wx_clock.json")
+GLYPHS_NEEDED = "0123456789:NEARHIGHFASTp"   # the clock, the highlight's tags, and the selftest's label
+
+
+def fixture_glyphs():
+    """({character: its five column bytes, bit 0 the top row}, the LovyanGFX version they are from)."""
+    d = json.load(open(GLYPH_FIXTURE, encoding="utf-8"))
+    try:
+        g = {ch: [int(v, 16) for v in d["glyphs"][ch]] for ch in GLYPHS_NEEDED}
+        if any(len(cols) != 5 for cols in g.values()): raise ValueError("a glyph is not five columns")
+        return g, d["lovyangfx"]
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"{os.path.basename(GLYPH_FIXTURE)}: {type(e).__name__} {e}")
+
+
+def fixture_clock():
+    """(the clock's box, its ink), measured."""
+    d = json.load(open(CLOCK_FIXTURE, encoding="utf-8"))
+    try:
+        return (d["x"], d["y"], d["x"] + d["w"], d["y"] + d["h"]), int(d["colour"], 16)
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"{os.path.basename(CLOCK_FIXTURE)}: {type(e).__name__} {e}")
 
 
 def read(rel):
@@ -167,6 +212,23 @@ def bp_place_all(groups, ax, c, r, inset):
     return (True, 0, 0), "fallback"
 
 
+# The neighbour step's candidates (badgeplace::Candidate; K0 is PlaceAll's own answer), ported for ONE use: the places a
+# MOVED tag can be read at (moved_places). --parity holds the table, the placement and the disc test to the C++. Which
+# candidate the firmware takes is not ported: a frame cannot say.
+BP_FLIP = (False, False, False, True, True, True, False, False, True, True, False, False, True, True)
+BP_ROWS = (0, -1, 1, 0, -1, 1, -2, 2, -2, 2, -3, 3, -3, 3)
+
+
+def bp_candidate(p0, k, step):
+    """badgeplace::Candidate: PlaceAll's answer p0, flipped if the table says so, BP_ROWS[k] rows of `step` down."""
+    return (p0[0] != BP_FLIP[k], p0[1], p0[2] + BP_ROWS[k] * step)
+
+
+def bp_all_fit(p, groups, ax, c, r, inset):
+    """Every group placed by p is inside the disc: PlaceAvoiding takes no candidate past K0 without it."""
+    return all(bp_fits(bp_apply(p, g, ax), c, r, inset) for g in groups)
+
+
 def hl_configs(h):
     """Every badge set a highlighted contact can carry: 1-3 tags on the left, times the right group (no special tag or
     one of each special width, with or without NEW)."""
@@ -180,8 +242,13 @@ def hl_groups(x, y, n, sw, claim, h):
     groups = []
     if sw or claim:
         groups.append((x + 11, y - 3 if sw else y + 6, x + 11 + (sw if sw > nw else nw), (y + 6 if claim else y - 3) + fh))
-    groups.append((x - h["tagsW"] - 9, y - 4 - 9 * (n - 1), x - 9, y - 4 + fh))
+    groups.append((x - h["tagsW"] - 9, y - 4 - h["row"] * (n - 1), x - 9, y - 4 + fh))
     return groups
+
+
+def row_box(q, i, h):
+    """Tag row i's own box beside an aircraft at q, before any placement (row 0 is the lowest)."""
+    return (q[0] - h["tagsW"] - 9, q[1] - 4 - h["row"] * i, q[0] - 9, q[1] - 4 - h["row"] * i + h["fh"])
 
 
 def tag_boxes(q, src):
@@ -194,6 +261,22 @@ def tag_boxes(q, src):
         p, _ = bp_place_all(gs, q[0], h["c"], h["rad"], h["inset"])
         out.add(bp_apply(p, gs[-1], q[0]))
     return sorted(out)
+
+
+def moved_places(q, src):
+    """Every box ONE tag of a highlight centred at q can be moved to: each tag row of each config, at each of K1..K13
+    that fits the disc there. A box tag_boxes already covers whole is left out: that tag is where it always was."""
+    h = src["hl"]
+    home, out = tag_boxes(q, src), set()
+    for n, sw, claim in hl_configs(h):
+        gs = hl_groups(q[0], q[1], n, sw, claim, h)
+        p0, _ = bp_place_all(gs, q[0], h["c"], h["rad"], h["inset"])
+        for k in range(1, len(BP_ROWS)):
+            p = bp_candidate(p0, k, h["row"])
+            if bp_all_fit(p, gs, q[0], h["c"], h["rad"], h["inset"]):
+                out |= {bp_apply(p, row_box(q, i, h), q[0]) for i in range(n)}
+    return sorted(b for b in out if not any(o[0] <= b[0] and b[2] <= o[2] and o[1] <= b[1] and b[3] <= o[3]
+                                            for o in home))
 
 
 def parity(exe, src):
@@ -220,6 +303,62 @@ def parity(exe, src):
     diffs = [(lines[i + 1], kinds[i], a, b) for i, (a, b) in enumerate(zip(mine, theirs)) if a != b]
     diff = len(diffs) + abs(len(mine) - len(theirs))
     return len(mine), diff, paths, int(m.group(1)) if m else -1, diffs
+
+
+def dump_lines(exe, mode, lines):
+    """The dump's answer to `lines` in `mode`: (its lines, the case count it echoes)."""
+    r = subprocess.run([exe, mode], input="\n".join(lines) + "\n", capture_output=True, text=True)
+    if r.returncode != 0:
+        raise OSError(f"the dump exited {r.returncode} ({mode}): {r.stderr[-300:]}")
+    theirs = r.stdout.splitlines()
+    m = re.fullmatch(r"DUMP (\d+)", theirs.pop() if theirs else "")
+    return theirs, int(m.group(1)) if m else -1
+
+
+def parity_candidates(exe, src):
+    """--parity's second half: every third x and y, in every config, all 13 candidates through the port and through
+    badgeplace::Candidate and Fits themselves: the placement, whether every group fits, and the boxes, whole line by
+    whole line. -> (cases, differences, cases where some candidate does not fit, the dump's echo)."""
+    h = src["hl"]
+    lines, mine, unfit = [f"{h['c']:g} {h['rad']:g} {h['inset']} {h['row']}"], [], 0
+    for y in range(0, H, 3):
+        for x in range(0, W, 3):
+            for n, sw, claim in hl_configs(h):
+                gs = hl_groups(x, y, n, sw, claim, h)
+                p0, _ = bp_place_all(gs, x, h["c"], h["rad"], h["inset"])
+                lines.append(f"{x} {len(gs)} " + " ".join(str(v) for g in gs for v in g))
+                parts, all_fit = [], True
+                for k in range(1, len(BP_ROWS)):
+                    p = bp_candidate(p0, k, h["row"])
+                    fit = bp_all_fit(p, gs, x, h["c"], h["rad"], h["inset"])
+                    all_fit = all_fit and fit
+                    parts.append(f"{int(p[0])} {p[1]} {p[2]} {int(fit)} "
+                                 + " ".join(str(v) for g in gs for v in bp_apply(p, g, x)))
+                unfit += not all_fit
+                mine.append(" ".join(parts))
+    theirs, dumped = dump_lines(exe, "--candidates", lines)
+    diff = sum(a != b for a, b in zip(mine, theirs)) + abs(len(mine) - len(theirs))
+    return len(mine), diff, unfit, dumped
+
+
+def parity_scenes(exe, src):
+    """The selftest's scenes (SCENES): what each contact's badges do there is ResolveAll's answer, not the selftest's.
+    -> (scenes, [(name, the port's line, the C++'s line) where they differ], the dump's echo)."""
+    h = src["hl"]
+    lines, mine = [f"{h['c']:g} {h['rad']:g} {h['inset']} {h['row']} {h['hold']}"], []
+    fixed = [src["clock"][0], src["dots_rect"]]
+    for name, contacts in SCENES.items():
+        row, want = [f"{len(fixed)} {len(contacts)} " + " ".join(str(v) for r in fixed for v in r)], []
+        for key, (q, tags, k) in enumerate(contacts):
+            g = hl_groups(q[0], q[1], len(tags), 0, False, h)
+            p = scene_placement(q, tags, k, h)
+            row.append(f"{key} {q[0]} 1 " + " ".join(str(v) for v in g[0]) + " 0 1")   # no label, at home last frame
+            want.append(f"{k} 0 {int(p[0])} {p[1]} {p[2]} " + " ".join(str(v) for v in bp_apply(p, g[0], q[0])))
+        lines.append(" ".join(row))
+        mine.append(" ".join(want))
+    theirs, dumped = dump_lines(exe, "--scenes", lines)
+    theirs += ["(nothing)"] * (len(mine) - len(theirs))
+    return len(mine), [(n, a, b) for n, a, b in zip(SCENES, mine, theirs) if a != b], dumped
 
 
 def load_source():
@@ -304,27 +443,43 @@ def load_source():
         wedge_only[L] = (lit | greens) - weather[L] - marker - labels - ring_cols - {beam_c, head_c, 0}
     # The NEAR/HIGH/FAST highlight (DrawRadar): its colour and geometry, asserted, so (1) sets it apart by shape. Its tags
     # are placed by include/BadgePlace.h with the special tag and NEW, the two groups as one (#883, REG-BADGE-128): every
-    # line that builds a group or places a tag is asserted here, so hl_groups builds exactly what DrawRadar builds.
+    # line that builds a group or places a tag is asserted here, so hl_groups builds exactly what DrawRadar builds. Since
+    # the neighbour step the groups are built in DrawRadar's pre-pass, placed for the whole frame by ResolveAll, and
+    # drawn from its answers (gBadgeAt).
     hlm = re.search(r"const uint32_t HL = lgfx::color888\((\d+), (\d+), (\d+)\);", am)
     assert hlm, "the highlight's colour changed: re-derive"
     names = []
     for name, icao in (("NEAR", "nearestIcao"), ("HIGH", "highestIcao"), ("FAST", "fastestIcao")):
-        s = f'if (icao == {icao}) tags[n++] = "{name}";'
+        s = f'if (e.first == {icao}) rc.tags[rc.n++] = "{name}";'
         assert s in am, f"the highlight's tags changed ({s}): re-derive"
         names.append(name)
     for s in ("backbuffer.drawCircle(x, y, 7, HL);",
-              "fh = (int)backbuffer.fontHeight();",
-              "if (special) specialW = (int)backbuffer.textWidth(SpecialAircraft::Tag(sc));",
-              'if (claimFlag) newW = (int)backbuffer.textWidth("NEW");',
-              "groups[ng++] = badgeplace::Box{ x + 11, special ? y - 3 : y + 6,",
-              "x + 11 + (specialW > newW ? specialW : newW), (claimFlag ? y + 6 : y - 3) + fh };",
-              "groups[ng++] = badgeplace::Box{ x - tagsW - 9, y - 4 - 9 * (n - 1), x - 9, y - 4 + fh };",
-              "at = badgeplace::PlaceAll(groups, ng, x, discC, discR, discInset);",
+              "rc.fh = (int)backbuffer.fontHeight();",
+              "if (special) rc.specialW = (int)backbuffer.textWidth(SpecialAircraft::Tag(rc.sc));",
+              'if (rc.claimFlag) rc.newW = (int)backbuffer.textWidth("NEW");',
+              "const int tw = (int)backbuffer.textWidth(rc.tags[i]);",
+              "c.groups[c.n++] = badgeplace::Box{ x + 11, special ? y - 3 : y + 6,",
+              "x + 11 + (rc.specialW > rc.newW ? rc.specialW : rc.newW),",
+              "(rc.claimFlag ? y + 6 : y - 3) + rc.fh };",
+              "c.groups[c.n++] = badgeplace::Box{ x - tagsW - 9, y - 4 - BADGE_ROW_PX * (rc.n - 1), x - 9,",
+              "y - 4 + rc.fh };",
+              "badgeplace::ResolveAll(gBadgeContacts.data(), (int)nc, fixed, nFixed, discC, discR, discInset, BADGE_ROW_PX,",
+              "const badgeplace::Placement at = gBadgeAt[ci].p;",
+              "const int tw = rc.tagW[i];",
               "const float discC = (float)(SCREEN_SIZE / 2), discR = (float)SCREEN_SIZE * 0.5f;",
               "const int discInset = discgeom::DISC_TEXT_INSET_PX / 2;",
-              "at, badgeplace::Box{ x - tw - 9, y - 4 - 9 * i, x - 9, y - 4 - 9 * i + fh }, x);",
+              "at, badgeplace::Box{ x - tw - 9, y - 4 - BADGE_ROW_PX * i, x - 9, y - 4 - BADGE_ROW_PX * i + fh }, x);",
               "badge(tags[i], b.x0, b.y0, HL);"):
         assert s in am, f"the highlight's geometry changed ({s}): re-derive"
+    # The stack's pitch and the step's are one constant; the step starts from PlaceAll's answer and takes no other
+    # candidate that leaves the disc.
+    row_px = int(re.search(r"constexpr int BADGE_ROW_PX = (\d+);", am).group(1))
+    hold_px = int(re.search(r"constexpr int BADGE_HOLD_PX = (\d+);", am).group(1))
+    bph = read("include/BadgePlace.h")
+    for s in ("const Placement p0 = PlaceAll(groups, n, ax, c, r, inset);",
+              "for (int i = 0; i < n && fits; ++i) fits = Fits(Apply(q, groups[i], ax), c, r, inset);"):
+        assert s in bph, f"PlaceAvoiding changed ({s}): re-derive"
+    assert len({len(s) for s in names}) == 1, "the highlight's tags are not all one width: row_box must follow"
     inset = int(re.search(r"constexpr int DISC_TEXT_INSET_PX = (\d+);", read("include/DiscGeometry.h")).group(1))
     sa = read("src/SpecialAircraft.cpp")
     t = sa.index("const char* Tag(Class c)")
@@ -333,7 +488,8 @@ def load_source():
     # The tags are glcd at size 1, 6 x 8 px a glyph (fh and textWidth measure that font); the disc is DrawRadar's own,
     # (float)(SCREEN_SIZE / 2) and SCREEN_SIZE * 0.5f, the inset DISC_TEXT_INSET_PX / 2.
     hl = {"colour": s565(*map(int, hlm.groups())), "r": 7, "c": float(W // 2), "rad": W * 0.5, "inset": inset // 2,
-          "fh": 8, "tagsW": max(6 * len(n) for n in names), "newW": 6 * len("NEW"),
+          "fh": 8, "tagsW": max(6 * len(n) for n in names), "newW": 6 * len("NEW"), "row": row_px, "hold": hold_px,
+          "words": names,
           "right": sorted({6 * len(s) for s in specials})}
     # The screen dots (DrawScreenIndicator): one per screen a swipe reaches, Radar's (slot 0 here) the active one.
     hdr = read("src/AircraftManager.h")
@@ -348,19 +504,37 @@ def load_source():
     in_carousel = [n for n in screens if n != "Follow"]
     d = am.index("void AircraftManager::DrawScreenIndicator(")
     body = am[d:am.index("\n}", d)]
-    for s in ("constexpr int cx = SCREEN_SIZE_DIV_2;", "const int y = SCREEN_SIZE - 16;",
+    for s in ("const int y = chromebox::DotsRowY(SCREEN_SIZE);",
               "const int shown = CarouselCount();", "if (!InCarousel((Screen)i))",
-              "backbuffer.fillCircle(cx - (shown - 1) * 6 + slot * 12, y, active ? 3 : 2,"):
+              "backbuffer.fillCircle(chromebox::DotX(shown, slot, SCREEN_SIZE), y,",
+              "active ? chromebox::DOT_R_ACTIVE : chromebox::DOT_R_IDLE,"):
         assert s in body, f"DrawScreenIndicator changed ({s}): re-derive"
+    # Where the dots sit is ChromeBox.h's: its numbers are read, the two formulas asserted.
+    cb = read("include/ChromeBox.h")
+    num = lambda name: int(re.search(rf"constexpr int {name} = (\d+);", cb).group(1))
+    for s in ("constexpr int DotsRowY(int screenSize) { return screenSize - DOTS_ROW_FROM_BOTTOM; }",
+              "return screenSize / 2 - (shown - 1) * (DOT_PITCH / 2) + slot * DOT_PITCH;"):
+        assert s in cb, f"ChromeBox.h's dots changed ({s}): re-derive"
+    row, pitch, r_on, r_off = (num(n) for n in ("DOTS_ROW_FROM_BOTTOM", "DOT_PITCH", "DOT_R_ACTIVE", "DOT_R_IDLE"))
     dc = re.search(r"active \? lgfx::color888\((\d+), (\d+), (\d+)\) : lgfx::color888\((\d+), (\d+), (\d+)\)\);", body)
     assert dc, "the screen dots' colours changed: re-derive"
     on_c, off_c = s565(*map(int, dc.groups()[:3])), s565(*map(int, dc.groups()[3:]))
     shown, dots = len(in_carousel), []
     for i, name in enumerate(screens):
         if name not in in_carousel: continue
-        x = W // 2 - (shown - 1) * 6 + len(dots) * 12
-        dots.append((x, H - 16, 3, on_c) if name == "Radar" else (x, H - 16, 2, off_c))
-    return {"centre": centre, "rings": rings, "weather": weather, "marker": marker, "label": labels,
+        x = W // 2 - (shown - 1) * (pitch // 2) + len(dots) * pitch
+        dots.append((x, H - row, r_on, on_c) if name == "Radar" else (x, H - row, r_off, off_c))
+    # KR-KO's two boxes are the MEASURED ones, never ChromeBox.h's: a row that moved in both the draw and the keep-out
+    # must not move the check with it. The ink is the source's, and the fixture must agree with it.
+    d = am.index("void AircraftManager::DrawClock(")
+    ink = re.search(r"uint32_t ink = lgfx::color888\((\d+), (\d+), (\d+)\);", am[d:am.index("\n}", d)])
+    clock = fixture_clock()
+    assert ink and s565(*map(int, ink.groups())) == clock[1], "DrawClock's ink is not the measured clock's: re-measure"
+    md = fixture_dots()
+    dots_rect = (min(x - r for x, _, r, _ in md), min(y - r for _, y, r, _ in md),
+                 max(x + r for x, _, r, _ in md) + 1, max(y + r for _, y, r, _ in md) + 1)
+    fixture_glyphs()   # read here, so a missing or cut-short fixture stops the run before any frame is graded
+    return {"clock": clock, "dots_rect": dots_rect, "centre": centre, "rings": rings, "weather": weather, "marker": marker, "label": labels,
             "tail": tail, "peak": peak, "beam": beam_c, "head": head_c, "wedge_only": wedge_only,
             "base": base, "pct": pct, "c1pct": c1pct, "hl": hl, "dots": dots}
 
@@ -571,6 +745,123 @@ def in_highlight(p, centres, src):
                any(b[0] <= p[0] < b[2] and b[1] <= p[1] < b[3] for b in tag_boxes(q, src)) for q in centres)
 
 
+def circle_centres(f, src):
+    """{centre: its drawCircle raster}, ONE centre a drawn highlight circle. highlight_centres also returns the true
+    centre's neighbours, and a tag 1 px out of place would be a moved place of one of those. So each is scored by how
+    much of its OWN raster shows the colour, and kept only when it beats every returned neighbour: the clock drawn over
+    part of a circle does not change the winner. Two circles exactly 1 px apart tie, and neither is kept."""
+    hc, got = src["hl"]["colour"], {}
+    for q in highlight_centres(f, src):
+        s = set(); draw_circle(s, q[0], q[1], src["hl"]["r"])
+        got[q] = (sum(at(f, *p) == hc for p in s), s)
+    return {q: s for q, (v, s) in got.items()
+            if all(v > got[o][0] for o in neighbours({q}) if o in got)}
+
+
+def tag_ink(word, b):
+    """The pixels of `word` drawn in box b."""
+    return {(b[0] + 6 * k + gx, b[1] + gy) for k, ch in enumerate(word) for gx, gy in glcd_glyph(ch)}
+
+
+def box_pixels(b):
+    return {(x, y) for y in range(b[1], b[3]) for x in range(b[0], b[2])}
+
+
+def moved_tags(f, src, in_mask=None):
+    """The tags the neighbour step moved, READ in frame f: (word, box) where a moved place of one of the frame's circles
+    holds the whole word in the highlight's colour, and no other pixel of it but a circle's or (layer on) the wedge's."""
+    hc, cs = src["hl"]["colour"], circle_centres(f, src)
+    circles = set().union(*cs.values())
+    out = []
+    for b in sorted({b for q in cs for b in moved_places(q, src)}):
+        lit = {p for p in box_pixels(b) if at(f, *p) == hc}
+        for word in src["hl"]["words"]:
+            ink = tag_ink(word, b)
+            if ink <= lit and all(p in circles or (in_mask is not None and in_mask(*p)) for p in lit - ink):
+                out.append((word, b))
+    return out
+
+
+def in_moved(p, moved):
+    return any(b[0] <= p[0] < b[2] and b[1] <= p[1] < b[3] for _, b in moved)
+
+
+def partly_covered(f, src, lost):
+    """Why `lost` (highlight-coloured ring pixels nothing accounts for) may be there: the moved place holding one of them
+    where the most of a tag shows, when that is at least half. A reason for the reader, never a verdict."""
+    hc, best = src["hl"]["colour"], None
+    for b in sorted({b for q in circle_centres(f, src) for b in moved_places(q, src)}):
+        if not any(b[0] <= x < b[2] and b[1] <= y < b[3] for x, y in lost): continue
+        for word in src["hl"]["words"]:
+            ink = tag_ink(word, b)
+            k = sum(at(f, *p) == hc for p in ink)
+            if 2 * k >= len(ink) and (best is None or k / len(ink) > best[0]):
+                best = (k / len(ink), f"moved tag partly covered? {k}/{len(ink)} glyph px of {word} at "
+                                      f"x {b[0]}-{b[2] - 1}, y {b[1]}-{b[3] - 1}")
+    return best[1] if best else None
+
+
+def clock_shown(f, src):
+    """The clock is in the frame: a whole HH:MM, in its ink, at the measured place."""
+    (x0, y0, _, _), ink = src["clock"]
+    glyph = {frozenset(glcd_glyph(ch)): ch for ch in "0123456789:"}
+    t = [glyph.get(frozenset((x, y) for y in range(8) for x in range(6) if at(f, x0 + 6 * k + x, y0 + y) == ink))
+         for k in range(5)]
+    return None not in t and t[2] == ":" and ":" not in t[:2] + t[3:] and \
+        int(t[0] + t[1]) < 24 and int(t[3] + t[4]) < 60
+
+
+def chrome_frame(f, src, in_mask=None):
+    """KR-KO on one frame: None without the clock, else {clock, dots: tag-ink pixels over each; circles; exercised}."""
+    if not clock_shown(f, src): return None
+    h, cs = src["hl"], circle_centres(f, src)
+    circles = set().union(*cs.values())
+    masked = lambda p: in_mask is not None and in_mask(*p)
+    rects = {"clock": box_pixels(src["clock"][0]), "dots": box_pixels(src["dots_rect"])}
+    res = {k: sum(at(f, *p) == h["colour"] and p not in circles and not masked(p) for p in px) for k, px in rects.items()}
+    # Where tag ink over them would SHOW: the clock's digits and the dots are drawn after the tags.
+    (_, ink), ex = src["clock"], 0
+    open_px = {p for p in (rects["clock"] | rects["dots"]) - dot_pixels(f, src) if at(f, *p) != ink and not masked(p)}
+    for q in cs:
+        # A frame does not say what tags a contact has. Row 0 is always drawn, so the step had to act on this one only if
+        # row 0 at PlaceAll's own place would show ink there whatever its word and whatever else the contact carries.
+        ex += all(tag_ink(word, bp_apply(p, row_box(q, 0, h), q[0])) & open_px
+                  for p in {bp_place_all(hl_groups(q[0], q[1], *c, h), q[0], h["c"], h["rad"], h["inset"])[0]
+                            for c in hl_configs(h)} for word in h["words"])
+    return {**res, "circles": len(cs), "exercised": ex}
+
+
+def grade_chrome(frames, look, src):
+    """KR-KO over frames, layer on (look) or off (None): (FAIL, PASS or NOT GRADED, report lines, exercised)."""
+    rings, _ = ring_geometry(src)
+    out, shown, without, bad, red, ex = [], 0, 0, 0, 0, 0
+    for n, f in enumerate(frames):
+        ok = trustworthy(f, rings, n, [])          # the frame's own checks say why not
+        wm = wedge_mask(f, src, n, []) if ok and look is not None else None
+        if not ok or (look is not None and wm is None):
+            bad += 1; continue
+        r = chrome_frame(f, src, wm[0] if wm else None)
+        if r is None:
+            without += 1; continue
+        shown += 1; ex += r["exercised"]
+        if r["clock"] or r["dots"]:
+            red += 1
+            out.append(f"frame {n}: KR-KO: tag ink over the clock or dots: a defect, or a refusal if other badges crowd "
+                       f"it: clock {r['clock']} px, dots {r['dots']} px; highlight circles in the frame {r['circles']}")
+    out.append(f"TOTAL KR-KO: frames with the clock {shown}, without it {without}, untrustworthy {bad}; red {red}; "
+               f"highlights near enough that the step had to act {ex}")
+    v = "FAIL" if red else ("PASS" if shown else "NOT GRADED")
+    out.append(f"KR-KO {v}" + (" (no highlight was near the clock or dots: this says nothing about the keep-out)"
+                               if v == "PASS" and not ex else ""))
+    return v, out, ex
+
+
+def exit_code(verdict, ko):
+    """The weather verdict's own exit code; 5 only when it is PASS and KR-KO is FAIL."""
+    if verdict == "PASS" and ko == "FAIL": return 5
+    return {"PASS": 0, "FAIL": 1, "UNTRUSTWORTHY": 2, "BLIND": 3}[verdict]
+
+
 def grade(frames, look, src, drop=False):
     """Layer on: WD5e(1) and (2). frames: lists of W*H RGB565 values. Returns (verdict, report lines)."""
     Wc = src["weather"][look]
@@ -592,7 +883,8 @@ def grade(frames, look, src, drop=False):
         in_mask, _share = wm
         tot["graded"] += 1
         dots = dot_pixels(f, src)
-        centres = None   # the highlights, found only if a ring pixel needs them
+        centres = moved = None   # the highlights and the moved tags, found only if a ring pixel needs them
+        mv, lost = 0, []
         exc = ex = mr = wout = hl = 0
         for r, col, pts in rings:
             if col in Wc: continue
@@ -610,7 +902,17 @@ def grade(frames, look, src, drop=False):
                         if centres is None: centres = highlight_centres(f, src)
                         if in_highlight((x, y), centres, src):
                             hl += 1; continue   # the NEAR/HIGH/FAST highlight, by its geometry (ruled 2026-10-30)
+                        if moved is None: moved = moved_tags(f, src, in_mask)
+                        if in_moved((x, y), moved):
+                            hl += 1; mv += 1; continue   # a tag the neighbour step moved, read whole where it is
+                        lost.append((x, y))
                     exc += 1; wout += 1
+        if mv:
+            out.append(f"frame {n}: moved tags read ({mv} ring pixels): "
+                       + "; ".join(f"{w} at x {m[0]}-{m[2] - 1}, y {m[1]}-{m[3] - 1}" for w, m in moved))
+        if lost:
+            why = partly_covered(f, src, lost)
+            if why: out.append(f"frame {n}: {why}")
         mk = fail = exm = amb = mm = apart = dotm = 0
         by = {"screen dot": 0, "label": 0, "highlight": 0}   # highlight: 0xF81F is no weather colour, so 0 by construction
         for c, comp in markers(f, src["marker"], own):
@@ -707,15 +1009,39 @@ def grade_off(frames, src, drop=False, ring_exclusion=True):
     return v, out
 
 
+_GLYPHS = {}
+
+
 def glcd_glyph(ch):
-    """A glyph of LovyanGFX's glcd font (the radar's labels), from this env's libdeps: {(x, y)} of its set pixels."""
+    """A glyph of LovyanGFX's glcd font (the radar's labels, tags and clock), from the fixture: {(x, y)} of its set
+    pixels. --glyphs holds the fixture to the library."""
+    if not _GLYPHS: _GLYPHS.update(fixture_glyphs()[0])
+    return {(x, y) for x, c in enumerate(_GLYPHS[ch]) for y in range(8) if (c >> y) & 1}
+
+
+def glyph_check():
+    """--glyphs: the fixture's LovyanGFX version is the one platformio.ini pins, on every line that names it; and every
+    copy of glcdfont.h under .pio/libdeps holds the same bytes. -> (exit code, lines)."""
+    g, ver = fixture_glyphs()
+    pins = re.findall(r"^(?!\s*;)[^;\n]*lovyan03/LovyanGFX\s*@\s*([^\s;]+)", read("platformio.ini"), re.M)
+    if not pins:
+        return 4, ["RIG: platformio.ini pins no lovyan03/LovyanGFX version"]
+    off = sorted({p for p in pins if p != ver})
+    out = [f"the fixture is LovyanGFX {ver}'s; platformio.ini pins " + ", ".join(sorted(set(pins)))
+           + f" ({len(pins)} lines)" + ("" if not off else ": NOT the fixture's version, re-make the fixture")]
     hits = sorted(glob.glob(os.path.join(ROOT, ".pio", "libdeps", "*", "LovyanGFX", "src", "lgfx", "Fonts", "glcdfont.h")))
+    bad = 0
+    for p in hits:
+        m = re.search(r"font\s*\[\s*\]\s*(?:PROGMEM\s*)?=\s*\{(.*?)\};", open(p, encoding="utf-8", errors="replace").read(),
+                      re.S)
+        vals = [int(v, 16) for v in re.findall(r"0x([0-9A-Fa-f]{2})", m.group(1))] if m else []
+        diff = sorted(ch for ch in g if vals[ord(ch) * 5: ord(ch) * 5 + 5] != g[ch])
+        bad += bool(diff)
+        out.append(f"{p.replace(ROOT + os.sep, '')}: {len(g) - len(diff)} of {len(g)} glyphs the same"
+                   + (f"; DIFFERENT: {' '.join(diff)}" if diff else ""))
     if not hits:
-        raise OSError("no LovyanGFX glcdfont.h under .pio/libdeps (run pio run once)")
-    t = open(hits[0], encoding="utf-8", errors="replace").read()
-    vals = [int(v, 16) for v in re.findall(r"0x([0-9A-Fa-f]{2})",
-                                           re.search(r"font\s*\[\s*\]\s*(?:PROGMEM\s*)?=\s*\{(.*?)\};", t, re.S).group(1))]
-    return {(x, y) for x, c in enumerate(vals[ord(ch) * 5: ord(ch) * 5 + 5]) for y in range(8) if (c >> y) & 1}
+        out.append("no glcdfont.h under .pio/libdeps: the glyphs themselves were compared with NOTHING here")
+    return (1 if off or bad else 0), out
 
 
 def put(f, pts, c):
@@ -859,6 +1185,63 @@ def synth(src, look, weather_over_rings=False, outline="offsets", rings=True, we
     return f
 
 
+# The scenes with a moved tag (docs/wx-device.md, "The neighbour step and the frame checker"): contacts in key order, each
+# (its column and row, the tags it wears from row 0 up, the candidate its tags are placed by). WHERE the tags go is the
+# firmware rule's answer, not this file's: --parity runs badgeplace::ResolveAll on every scene and fails on any other.
+SCENES = {
+    "MR2a": [((105, 28), ("NEAR",), 0), ((119, 34), ("HIGH",), 2)],
+    "MR2b": [((108, 48), ("NEAR", "HIGH"), 0), ((120, 46), ("FAST",), 3)],
+    "MR4": [((105, 28), ("NEAR",), 0), ((119, 34), ("HIGH",), 2), ((81, 35), ("FAST",), 0)],
+    "KR2": [((121, 214), ("NEAR",), 1)],
+    "KR3": [((102, 209), ("NEAR",), 0)],
+    "KR8": [((142, 207), ("NEAR",), 1)],
+}
+MR3_SHIFT = (1, 0)   # MR3b moves MR2a's tag by this, which is no other circle's place
+
+
+def scene_placement(q, tags, k, h):
+    """Candidate k of a contact at q that carries only highlight tags."""
+    p0, _ = bp_place_all(hl_groups(q[0], q[1], len(tags), 0, False, h), q[0], h["c"], h["rad"], h["inset"])
+    return bp_candidate(p0, k, h["row"])
+
+
+def scene_boxes(contact, h):
+    """[(word, box)] of a contact's tags as placed."""
+    q, tags, k = contact
+    p = scene_placement(q, tags, k, h)
+    return [(w, bp_apply(p, row_box(q, i, h), q[0])) for i, w in enumerate(tags)]
+
+
+def scene_frame(src, name, edit=None, home=False, clock=None, dots=False):
+    """Scene `name` over the look-A frame, drawn as DrawRadar draws it: each contact's outlined dart, its circle, its
+    tags; then, as the device does after the radar, the dots and the clock at their MEASURED places. home: every tag at
+    PlaceAll's own place (main's). edit breaks the moved tag: missing (one glyph pixel), shifted (MR3_SHIFT), solid (its
+    whole box), circle (the mover's circle is not drawn)."""
+    h, f = src["hl"], synth(src, look="A")
+    colour = next(c for c in sorted(src["marker"] - src["weather"]["A"] - src["label"]) if c > 0x8000)
+    on_ring = set(ring_geometry(src)[1])
+    for q, tags, k in SCENES[name]:
+        for ox in (-1, 0, 1):
+            for oy in (-1, 0, 1):
+                if ox or oy:
+                    s = set(); fill_circle(s, q[0] + ox, q[1] + oy, 3); put(f, s, 0)
+        s = set(); fill_circle(s, q[0], q[1], 3); put(f, s, colour)
+        if not (k and edit == "circle"):
+            s = set(); draw_circle(s, q[0], q[1], h["r"]); put(f, s, h["colour"])
+        for word, b in scene_boxes((q, tags, 0 if home else k), h):
+            if k and edit == "shifted":
+                b = (b[0] + MR3_SHIFT[0], b[1] + MR3_SHIFT[1], b[2] + MR3_SHIFT[0], b[3] + MR3_SHIFT[1])
+            ink = tag_ink(word, b)
+            if k and edit == "missing": ink = ink - {min(ink - on_ring)}
+            put(f, box_pixels(b) if k and edit == "solid" else ink, h["colour"])
+    if dots:
+        for x, y, r, c in fixture_dots():
+            s = set(); fill_circle(s, x, y, r); put(f, s, c)
+    if clock:
+        put(f, tag_ink(clock, src["clock"][0]), src["clock"][1])
+    return f
+
+
 def synth_off(src, outline=False, rings=True, on_ring=True, label=False, outer_colour_far_black=False):
     """A layer-off frame in the device's order: black, rings, outline (only if drawn wrongly), marker, later draws."""
     f = [0] * (W * H)
@@ -927,6 +1310,72 @@ def selftest(src):
         full = {"screen dot": 0, "label": 0, "highlight": 0, **want}
         return (verdict if got == full else f"{verdict} with counted apart {got}"), lines
 
+    def scene_case(name, edit=None):
+        """A scene with a moved tag, graded; refused unless it can show what it is for."""
+        f, h = scene_frame(src, name, edit), src["hl"]
+        in_mask, _ = wedge_mask(f, src, 0, [])
+        near = highlight_centres(f, src)
+        open_ring = [p for p in ring_geometry(src)[0][1][2]
+                     if at(f, *p) == h["colour"] and not in_mask(*p) and not in_highlight(p, near, src)]
+        assert open_ring, f"{name} {edit}: no tag pixel on the middle ring needs the new rule: the case means nothing"
+        mover = next(c for c in SCENES[name] if c[2])
+        assert all(bp_place_all(hl_groups(q[0], q[1], len(tags), 0, False, h), q[0], h["c"], h["rad"], h["inset"])[1]
+                   == "identity" for q, tags, _ in SCENES[name]), f"{name}: a tag's own place is not today's"
+        places = {q: moved_places(q, src) for q, _, _ in SCENES[name]}
+        for _, b in scene_boxes(mover, h):
+            assert b in places[mover[0]], f"{name}: the moved tag is not at a moved place: the case means nothing"
+            assert not any(b in v for q, v in places.items() if q != mover[0]), f"{name}: another circle's place too"
+            if edit == "shifted":
+                s = (b[0] + MR3_SHIFT[0], b[1] + MR3_SHIFT[1], b[2] + MR3_SHIFT[0], b[3] + MR3_SHIFT[1])
+                assert not any(s in v for v in places.values()), f"{name}: the shifted box is a moved place"
+                assert any(b[0] <= x < b[2] and b[1] <= y < b[3] for x, y in open_ring), f"{name}: shifted off its box"
+        if name == "MR4":
+            q3, word, b = SCENES[name][2][0], *scene_boxes(mover, h)[0]
+            s = set(); draw_circle(s, q3[0], q3[1], h["r"])
+            assert (s & box_pixels(b)) - tag_ink(word, b), "the third circle does not cross the tag's box"
+        return grade([f], "A", src)
+
+    def area_case():
+        """MR5: how much more a moved tag makes the checker accept, and WP4a: none of it inside main's old fixed box."""
+        out, ok = [], True
+        for name in ("MR2a", "MR2b"):
+            f = scene_frame(src, name)
+            near, r = highlight_centres(f, src), src["hl"]["r"]
+            was = set().union(*(box_pixels(b) for q in near for b in tag_boxes(q, src)))
+            was |= {(q[0] + i, q[1] + j) for q in near for i in range(-r - 1, r + 2) for j in range(-r - 1, r + 2)
+                    if abs(math.hypot(i, j) - r) <= 0.75}
+            more = set().union(*(box_pixels(b) for _, b in moved_tags(f, src, wedge_mask(f, src, 0, [])[0]))) - was
+            fixed = set().union(*(box_pixels((q[0] - 33, q[1] - 22, q[0] - 9, q[1] + 4)) for q in circle_centres(f, src)))
+            ratio = (len(was) + len(more)) / len(was)
+            ok = ok and more and ratio <= 2 and not more & fixed
+            out.append(f"{name}: accepted {len(was)} px before, {len(was) + len(more)} with the moved tag, ratio "
+                       f"{ratio:.2f}; of the {len(more)} added, {len(more & fixed)} in main's old fixed box")
+        return ("PASS" if ok else "FAIL"), ["; ".join(out), ""]
+
+    def ko_case(name, home=False, clock="12:34", shows=True):
+        """KR-KO on a one-aircraft scene; refused unless the tag is over the clock (home; shows False: its box is, its ink
+        is not) or clear of everything (moved)."""
+        f, h = scene_frame(src, name, home=home, clock=clock, dots=True), src["hl"]
+        (q, tags, k), rect = SCENES[name][0], box_pixels(src["clock"][0])
+        if k:
+            ink = set().union(*(tag_ink(w, b) for w, b in scene_boxes((q, tags, 0 if home else k), h)))
+            if home:
+                s = set(); draw_circle(s, q[0], q[1], h["r"])
+                over = sum(at(f, *p) == h["colour"] for p in ink & rect - s)
+                box = set().union(*(box_pixels(b) for _, b in scene_boxes((q, tags, 0), h)))
+                assert over >= 10 if shows else not over and box & rect, f"{name}: {over} px of tag over the clock"
+            else:
+                assert not ink & (rect | box_pixels(src["dots_rect"])), f"{name}: the moved tag is over the clock or dots"
+                assert not ink & set(ring_geometry(src)[1]), f"{name}: the moved tag is on a ring"
+        ko, lines, ex = grade_chrome([f], "A", src)
+        return f"KR-KO {ko}, exercised {ex}, weather {grade([f], 'A', src)[0]}", lines
+
+    def exit_case():
+        want = {("PASS", "FAIL"): 5, ("FAIL", "FAIL"): 1, ("PASS", "PASS"): 0, ("PASS", "NOT GRADED"): 0,
+                ("UNTRUSTWORTHY", "FAIL"): 2, ("BLIND", "FAIL"): 3}
+        got = {k: exit_code(*k) for k in want}
+        return ("PASS" if got == want else "FAIL"), [", ".join(f"{a} + {b} -> {v}" for (a, b), v in got.items()), ""]
+
     def branch_case():
         # The ungradable-ring branch, kept under a test that can fail (F2, 2026-11-06). The avionics palette makes no
         # ring a weather colour in either look, so the real palette never reaches it: the same look-B frame is graded
@@ -993,6 +1442,33 @@ def selftest(src):
                                                       lambda: split_case(False),                         "PASS"),
         ("J2 CONTROL: the same pieces separated by black pixels, not ring pixels",
                                                       lambda: split_case(True),                          "UNTRUSTWORTHY"),
+        # The neighbour step (docs/wx-device.md, "The neighbour step and the frame checker"): a moved tag is read.
+        ("MR2a a HIGH moved down its own side to clear a neighbour's NEAR, across the middle ring",
+                                                      lambda: scene_case("MR2a"),                        "PASS"),
+        ("MR2b a FAST flipped to its aircraft's other side to clear a neighbour's NEAR and HIGH",
+                                                      lambda: scene_case("MR2b"),                        "PASS"),
+        ("MR3a CONTROL: MR2a's moved tag with one glyph pixel missing",
+                                                      lambda: scene_case("MR2a", "missing"),             "FAIL"),
+        ("MR3b CONTROL: MR2a's moved tag 1 px off its place", lambda: scene_case("MR2a", "shifted"),     "FAIL"),
+        ("MR3c CONTROL: MR2a's moved tag's box filled solid", lambda: scene_case("MR2a", "solid"),       "FAIL"),
+        ("MR3d CONTROL: MR2a's moved tag with its aircraft's circle not drawn",
+                                                      lambda: scene_case("MR2a", "circle"),              "FAIL"),
+        ("MR4 a third aircraft's circle across the moved tag's box",
+                                                      lambda: scene_case("MR4"),                         "PASS"),
+        ("MR5 the pixels the moved tags add, at most doubling what main accepts", area_case,             "PASS"),
+        # KR-KO: the keep-out, on a frame with the clock and the dots at their measured places.
+        ("KR1 CONTROL: a NEAR over the clock, where main puts it", lambda: ko_case("KR2", home=True),
+                                                      "KR-KO FAIL, exercised 1, weather PASS"),
+        ("KR2 the same aircraft, its NEAR where the firmware's rule puts it", lambda: ko_case("KR2"),
+                                                      "KR-KO PASS, exercised 1, weather PASS"),
+        ("KR3 an aircraft whose circle crosses the clock and whose tag does not", lambda: ko_case("KR3"),
+                                                      "KR-KO PASS, exercised 0, weather PASS"),
+        ("KR4 KR1 with the clock not drawn", lambda: ko_case("KR2", home=True, clock=None),
+                                                      "KR-KO NOT GRADED, exercised 0, weather PASS"),
+        ("KR8 a NEAR whose box is on the clock's first row and its ink is not: nothing to see, so not exercised",
+                                                      lambda: ko_case("KR8", home=True, shows=False),
+                                                      "KR-KO PASS, exercised 0, weather PASS"),
+        ("KR7 the exit codes: 5 only for a weather PASS with a KR-KO FAIL", exit_case,                   "PASS"),
     ]
     bad = 0
     for label, run, want in cases:
@@ -1030,8 +1506,25 @@ def main(argv):
         print(f"PARITY: {cases} cases, {diff} differences; " + ", ".join(f"{k} {v}" for k, v in paths.items())
               + f"; the dump read {dumped}")
         ok = diff == 0 and cases > 0 and dumped == cases and paths["fallback"] == 0
+        try:
+            cases, diff, unfit, dumped = parity_candidates(argv[2], src)
+            scenes, sdiff, sdumped = parity_scenes(argv[2], src)
+        except OSError as e:
+            print(f"RIG: {e}"); return 4
+        print(f"CANDIDATES: {cases} cases x {len(BP_ROWS) - 1}, {diff} differences; {unfit} cases with a candidate off "
+              f"the disc; the dump read {dumped}")
+        ok = ok and diff == 0 and cases > 0 and dumped == cases and unfit > 0
+        for name, a, b in sdiff:
+            print(f"  DIFF scene {name}: the selftest draws '{a}' / C++ '{b}'")
+        print(f"SCENES: {scenes} scenes, {len(sdiff)} differences; the dump read {sdumped}")
+        ok = ok and not sdiff and scenes > 0 and sdumped == scenes
         print("BADGE PORT PARITY: the port is the rule" if ok else "BADGE PORT PARITY: NOT the rule")
         return 0 if ok else 1
+    if argv[1:] == ["--glyphs"]:
+        rc, lines = glyph_check()
+        print("\n".join(lines))
+        print("GLYPH FIXTURE: the library's" if rc == 0 else "GLYPH FIXTURE: NOT the library's")
+        return rc
     args = argv[1:]
     drop = "--drop-untrustworthy" in args
     args = [a for a in args if a != "--drop-untrustworthy"]
@@ -1050,9 +1543,11 @@ def main(argv):
             print(f"RIG: {p} is {len(b)} bytes, not a {W} x {H} RGB565 frame"); return 4
         frames.append([(b[2 * i] << 8) | b[2 * i + 1] for i in range(W * H)])
     verdict, lines = grade_off(frames, src, drop) if mode == "off" else grade(frames, mode, src, drop)
-    print("\n".join(lines))
-    print(verdict)
-    return {"PASS": 0, "FAIL": 1, "UNTRUSTWORTHY": 2, "BLIND": 3}[verdict]
+    ko, klines, _ = grade_chrome(frames, None if mode == "off" else mode, src)
+    print("\n".join(lines + klines))
+    rc = exit_code(verdict, ko)
+    print(verdict if rc != 5 else "weather PASS, KR-KO FAIL")   # the last line must not read as a pass
+    return rc
 
 
 if __name__ == "__main__":

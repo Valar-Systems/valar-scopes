@@ -6,6 +6,9 @@ two plants, each in a COPY of the tree, and each must turn red exactly CD4 in ch
   S-CB-SECONDPATH DrawAirports draws its code at x + 6 without radarbox::Airport: {CB8}
   S-CB-PINS       RING_LABEL_OUTER_INSET becomes 13 in src/AircraftManager.cpp: {CB8b}
   S-CB-PINVAL     MapPlaces.h's kDotsX0 becomes 100 while the drawers stay: {CB8b}
+  S-CB-DOTCONST   ChromeBox.h's DOTS_ROW_FROM_BOTTOM becomes 17: {CB8b}
+  S-CB-DOTFORM    ChromeBox.h's DotX loses its "- 1": {CB8b}
+  S-CB-DOTOWN     DrawScreenIndicator states its own row again, the same number: {CB8b}
 The wiring's (registered 2026-11-12, "The wiring: registered before its code"):
   S-CD-NVS        a Preferences write planted in DrawMapBase's draw region: {CD1}
   S-CD-PRINTNAME  a town's label printed in DrawMapBase's draw region: {CD2}
@@ -72,6 +75,7 @@ REFUSAL = ("#if defined(BLIPSCOPE_MAP_FETCH) && !defined(WX_LOOK_AB) && !defined
 STEPC_AT = '#include "MapLayer.h"       // maplayer::Load: the gate (CRC and format section 8), run on the fetch task\n'
 
 PLACES = os.path.join("include", "MapPlaces.h")
+CHROME = os.path.join("include", "ChromeBox.h")
 LOGBOOK = os.path.join("src", "Logbook.cpp")
 CWS = os.path.join("src", "ConfigurationWebServer.cpp")
 MAP_GATE_LINE = "#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)"
@@ -93,6 +97,13 @@ SABOTAGES = {
                            "static constexpr int RING_LABEL_OUTER_INSET = 13;")], {"CB8b"}),
     # ...and a value the names use moves while the drawers stay (no C++ row sees it: places_plants.py read 0).
     "S-CB-PINVAL": (PLACES, [("constexpr int kDotsX0 = 99;", "constexpr int kDotsX0 = 100;")], {"CB8b"}),
+    # ...and the dots' one definition (ChromeBox.h): its constant, its formula, and the drawer going round it.
+    "S-CB-DOTCONST": (CHROME, [("constexpr int DOTS_ROW_FROM_BOTTOM = 16;", "constexpr int DOTS_ROW_FROM_BOTTOM = 17;")],
+                      {"CB8b"}),
+    "S-CB-DOTFORM": (CHROME, [("return screenSize / 2 - (shown - 1) * (DOT_PITCH / 2) + slot * DOT_PITCH;",
+                               "return screenSize / 2 - shown * (DOT_PITCH / 2) + slot * DOT_PITCH;")], {"CB8b"}),
+    "S-CB-DOTOWN": (AMCPP, [("    const int y = chromebox::DotsRowY(SCREEN_SIZE);\n", "    const int y = SCREEN_SIZE - 16;\n")],
+                    {"CB8b"}),
     # The wiring's six (CD1-CD3, CD5-CD7), one row each.
     "S-CD-NVS": (AMCPP, [(MAPBASE_AT, MAPBASE_AT + '    { Preferences mapPrefs; mapPrefs.putUInt("mapgen", mapAirportsGen); }\n')],
                  {"CD1"}),
@@ -229,7 +240,7 @@ def run_raw(tree):
 
 
 def real_files():
-    return [os.path.join(ROOT, p) for p in (AMH, AMCPP, PLACES)]
+    return [os.path.join(ROOT, p) for p in (AMH, AMCPP, PLACES, CHROME)]
 
 
 def main():

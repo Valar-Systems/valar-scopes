@@ -91,6 +91,22 @@ inline Rect BannerBox(int textW, int textH, int padX, int padY, int belowY, int 
     return Rect{ c - w / 2, top, w, h };
 }
 
+// THE REMEDY ROW under NEEDS VERIFY: the config page's address on its own dark ground, on the row under the banner's
+// box, centred, drawn only where the disc's chord holds the text (DrawStaleIndicator). One computation, read by the
+// draw and by the badge keep-out (fe's ruling F-a, REG_BADGES (H11): the remedy is part of the message, so a tag never
+// sits under it). textW, lineH: the text's measured width and the font's height, at the text size it is drawn in.
+struct Remedy { int textX, textY; Rect ground; };
+inline bool RemedyRow(const Rect& banner, int textW, int lineH, int screenSize, Remedy* out)
+{
+    const int y2 = banner.y + banner.h + 2;   // the row under the banner's box
+    if (textW > discgeom::ChordWidthPx(y2, lineH, screenSize)) return false;
+    const int c = screenSize / 2;
+    out->textX = c - textW / 2;
+    out->textY = y2;
+    out->ground = Rect{ c - textW / 2 - 2, y2 - 1, textW + 4, lineH + 2 };
+    return true;
+}
+
 // Rule 4: the banner's wording and its box family.
 // The ladder's rung, from AircraftManager::CurrentStaleStage() (Stale, Aging, NoData; Live shows nothing).
 enum class Rung { Stale, Aging, NoData };
