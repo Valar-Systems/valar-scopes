@@ -32,6 +32,31 @@ int main()
            "P12 after a t 29 s ahead moves the mark, an honest picture 40 s later still merges");
     }
 
+    std::printf("  ---- a mark belongs to one place (a settings save can move the radar)\n");
+    {
+        // The firmware's own order at each answer: the mark for its place, rule 1, then Advance if it merges.
+        struct Radar {
+            long mark = 0; uint32_t place = 0;
+            bool Answer(uint32_t from, long t, long now)
+            {
+                mark = MarkFor(mark, place, from);
+                place = from;
+                if (RefuseOlder(mark, t)) return false;
+                mark = Advance(mark, t, now);
+                return true;
+            }
+        };
+        Radar a; a.Answer(1, T, NOW);
+        ck(a.Answer(2, T - 25, NOW), "N1 after a save, the new place's first picture merges though it is 25 s older");
+        Radar b; b.Answer(1, T, NOW);
+        b.Answer(1, T + 5, NOW);        // asked for before the save, arrived after it: still the old place's
+        ck(b.Answer(2, T - 25, NOW), "N2 ...and so it does when the old place's last picture arrived after the save");
+        Radar c; c.Answer(1, T, NOW);
+        ck(!c.Answer(1, T - 25, NOW), "N3 CONTROL: no save: an older picture of the same place is still refused");
+        Radar d; d.Answer(1, T, NOW); d.Answer(2, T - 25, NOW);
+        ck(!d.Answer(2, T - 60, NOW), "N4 CONTROL: in the new place too, once it has a picture of its own");
+    }
+
     std::printf("  ---- the lag a picture arrives with\n");
     ck(LagMs(NOW, NOW - 1609) == 1609000u, "L1 a picture 1,609 s old arrives with a lag of 1,609,000 ms");
     ck(LagMs(0, NOW - 1609) == 0u, "L2 no clock: the lag cannot be known and is 0, as before");

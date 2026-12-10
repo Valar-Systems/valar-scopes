@@ -84,6 +84,16 @@ inline long Advance(long newestT, long t, long nowEpoch)
     return t;
 }
 
+// A MARK BELONGS TO ONE PLACE. Saving the settings can move the radar, and the new place's pictures carry their own
+// times: its first one may well be older than the old place's newest. So a mark is asked about only for answers from the
+// place it was made in, and an answer from another place finds none (0: nothing merged yet). Asking by place, rather
+// than clearing the mark when the settings are saved, also covers a picture asked for before the save that arrives
+// after it: that one is the OLD place's, and it would set a cleared mark again.
+inline long MarkFor(long mark, uint32_t markPlace, uint32_t answerPlace)
+{
+    return markPlace == answerPlace ? mark : 0;
+}
+
 // Rule 2: did this picture arrive older than the merge limit? lagMs is LagMs()'s answer, 0 when it cannot be known (no
 // clock), and then the picture merges as it always did.
 inline bool RefuseTooOld(uint32_t lagMs)

@@ -34,12 +34,20 @@ SLACK = "    if (!ClockSynced(nowEpoch) || t > nowEpoch + FUTURE_SLACK_S)"
 SATURATE = "    return ms > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)ms;"
 MERGE_ASKS = "    if (res->ok && pictureage::RefuseOlder(newestPictureT, res->dataEpoch)) {"
 MERGE_LIMIT_ASKS = "    if (res->ok && pictureage::RefuseTooOld("
+MARK_FOR = "    return markPlace == answerPlace ? mark : 0;"
+SAVE_MOVES = "    ++placeSeq;"
+ANSWER_CARRIES = "        res->place = req->place;"
+MARKS_ASKED = ("    newestPictureT = pictureage::MarkFor(newestPictureT, mergedPlace, res->place);\n"
+               "    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);\n")
 OVERHEAD_ASKS = ("    if (!PictureFreshForAlert(tracked))\n        return false;\n"
                  "    auto [aLat, aLon] = tracked.GetDisplayPosition();")
 
 # (label, file, [(old, new)], the cases that must go red: test ids for the header, W ids for the source)
 PLANTS = [
-    ("S1 an old picture merges", HEADER, [(REFUSE, "    (void)newestT; (void)t; return false;")], {"P1", "P2"}),
+    # {N3, N4} and S5's {W7}: POST-HOC (REG_GHOSTS, amendment A1) -- rows added in the same edit, not counted. N3 and N4
+    # ask for a refusal, and W7 orders the marks before the ask that S5 removes.
+    ("S1 an old picture merges", HEADER, [(REFUSE, "    (void)newestT; (void)t; return false;")],
+     {"P1", "P2", "N3", "N4"}),
     ("S2 Look up! from an old picture", HEADER, [(FRESH, "    (void)lagMs; return !aging;")], {"A1", "A2", "I2"}),
     ("S3 Look up! during an outage", HEADER,
      [(FRESH, "    (void)aging; return lagMs <= ALERT_MAX_PICTURE_AGE_S * 1000UL;")], {"A5"}),
@@ -51,19 +59,26 @@ PLANTS = [
     ("S10 a too-old picture merges", HEADER, [(TOO_OLD, "    (void)lagMs; return false;")], {"M1"}),
     ("S4 a future t moves the mark", HEADER, [(SLACK, "    if (!ClockSynced(nowEpoch))")], {"P8"}),
     ("S7 the lag wraps", HEADER, [(SATURATE, "    return (uint32_t)ms;")], {"L4"}),
-    ("S5 the merge does not ask", SOURCE, [(MERGE_ASKS, "    if (false) {")], {"W1"}),
+    ("S5 the merge does not ask", SOURCE, [(MERGE_ASKS, "    if (false) {")], {"W1", "W7"}),
     ("S6 IsOverhead does not ask", SOURCE, [(OVERHEAD_ASKS, "    auto [aLat, aLon] = tracked.GetDisplayPosition();")],
      {"W2"}),
     ("S11 the merge does not check age", SOURCE, [(MERGE_LIMIT_ASKS, "    if (false && pictureage::RefuseTooOld(")], {"W6"}),
+    ("S12 the old place's mark is kept", HEADER, [(MARK_FOR, "    (void)markPlace; (void)answerPlace; return mark;")],
+     {"N1", "N2"}),
+    ("S13 a mark is never kept", HEADER, [(MARK_FOR, "    (void)mark; (void)markPlace; (void)answerPlace; return 0;")],
+     {"N3", "N4"}),
+    ("S14 a save does not move the place", SOURCE, [(SAVE_MOVES, "    ;")], {"W7"}),
+    ("S15 the answer does not carry its place", SOURCE, [(ANSWER_CARRIES, "        ;")], {"W7"}),
+    ("S16 the merge does not ask whose the marks are", SOURCE, [(MARKS_ASKED, "")], {"W7"}),
 ]
 
 TEST = os.path.join("test", "host", "test_picture_age.cpp")
 WIRED = os.path.join("test", "host", "check_picture_age_wired.py")
-TEST_COUNT = 27
+TEST_COUNT = 31
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([PLAMI]\d+)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([PLAMIN]\d+)\s", output, re.M)}
 
 
 def wired_red(output):

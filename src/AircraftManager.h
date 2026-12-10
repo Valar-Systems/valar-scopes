@@ -910,6 +910,10 @@ private:
     long newestPictureT = 0;
 #ifdef FEATURE_CLOUD_FEED
     long mergedEpoch = 0;               // the last merged tile's t; 0 = none since Initialise (StaleLook.h, rule 6)
+    // Whose the two marks above are (pictureage::MarkFor). Initialise() runs on every settings save and moves placeSeq
+    // on; a cloud request takes it, and its answer brings it back.
+    uint32_t placeSeq = 0;
+    uint32_t mergedPlace = 0;           // the place of the last cloud or other feed answer
 #endif
 
 #ifdef FEATURE_CLOUD_FEED

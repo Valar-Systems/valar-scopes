@@ -521,6 +521,7 @@ struct FetchRequest {
     String cloudBase;                // normalised proxy base URL (cloud + CloudConfig)
     String cloudKey;                 // X-Blip-Key value (cloud + CloudConfig)
     double rangeKm = 100.0;          // /api/v1/blipscope/blips r param
+    uint32_t place = 0;              // placeSeq when this was asked for (pictureage::MarkFor)
     String otaMem;                   // X-Blip-OTA-Mem value, "" when nothing to report.
                                      // Read (and cleared) on the LOOP task at request
                                      // build time -- TakeOtaMemReport touches NVS, and
@@ -554,6 +555,7 @@ struct FetchResult {
 #ifdef FEATURE_CLOUD_FEED
     bool cloudAuthRejected = false;  // the PROXY said 401/403: this board's key is refused
     long dataEpoch = 0;              // cloud blips snapshot time t (0 = not cloud)
+    uint32_t place = 0;              // the request's place, brought back (0 = not cloud)
     CloudFeed::Config config;        // CloudConfig kind only
     std::vector<CloudFeed::CloudAirport> airports; // Airports kind only
     int wxStatus = 0;                // Weather: HTTP status (<= 0 = network failure)
@@ -1645,6 +1647,7 @@ void AircraftManager::Initialise()
 #ifdef FEATURE_CLOUD_FEED
     // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
     mergedEpoch = 0;
+    ++placeSeq;   // and no picture of the old one, even one still on its way, sets a mark for it (PictureAge.h)
 #endif
 
     // seed the touch clock to now, so enrichment is paused for the first few seconds after
@@ -3143,6 +3146,7 @@ void AircraftManager::RunFetchTask()
         res->kind = req->kind;
 
 #ifdef FEATURE_CLOUD_FEED
+        res->place = req->place;
         // Fleet-config fetch: a one-off GET on this same task (same TLS client,
         // same keep-alive connection as the feed), handed back like a feed result.
         if (req->kind == FetchKind::CloudConfig) {
@@ -3480,6 +3484,7 @@ void AircraftManager::RequestFetch()
         req->cloudBase = cloudUrl;
         req->cloudKey = cloudKey;
         req->rangeKm = rangeKmCfg;
+        req->place = placeSeq;
         req->otaMem = TakeOtaMemReport(); // "" unless an OTA happened; clears on read
         req->bootReason = TakeBootReasonReport(); // one-shot per boot
         req->usage  = usageStore.Take(millis()); // "" unless an hour has passed
@@ -4333,6 +4338,11 @@ void AircraftManager::ConsumeFetchResult()
         // either way, and treating it as a clear would let one lucky reconnect reset
         // a genuinely refused board back to silence.
     }
+
+    // The two marks belong to one place. An answer from another one (the settings were saved in between) finds none.
+    newestPictureT = pictureage::MarkFor(newestPictureT, mergedPlace, res->place);
+    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);
+    mergedPlace = res->place;
 
     // THE GHOSTS RULE, rule 1 (include/PictureAge.h): snapshot time only moves forward. A picture older than the
     // newest one already merged -- on 2026-12-07 one poll carried a 27-minute-old picture between two fresh ones, and

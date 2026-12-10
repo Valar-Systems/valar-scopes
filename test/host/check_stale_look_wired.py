@@ -27,8 +27,9 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
       buf), and formats nothing itself but NEEDS VERIFY (one snprintf).
   W11 the box holds its place: BannerBox is fed the canvas width of stalelook::Widest(family, buf), and
       DrawStaleIndicator centres the line in that box.
-  W12 the ladder's thresholds that test_stale_look.cpp's enumeration (N1) transcribes: CurrentStaleStage's
-      AGING_MS 75000UL and NODATA_MS from TrackedAircraft::MAX_DR_SECONDS, which is 600.0f.
+  W12 the ladder's thresholds that test_stale_look.cpp's enumeration (N1) transcribes: AircraftManager.h's one
+      STALE_AGING_MS, 75000UL, which CurrentStaleStage's AGING_MS takes ("Look up!" reads the same number), and
+      NODATA_MS from TrackedAircraft::MAX_DR_SECONDS, which is 600.0f.
   W13 the jump (REG-OPT1): Update copies the hold before stepping it (`const stalelook::Hold holdBefore =
       TrackedAircraft::skyHold;`), and right after StepHold, before AdvanceSweep, completes the blend of every
       contact stalelook's JumpOnRelease names (`t.blendAlpha = 1.0f`); the file calls it exactly once.
@@ -41,7 +42,8 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
   W15 a repeated snapshot changes nothing while the sky is held (rule 6a, REG_BADGES H28b): ConsumeFetchResult asks
       stalelook::NothingNew(TrackedAircraft::skyHold, res->dataEpoch, mergedEpoch) once. When it says so, the age runs on
       (dataLagAtMergeMs = ageMs, taken before the anchor moves) and the merged t stays; otherwise mergedEpoch takes the
-      snapshot's. It returns before the first aircraft is touched. Initialise() forgets the merged t, so the first
+      snapshot's. It returns before the first aircraft is touched. Initialise() forgets the merged t, and an answer
+      for another place than the merged one finds none (pictureage::MarkFor, once, before the ask), so the first
       snapshot after a settings save is always merged.
   W16 the freeze's end removes the absent (rule 6b): the prune's one test is stalelook::DropAbsent(endsHold, now -
       it->second.lastSeen, graceMs), with endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed(), read after this
@@ -146,6 +148,7 @@ def main():
     root = sys.argv[1]
     try:
         am = read(root, "src/AircraftManager.cpp")
+        amh = read(root, "src/AircraftManager.h")
         ta = read(root, "src/models/TrackedAircraft.h")
         sl = read(root, "include/StaleLook.h")
     except OSError as e:
@@ -252,7 +255,8 @@ def main():
            and "drawString(buf, b.x + (b.w - (int)backbuffer.textWidth(buf)) / 2, b.y + STALE_PAD_Y);" in ind)
 
     stage = body(am, "CurrentStaleStage")
-    w12 = (stage is not None and "constexpr unsigned long AGING_MS = 75000UL;" in stage
+    w12 = (stage is not None and "constexpr unsigned long AGING_MS = STALE_AGING_MS;" in stage
+           and amh.count("static constexpr unsigned long STALE_AGING_MS = 75000UL;") == 1
            and "(unsigned long)(TrackedAircraft::MAX_DR_SECONDS * 1000.0f)" in stage
            and ta.count("static constexpr float MAX_DR_SECONDS = 600.0f;") == 1)
 
@@ -264,10 +268,12 @@ def main():
     keep = re.search(r"if \(nothingNew\)\s*dataLagAtMergeMs = ageMs;\s*else\s*mergedEpoch = res->dataEpoch;", cfr)
     out = re.search(r"if \(nothingNew\) \{\s*delete res;\s*return;\s*\}", cfr)
     first = cfr.find("for (auto& ac : res->aircraft)")
+    place = "    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);\n"
     w15 = (cfr.count(ask) == 1 and am.count("stalelook::NothingNew(") == 1 and keep is not None and out is not None
            and cfr.count("ageMs = gap + dataLagAtMergeMs;") == 1
            and cfr.find("ageMs = gap + dataLagAtMergeMs;") < cfr.find("lastGoodDataMs = now;")
-           and cfr.find(ask) < keep.start() < out.start() < first and am.count("mergedEpoch = ") == 2
+           and cfr.find(ask) < keep.start() < out.start() < first and am.count("mergedEpoch = ") == 3
+           and cfr.count(place) == 1 and cfr.find(place) < cfr.find(ask)
            and init.count("mergedEpoch = 0;") == 1)
 
     ends = "const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();"
