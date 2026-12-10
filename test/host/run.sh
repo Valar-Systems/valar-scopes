@@ -2744,6 +2744,27 @@ exit "$rc"
 )
 note_block $? "MapCompose"
 
+# The radar map scaled up for a bigger screen (REG-UPSCALE U1, U1c, U1t, U2, C1): include/UpscaleSmooth.h against a double-precision
+# reference, on random and edged pictures and the three map fixtures, at scale 2 and 3, with nearest neighbour as the control that must
+# fail; and MapCompose.h's Compose at any size.
+echo
+echo "== the map scaled up smoothly (UpscaleSmooth.h) =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_upscale_smooth.cpp" -o "$OUT/test_upscale_smooth.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the upscale test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_upscale_smooth.exe" "$ROOT/test/fixtures/wx"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the upscale test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "the map scaled up smoothly (UpscaleSmooth.h)"
+
 # Step D (docs/blipscope-map-client-steps.md, "Step D" and "Step D's other half"): the page's map section
 # (include/MapSettingsHtml.h: DOC2, DNC2, D1's page row), the terrain setting (include/MapTerrain.h: D1; D3 against
 # test/host/ref/MapLayer_main.h, main's MapLayer.h before step D) and the town names in the composer (DNP1, DNP2) and S8C (test_map_s8: terrain never moves a line). DOC1
