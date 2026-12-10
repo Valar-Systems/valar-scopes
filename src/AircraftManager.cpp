@@ -11932,7 +11932,8 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
                           (unsigned)trackedAircraft.size(), (unsigned)MAX_AIRCRAFT);
             break;
         }
-        cand[n++] = {CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired};
+        cand[n++] = {CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired,
+                     !PictureFreshForAlert(kv.second)};
     }
     const int pick = autocard::Pick(g, cand, n, (float)overheadKm);
     if (pick < 0)

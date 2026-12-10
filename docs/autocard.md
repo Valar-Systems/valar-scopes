@@ -17,7 +17,10 @@ It never opens:
 - within 15 s of a touch;
 - over another card, the reset menu, the Follow face or the Connect (set-up) screen;
 - while an emergency or military alert is showing;
-- within the minimum gap after the last auto card closed.
+- within the minimum gap after the last auto card closed;
+- for a plane "Look up!" may not fire for: on Blipscope Cloud, its picture was over 60 s old when it arrived, or the
+  board has had no data for 75 s. The owner ruled on 2026-12-08 that the card follows Look up!'s own rule
+  ([PictureAge.h](../include/PictureAge.h)). An open card is never shut by it.
 
 It opens at most once per plane per pass, closest plane first, and it works with no photo.
 
@@ -31,6 +34,8 @@ off by default. It changes no other setting, and it plays no sound, posts no pho
 |---|---|
 | the rule: which contact, when it opens, when it closes | `include/AutoCard.h` (pure; `test/host/test_autocard.cpp`) |
 | the distance (shared with the ring, tone and phone alert) | `AircraftManager::CentreDistanceKm`; `IsOverhead` calls it |
+| the age rule (shared with them too) | `AircraftManager::PictureFreshForAlert`, asked per contact in `UpdateAutoCard` (`check_autocard_open.py`, S4) |
+| each rule broken once, on purpose | `test/host/sabotage_autocard.py`, run by `run.sh` |
 | inputs, open and close | `AircraftManager::UpdateAutoCard`, before `Update()`'s `inDetail` return |
 | the open itself: no claim, no count, no tone, no ntfy, no MQTT, no NVS | `AircraftManager::AutoOpenCard`, held by `test/host/check_autocard_open.py` (S1) |
 | the gap starts whoever closes it | `ExitDetail`, plus `UpdateAutoCard` for a card closed by another path (`OpenFollowFromCard`) |
@@ -48,6 +53,21 @@ it, because `SaveToggle` writes "false" only for names the page's `cfg-toggles` 
 `test/host/test_autocard_settings.cpp` proves both, against the v20 page's own checkbox list
 (`test/host/fixtures/v20_form_checkboxes.txt`, generated from the v20 tag by `gen_v20_form_checkboxes.py`). **Changing
 `DEFAULT_ON` later needs a ConfigMigration entry.**
+
+## Known fault, waiting for the owner (2026-12-10)
+
+**This must be settled before the card ships.** While any card is open, `Update()` sends no phone alerts and merges no
+new pictures. The card and the Look up! phone alert share a trigger, and the card is checked first, so the card holds
+the alert back. Simulated with one plane crossing the 3 km circle, 8 start times each:
+
+| | plane inside for 44 s | plane inside for 12 s |
+|---|---|---|
+| card off | alert within 2 s, 8 of 8 | alert within 2 s, 8 of 8 |
+| card on | alert 30 s late, 8 of 8 | never sent, 8 of 8 |
+
+The data also ages while the card is up: with pictures 20 s old on arrival, `STALE DATA` shows for 0.65 s when it
+closes. The ring, the tone, MQTT and the emergency flash run before that return and are not affected. The fix is the
+owner's choice: an untouched card that pauses nothing, or only the phone alerts carrying on behind it.
 
 ## The sizing (decided by the owner, 2026-12-08)
 

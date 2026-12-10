@@ -2336,14 +2336,20 @@ echo
 echo "== the auto card (#427): a silent open, the idle close spares it, and the v20 fixture =="
 (
   fail=0
-# S1/S3 read AircraftManager.cpp: the auto open makes no claim, count, tone, ntfy, MQTT or NVS write, and Update()'s
-# 3-minute idle close spares an untouched auto card (each with a CONTROL; exit 2 = the rig). The fixture check compares
-# against the v20 tag where it resolves, else against the fixture's pinned sha (CI's checkout carries no tags).
+# S1/S3/S4 read AircraftManager.cpp: the auto open makes no claim, count, tone, ntfy, MQTT or NVS write, Update()'s
+# 3-minute idle close spares an untouched auto card, and the card asks "Look up!"'s age rule (each with a CONTROL; exit
+# 2 = the rig). The fixture check compares against the v20 tag where it resolves, else against the fixture's pinned sha
+# (CI's checkout carries no tags).
 if [ -z "$PY" ]; then
   echo "FAIL: no WORKING python found; the auto card's source checks cannot run."
   fail=1
 else
   "$PY" -I "$ROOT/test/host/check_autocard_open.py" "$ROOT"
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+  # Each rule broken once, here and in AutoCard.h: exactly the named checks go red.
+  "$PY" -I "$ROOT/test/host/sabotage_autocard.py" "$ROOT" "$CXX"
   rc=$?
   [ "$rc" -eq 2 ] && exit 2
   [ "$rc" -ne 0 ] && fail=1

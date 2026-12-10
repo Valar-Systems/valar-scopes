@@ -3,6 +3,7 @@
 // test names these are. Every veto has its own case, and every "none" case is paired with an "allowed" case beside
 // it, so a Pick() that always answers none cannot pass the file.
 #include "../../include/AutoCard.h"
+#include "../../include/PictureAge.h"
 #include <cstdio>
 static int checks = 0, failures = 0;
 static void ck(bool ok, const char* w) { ++checks; if (!ok) { ++failures; std::printf("  FAIL  %s\n", w); } }
@@ -17,18 +18,18 @@ static Gate Open_()   // every veto clear: an auto card may open
     return g;
 }
 static const float OH = 3.0f;   // overheadKm: Look up!'s default, 3 km
-static const Candidate ONE[] = { {1.0f, false, false} };
+static const Candidate ONE[] = { {1.0f, false, false, false} };
 
 int main()
 {
     std::printf("== auto card (#427) ==\n");
 
     std::printf("  ---- Pick: which contact\n");
-    { const Candidate c[] = { {2.0f, false, false}, {1.0f, false, false}, {5.0f, false, false} };
+    { const Candidate c[] = { {2.0f, false, false, false}, {1.0f, false, false, false}, {5.0f, false, false, false} };
       ck(Pick(Open_(), c, 3, OH) == 1, "A1 the nearest qualifying contact is chosen (closest first)"); }
-    { const Candidate c[] = { {0.5f, true, false}, {2.0f, false, false} };
+    { const Candidate c[] = { {0.5f, true, false, false}, {2.0f, false, false, false} };
       ck(Pick(Open_(), c, 2, OH) == 1, "A2 a contact on the ground never qualifies, even when nearest"); }
-    { const Candidate c[] = { {0.5f, false, true}, {2.0f, false, false} };
+    { const Candidate c[] = { {0.5f, false, true, false}, {2.0f, false, false, false} };
       ck(Pick(Open_(), c, 2, OH) == 1, "A3 once per pass: a contact already shown is skipped for the next nearest"); }
 
     std::printf("  ---- Pick: each veto\n");
@@ -50,17 +51,31 @@ int main()
       ck(Pick(g, ONE, 1, OH) == 0,  "A11 no auto card yet: the gap does not apply"); }
 
     std::printf("  ---- Pick: the distance boundary and the clock wrap\n");
-    { const Candidate on[]  = { {OH, false, false} };
-      const Candidate out[] = { {OH + 0.01f, false, false} };
+    { const Candidate on[]  = { {OH, false, false, false} };
+      const Candidate out[] = { {OH + 0.01f, false, false, false} };
       ck(Pick(Open_(), on, 1, OH) == 0,   "A12 exactly overheadKm qualifies (IsOverhead uses <=)");
       ck(Pick(Open_(), out, 1, OH) == -1, "A12 overheadKm + 0.01 does not"); }
     { Gate g = Open_(); g.lastTouchMs = 0xFFFFF000u; g.nowMs = 0x00000800u;   // 6,144 ms across the wrap
       ck(Pick(g, ONE, 1, OH) == -1, "A13 a touch just before the millis() wrap still blocks just after it");
       g.nowMs = g.lastTouchMs + TOUCH_QUIET_MS;                             // wraps to a small value
       ck(Pick(g, ONE, 1, OH) == 0,  "A13 ... and TOUCH_QUIET after it, across the wrap, allows"); }
-    { const Candidate far[] = { {4.0f, false, false}, {9.0f, false, false} };
+    { const Candidate far[] = { {4.0f, false, false, false}, {9.0f, false, false, false} };
       ck(Pick(Open_(), far, 2, OH) == -1,    "A14 nobody inside the distance: none");
       ck(Pick(Open_(), nullptr, 0, OH) == -1, "A14 no contacts: none"); }
+
+    // THE OWNER'S RULE (2026-12-08): the card opens only when "Look up!" could fire. tooOld is that answer, per contact:
+    // a picture over 60 s old when it arrived, or a board past 75 s without data (include/PictureAge.h).
+    std::printf("  ---- Pick: the same age rule as Look up!\n");
+    { const Candidate c[] = { {0.5f, false, false, true}, {2.0f, false, false, false} };
+      ck(Pick(Open_(), c, 2, OH) == 1, "AG1 the nearest is too old: skipped for the next fresh one"); }
+    { const Candidate c[] = { {1.0f, false, false, true} };
+      ck(Pick(Open_(), c, 1, OH) == -1, "AG2 only a too-old contact: none"); }
+    { const Candidate c[] = { {1.0f, false, false, false} };
+      ck(Pick(Open_(), c, 1, OH) == 0, "AG3 CONTROL: the same contact, fresh: its card opens"); }
+    { // through the rule itself: 90 s old on arrival is merged (under the 120 s limit) and still opens no card.
+      const uint32_t lagMs = 90000;
+      const Candidate c[] = { {1.0f, false, false, !pictureage::FreshForAlert(lagMs, false)} };
+      ck(Pick(Open_(), c, 1, OH) == -1, "AG4 a picture 90 s old on arrival: none"); }
 
     std::printf("  ---- ShouldClose\n");
     const uint32_t T0 = 5000000;

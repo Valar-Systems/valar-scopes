@@ -35,11 +35,14 @@ constexpr uint32_t GAP_MS = 120000;
 /** "Not while touching": no auto card until this long after the last touch sample (assumption A4, not sized). */
 constexpr uint32_t TOUCH_QUIET_MS = 15000;
 
-/** One contact, as the decision needs it. distKm is IsOverhead()'s distance, from the dead-reckoned position. */
+/** One contact, as the decision needs it. distKm is IsOverhead()'s distance, from the dead-reckoned position.
+ *  tooOld is "Look up!"'s own age rule (the owner, 2026-12-08: the auto card follows the same rule): a cloud picture
+ *  over 60 s old when it arrived, or a board past 75 s without data (include/PictureAge.h). */
 struct Candidate {
     float distKm;
     bool onGround;
     bool firedThisPass;   // its auto card already opened in this tracking session ("once per pass")
+    bool tooOld;          // "Look up!" may not fire for it now: !AircraftManager::PictureFreshForAlert
 };
 
 /** Everything that can veto an auto card right now. */
@@ -61,7 +64,7 @@ inline int32_t Since(uint32_t now, uint32_t then) { return (int32_t)(now - then)
 
 /**
  * The contact whose card opens now, or -1. Closest first among the contacts that qualify: airborne, within
- * overheadKm (<=, as IsOverhead), and not already shown this pass.
+ * overheadKm (<=, as IsOverhead), not already shown this pass, and one "Look up!" may fire for now.
  */
 inline int Pick(const Gate& g, const Candidate* c, int n, float overheadKm)
 {
@@ -71,7 +74,7 @@ inline int Pick(const Gate& g, const Candidate* c, int n, float overheadKm)
     if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return -1;
     int best = -1;
     for (int i = 0; i < n; ++i) {
-        if (c[i].onGround || c[i].firedThisPass) continue;
+        if (c[i].onGround || c[i].firedThisPass || c[i].tooOld) continue;
         if (!(c[i].distKm <= overheadKm)) continue;   // a NaN distance never qualifies
         if (best < 0 || c[i].distKm < c[best].distKm) best = i;
     }
