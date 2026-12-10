@@ -17,6 +17,7 @@
 #include "Registration.h"
 #include "LabelLines.h"
 #include "CardLayout.h"       // the detail card's vertical layout, graded on the host (#670)
+#include "PhotoCaption.h"     // the photo page's caption names the photo's type (pure, host-tested)
 
 #include <algorithm>
 #include <cmath>
@@ -243,10 +244,9 @@ constexpr int FULLBLEED_HINT_Y  = SCREEN_SIZE - 22; // "tap: details", size 1
 // started and was clipped where it finished -- which is why it read as a font or
 // centring problem rather than a geometry one.
 //
-// MEASURED, NOT SHORTENED FOR EVERYBODY. The 412 and 480 panels have room for the
-// full phrase; picking the short string globally would spend their geometry on the
-// 240's problem. Same rule as everywhere else here -- no hardcoded 240, ask
-// Layout.h (see the multi-SKU section of CLAUDE.md).
+// THE ROOM TODAY (tests PC4): 104 px at 240, 138 at 412, 150 at 480. The caption is
+// "stock photo: " and a type of up to four letters, at most 102 px, so every panel
+// shows it whole. It's still measured on the panel it's on, never assumed.
 //
 // Only the caption is chosen this way. Text is NOT truncated to fit: a caption
 // clipped by software looks identical to one clipped by the bezel, and the whole
@@ -12860,11 +12860,15 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
         // is the most redundant text on the card -- every other screen teaches
         // the tap, and a customer learns it once. A per-airframe photo (pk:"hex")
         // IS that aircraft, so it keeps the hint and stays uncaptioned.
+        //
+        // IT NAMES THE TYPE (the owner, 2026-12-10): "stock photo: B739", so an
+        // Alaska flight over a Delta jet reads as a picture of that type of plane.
+        // The photo's own type, from its address (include/PhotoCaption.h).
         backbuffer.setTextSize(1);
         backbuffer.setTextColor(lgfx::color888(0, 150, 0));
-        centered(CaptionForDisc(backbuffer,
-                                tracked.photoRepresentative ? "representative photo" : "tap: details",
-                                tracked.photoRepresentative ? "stock photo" : "tap: details"),
+        char stock[photocaption::SIZE];
+        photocaption::Write(stock, tracked.photoUrl.c_str());
+        centered(tracked.photoRepresentative ? CaptionForDisc(backbuffer, stock, photocaption::PLAIN) : "tap: details",
                  FULLBLEED_HINT_Y);
         // The one exception to "nothing else belongs over the photograph", and
         // it earns the pixels: this is page 0, the page a card OPENS on, so it

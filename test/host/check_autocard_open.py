@@ -34,7 +34,12 @@ no count in it, the list is emptied before it, and Pick is given all of it. More
 MAX_AIRCRAFT, because a contact that has left the feed is kept for a while: 75 on 2026-12-07. A loop that stopped at 60 left
 out whichever came last by address, the nearest among them. CONTROL: the loop is found, and the candidate row is inside it.
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S12 off; 2 the rig (a
+THE OWNER, THE CAPTION (2026-12-10, evening). S13: the photo page's caption names the type in the PICTURE: photocaption::Write on
+the photo's own address, drawn only for a library photo. S14: the settings page, README.md and the release note say "a photo of
+its type", and none of them says "its photo shows". S15: the address is the server's: the key and the path are built as the board
+reads them, and every type in the library's manifest is 2 to 4 of A-Z and 0-9. CONTROL: the manifest has rows.
+
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S15 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -80,7 +85,8 @@ def main():
         print(__doc__)
         return 2
     text = {}
-    for rel in ("src/AircraftManager.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "README.md", "docs/autocard.md"):
+    for rel in ("src/AircraftManager.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "README.md", "docs/autocard.md",
+                "proxy/photos/manifest.json", "proxy/src/photolicense.ts", "proxy/src/enrich.ts"):
         try:
             text[rel] = open(f"{sys.argv[1]}/{rel}", encoding="utf-8").read()
         except OSError as e:
@@ -160,9 +166,9 @@ def main():
         print("RIG: CONTROL blind: include/AutoCard.h's DWELL_MS was not found")
         return 2
     ms, page = int(dwell.group(1)), text["src/ConfigurationWebServer.cpp"]
-    said = {rel: re.findall(r"its photo shows for about (\d+) seconds", words(text[rel])) for rel in ("README.md", "docs/autocard.md")}
+    said = {rel: re.findall(r"a photo of its type shows for about (\d+) seconds", words(text[rel])) for rel in ("README.md", "docs/autocard.md")}
     texts = (ms % 1000 == 0
-             and page.count("its photo shows for about %LOOKUP_CARD_S% seconds") == 1
+             and page.count("a photo of its type shows for about %LOOKUP_CARD_S% seconds") == 1
              and page.count('if (var == "LOOKUP_CARD_S")  return String(autocard::DWELL_MS / 1000);') == 1
              and all(v and set(v) == {str(ms // 1000)} for v in said.values()))
     print(f"S11 the texts' seconds are DWELL_MS ({ms} ms; README.md {said['README.md']}, docs {said['docs/autocard.md']}): {texts}")
@@ -177,7 +183,23 @@ def main():
     every = not out and given
     print(f"S12 every tracked contact is a candidate (a way out or a count in the loop: {', '.join(out) or 'none'}; "
           f"emptied first, and all of it given: {'yes' if given else 'no'}): {every}")
-    ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts and every)
+    caption = (draw.count("photocaption::Write(") == 1
+               and re.search(r"photocaption::Write\(stock, tracked\.photoUrl\.c_str\(\)\);\s*"
+                             r"centered\(tracked\.photoRepresentative \? CaptionForDisc\(backbuffer, stock, photocaption::PLAIN\) : "
+                             r'"tap: details",', draw) is not None)
+    print(f"S13 the photo page's caption names the type in the photo's own address, for a library photo only: {caption}")
+    old = [rel for rel in ("README.md", "docs/autocard.md", "src/ConfigurationWebServer.cpp") if "its photo shows" in words(text[rel])]
+    print(f"S14 no text says \"its photo shows\" (found in: {', '.join(old) or 'none'}): {not old}")
+    targets = re.findall(r'"target": "([^"]*)"', text["proxy/photos/manifest.json"])
+    if not targets:
+        print("RIG: CONTROL blind: proxy/photos/manifest.json holds no target")
+        return 2
+    odd = [t for t in targets if not re.fullmatch(r"[A-Z0-9]{2,4}", t)]
+    served = (text["proxy/src/photolicense.ts"].count("return `photo:${target}-${hash8}`;") == 1
+              and text["proxy/src/enrich.ts"].count("body.p = `/api/v1/blipscope/photo/${photo.key}`;") == 1 and not odd)
+    print(f"S15 the address is the server's, and its {len(targets)} library types all read (odd: {', '.join(odd) or 'none'}): {served}")
+    ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts and every
+          and caption and not old and served)
     return 0 if ok else 1
 
 

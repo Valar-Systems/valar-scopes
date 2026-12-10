@@ -3,11 +3,26 @@
 // test names these are. Every veto has its own case, and every "none" case is paired with an "allowed" case beside
 // it, so a Pick() that always answers none cannot pass the file.
 #include "../../include/AutoCard.h"
+#include "../../include/PhotoCaption.h"
 #include "../../include/PictureAge.h"
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 static int checks = 0, failures = 0;
 static void ck(bool ok, const char* w) { ++checks; if (!ok) { ++failures; std::printf("  FAIL  %s\n", w); } }
 using namespace autocard;
+
+static bool Says(const char* url, const char* want)   // the photo page's caption for a library photo at this address
+{
+    char out[photocaption::SIZE];
+    photocaption::Write(out, url);
+    return std::strcmp(out, want) == 0;
+}
+static int RowPx(int screen)   // CaptionForDisc's room in src/AircraftManager.cpp: the hint row's lowest pixels, inside the ring
+{
+    const int r = screen / 2 - 1, dy = (screen - 22 + 8 - 1) - (screen / 2 - 1);
+    return 2 * (int)std::sqrt((float)(r * r - dy * dy)) - 4;
+}
 
 static Gate Open_()   // every veto clear: an auto card may open
 {
@@ -133,6 +148,34 @@ int main()
       ck(!ShouldClose(o, T0 + 1000, false),         "C4 touched: not closed by the contact leaving the feed"); }
     // The owner, 2026-12-10: "It stays for 15 seconds". The one value, written once more here so a change is deliberate.
     ck(DWELL_MS == 15000, "CD1 an untouched auto card stays 15 s");
+
+    // The addresses are the server's: cloudUrl + "/api/v1/blipscope/photo/" + deriveBlobKey's "photo:<target>-<8 hex>"
+    // (check_autocard_open.py's S15 reads both from proxy/src, and every target in the library's own manifest).
+    std::printf("  ---- the photo page's caption: the type in the picture\n");
+    const char* const AT = "https://example.com/api/v1/blipscope/photo/photo:";
+    char url[96];
+    const char* const types[] = {"B739", "A320", "A10", "B2", "C30J"};
+    for (const char* t : types) {
+        char want[photocaption::SIZE];
+        std::snprintf(url, sizeof url, "%s%s-0a1b2c3d", AT, t);
+        std::snprintf(want, sizeof want, "stock photo: %s", t);
+        ck(Says(url, want), "PC1 the caption is \"stock photo: \" and the type in the address, 2 to 4 letters");
+    }
+    ck(Says("https://example.com/api/v1/blipscope/photo/photo:C182-0a1b2c3d", "stock photo: C182"),
+       "PC2 a borrowed photo (a C82S shows the C182's) is captioned with the photo's type");
+    const char* const none[] = {
+        "", "https://example.com/api/v1/blipscope/photo/photo:abc123-0a1b2c3d", "https://example.com/api/v1/blipscope/photo/photo:A1B2C3-0a1b2c3d",
+        "https://example.com/api/v1/blipscope/photo/photo:B-0a1b2c3d", "https://example.com/api/v1/blipscope/photo/photo:-0a1b2c3d",
+        "https://example.com/api/v1/blipscope/photo/photo:b739-0a1b2c3d", "https://example.com/api/v1/blipscope/photo/photo:B739",
+        "https://example.com/api/v1/blipscope/photo/photo:B739_0a1b2c3d", "https://example.com/pictures/B739-0a1b2c3d.jpg",
+    };
+    for (const char* u : none)
+        ck(Says(u, "stock photo"), "PC3 no type in the address: the plain caption, never a wrong type");
+    ck(Says(nullptr, "stock photo"), "PC3 no address at all: the plain caption");
+    const int screens[] = {240, 412, 480};
+    for (int screen : screens)
+        ck(6 * (int)std::strlen("stock photo: B739") <= RowPx(screen), "PC4 the longest caption fits the round glass on every panel");
+    ck(6 * (int)std::strlen("representative photo") > RowPx(240), "PC4 CONTROL: the old long caption does not fit the 240 px glass");
 
     std::printf("\n%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

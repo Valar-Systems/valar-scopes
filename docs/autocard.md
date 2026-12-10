@@ -8,7 +8,7 @@ the spec. The registration, which freezes the predictions, assumptions and sizin
 ## What the owner sees
 
 When a plane passes within the Look up! distance (`lookup-dist`, default 3 in the radar's unit), its card opens by
-itself, silently, with the plane's photo filling the screen. The photo stays for 15 seconds, whether or not the plane has
+itself, silently, with a photo of the plane's type filling the screen. The photo stays for 15 seconds, whether or not the plane has
 left the distance by then, and the screen it covered comes back. A tap on the photo turns to the card's details, and from
 then on it is an ordinary card, as if the owner had tapped the plane.
 
@@ -16,7 +16,9 @@ then on it is an ordinary card, as if the owner had tapped the plane.
 the library has a photo of it. If so, the board fetches the photo in the background, while the screen stays as it is, and
 opens the card only once the photo is decoded and in memory. A photo that does not arrive, or does not decode, counts as
 none for that pass, and the next nearest plane gets its turn. A library photo of the plane's type counts as its photo; the
-card captions it "representative photo". About 1 plane in 15 has none: 6.5 % of lookups in the week to 2026-11-12
+card captions it with the type, "stock photo: B739" (include/PhotoCaption.h), so an Alaska flight over a photo of a Delta jet
+reads as a picture of that type of plane. The library doesn't record the airline in a photo, and holds one photo per type.
+About 1 plane in 15 has none: 6.5 % of lookups in the week to 2026-11-12
 ([card-nophoto-fix.md](card-nophoto-fix.md), Q1).
 
 It never opens:
@@ -154,9 +156,9 @@ The proposals, by those frozen rules, which the owner took as proposed:
 
 ## Release note (draft)
 
-> **New: the card opens by itself.** When a plane passes within your Look up! distance, its photo shows for about 15
-> seconds, silently, then your screen comes back. Want more? Tap the photo for its details. It never opens at night, while
-> you're using the screen, while your planes are out of date or for a plane with no photo, and shows each plane only once
-> per pass. It's on for every Blipscope that gets its planes from Blipscope Cloud; it doesn't open yet if yours uses your own
+> **New: the card opens by itself.** When a plane passes within your Look up! distance, a photo of its type shows for about 15
+> seconds, silently, then your screen comes back. Want more? Tap the photo for the plane's details. It never opens at night,
+> while you're using the screen, while your planes are out of date or for a plane whose type has no photo, and shows each plane
+> only once per pass. It's on for every Blipscope that gets its planes from Blipscope Cloud; it doesn't open yet if yours uses your own
 > receiver or OpenSky. To turn it off: open your Blipscope's settings page, find **Look up!**, untick **Open the card by
 > itself**, and save.
