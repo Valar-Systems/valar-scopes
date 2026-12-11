@@ -1644,6 +1644,7 @@ void AircraftManager::Initialise()
     // a full interval; subtracting the interval (unsigned millis() wraparound)
     // makes the next "now - lastFetch >= fetchInterval" check true at any uptime.
     lastFetch = millis() - fetchInterval;
+    pollOwn = pollcadence::OwnNumber(DeviceIdentity::LeaderboardId().c_str());
 #ifdef FEATURE_CLOUD_FEED
     // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
     mergedEpoch = 0;
@@ -1983,8 +1984,9 @@ void AircraftManager::Update()
         // kick off the next fetch when due. Non-blocking: the loop keeps polling
         // touch and drawing while the request runs on the fetch task, so tapping a
         // plane during a refresh is no longer missed. The interval is the cadence
-        // machine's current state (config-driven active/idle/night in cloud mode).
-        if (now - lastFetch >= CurrentPollIntervalMs()) {
+        // machine's current state (config-driven active/idle/night in cloud mode); when it gets slower, the next one
+        // comes after the board's own share of it, so boards that restarted together part (docs/poll-share.md).
+        if (pollcadence::RequestDue(pollPace, now - lastFetch, CurrentPollIntervalMs(), pollOwn)) {
             lastFetch = now;
             RequestFetch();
         }

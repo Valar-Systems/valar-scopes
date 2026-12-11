@@ -2177,6 +2177,44 @@ fi
 )
 note_block $? "Web kiosk and airfield"
 
+# The board's own share of a slower pace (docs/poll-share.md): the rule as a device and as the web build; that Update()
+# asks it (check_poll_share_wired.py); and the plants (test/host/sabotage_poll_share.py), each with its own red rows.
+echo
+echo "== The board's own share of a slower pace (PollCadence.h) =="
+(
+  fail=0
+for name in test_poll_share test_poll_share_web; do
+  if ! "$CXX" $FLAGS "$ROOT/test/host/$name.cpp" -o "$OUT/$name.exe" 2>"$OUT/build.log"; then
+    echo "FAIL: $name did not compile"
+    cat "$OUT/build.log"
+    exit 2
+  fi
+  "$OUT/$name.exe"
+  rc=$?
+  if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+    echo "FAIL: $name did not run (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+done
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the share's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_poll_share_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_poll_share.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the board's own share of a slower pace"
+
 # WD5o, the dot marker's black outline (docs/wx-device.md, WD5 addendum 3): the construction is read from
 # src/AircraftManager.cpp and rasterised with LovyanGFX's fillCircle, ported. The bench cannot grade it, since
 # markers are triangles by default. Its sabotages: test/host/sabotage_wx_outline.py, run below.
