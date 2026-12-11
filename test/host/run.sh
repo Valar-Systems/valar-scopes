@@ -2245,6 +2245,43 @@ fi
 )
 note_block $? "the ghosts rule: picture age"
 
+# The gold NEW (include/NewFlags.h): only the three nearest aircraft that qualify carry it. The test holds the rule;
+# check_new_flags_wired.py proves DrawRadar asks it, and that NEAR measures with the same distance; the sabotages
+# (test/host/sabotage_new_flags.py) break each part once and must see exactly the named cases go red.
+echo
+echo "== NEW on the three nearest (NewFlags.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_new_flags.cpp" -o "$OUT/test_new_flags.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the NEW flag tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_new_flags.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the NEW flag tests did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the NEW flag's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_new_flags_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_new_flags.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "NEW on the three nearest"
+
 echo
 echo "== WX wiring: the switch's default, and GetBytes' body (docs/wx-device.md, WD5b and WD5t4) =="
 (

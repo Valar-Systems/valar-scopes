@@ -9,6 +9,7 @@
 #include "FollowLabel.h"
 #include "DiscGeometry.h"
 #include "BadgePlace.h"        // a radar badge near the edge goes to its aircraft's inner side (REG-BADGE-128)
+#include "NewFlags.h"          // the gold NEW: only the three nearest that qualify
 #include "ChromeBox.h"         // the clock's and the page dots' rects: drawn from here, kept out of by the badges
 #include "DisplayUnits.h"
 #include "RouteLabel.h"
@@ -4849,19 +4850,24 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     // ResetFlight), and unlike the strip it draws nothing once the session
     // ends.
 
+    // 1 deg of longitude is 111 km * cos(lat), so the longitude delta must be
+    // scaled by cos(lat) before ranking -- otherwise a plane due east ranks
+    // farther than a nearer one due north (matches IsOverhead/DrawDetailCard).
+    // ONE distance for NEAR and for NEW, so the two can never disagree about who is nearest.
+    const float clat = cosf(radians((float)lat));
+    auto centreD2 = [&](const TrackedAircraft& t) {
+        auto [la, lo] = t.GetDisplayPosition();
+        const float dLat = la - (float)lat, dLon = (lo - (float)lon) * clat;
+        return dLat * dLat + dLon * dLon;
+    };
+
     // identify the "of interest" contacts to ring: nearest, highest, fastest
     String nearestIcao, highestIcao, fastestIcao;
     if (displayHighlight) {
-        // 1 deg of longitude is 111 km * cos(lat), so the longitude delta must be
-        // scaled by cos(lat) before ranking -- otherwise a plane due east ranks
-        // farther than a nearer one due north (matches IsOverhead/DrawDetailCard).
-        const float clat = cosf(radians((float)lat));
         float minDist2 = 1e30f, maxAlt = -1e30f, maxVel = -1e30f;
         for (auto& [icao, t] : trackedAircraft) {
             if (t.state.onGround) continue;
-            auto [la, lo] = t.GetDisplayPosition();
-            const float dLat = la - (float)lat, dLon = (lo - (float)lon) * clat;
-            const float d2 = dLat * dLat + dLon * dLon;
+            const float d2 = centreD2(t);
             if (d2 < minDist2)                 { minDist2 = d2; nearestIcao = icao; }
             if (t.state.baroAltitude > maxAlt) { maxAlt = t.state.baroAltitude; highestIcao = icao; }
             if (t.state.velocity > maxVel)     { maxVel = t.state.velocity; fastestIcao = icao; }
@@ -4907,6 +4913,21 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         }
         gRadarContacts.clear();
         gBadgeContacts.clear();
+
+        // NEW GOES ON THE THREE NEAREST ONLY (the owner, 2026-12-10; include/NewFlags.h): with an empty collection
+        // every type is unclaimed, and a flag on each of 40 aircraft covered the screen. Chosen before the contacts are
+        // placed, because a contact without the flag needs no room for it.
+        newflags::Nearest nearestNew{};
+        for (const auto& e : trackedAircraft) {
+            const TrackedAircraft& t = e.second;
+            if (newflags::Qualifies(logbookEnabled, t.claimable, t.state.onGround, [&] {
+                    auto [la, lo] = RadarBlipPosition(t);
+                    auto [bx, by] = ProjectCoordinateToScreen(la, lo);
+                    return !ZoomCulled(bx, by);
+                }))
+                newflags::Offer(nearestNew, centreD2(t), e.first.c_str());
+        }
+
         for (auto& e : trackedAircraft) {
             TrackedAircraft& tracked = e.second;
             if (tracked.state.onGround) continue;
@@ -4931,7 +4952,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             rc.x = x;
             rc.y = y;
             rc.sc = SpecialClassOf(tracked);
-            rc.claimFlag = logbookEnabled && tracked.claimable;
+            rc.claimFlag = newflags::Has(nearestNew, e.first.c_str());
             if (displayHighlight) {
                 if (e.first == nearestIcao) rc.tags[rc.n++] = "NEAR";
                 if (e.first == highestIcao) rc.tags[rc.n++] = "HIGH";
@@ -5102,6 +5123,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // Claimable: a gold NEW flag plus a ring, meaning "this TYPE is not in your
         // collection yet -- tap it". It clears the moment the card is opened, and
         // it comes back for the next unclaimed type rather than never again.
+        // Only the three nearest such contacts carry it (include/NewFlags.h).
         //
         // Only ever shown for a contact whose type is already known, which is a
         // real limit rather than an oversight: the type arrives from enrichment,
