@@ -28,6 +28,8 @@ describe("squareSizeFor", () => {
     expect(squareSizeFor(fw, "s3-128")).toBe(240);
     expect(squareSizeFor(fw, "s3-146")).toBe(412);
     expect(squareSizeFor(fw, "s3-21")).toBe(480);
+    // The 4-inch (720x720) draws the 1.28" UI at 3x, so it gets the 240 square (the owner's ruling, 2026-12-02).
+    expect(squareSizeFor(fw, "p4-40")).toBe(240);
   });
 
   it("falls back to the rectangle for anything it does not positively recognise", () => {
