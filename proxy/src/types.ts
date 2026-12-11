@@ -64,6 +64,7 @@ export interface Env {
   BLIPS_FRESH_TTL_MS?: string;        // default 3000
   BLIPS_SERVE_DEADLINE_MS?: string;   // default 3500 (cold-miss wait cap; see blips.ts)
   BLIPS_STALE_SERVE_MS?: string;      // default 12000 (in-band refresh past this age; see blips.ts)
+  BLIPS_MAX_PICTURE_AGE_S?: string;   // default MAX_PICTURE_AGE_S (pictureage.ts): the oldest picture served
   BLIPS_FEED_MAX_AGE_MS?: string;     // default 45000; a feed answering 200 with a picture older
                                       // than this is DEGRADED -> try the next feed (chain.ts).
                                       // Must stay >= 2 x the relay CACHE_TTL + 25s.
