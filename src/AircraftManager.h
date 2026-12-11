@@ -65,6 +65,7 @@
 #endif
 // THE MAP DRAW END
 #include "OverlapCount.h" // what collides with what on the radar (pure)
+#include "PollCadence.h" // when the next feed request is due: the pace, and the board's own share of a slower one (pure)
 #include "RadarZoom.h" // swipe-to-zoom: the ladder, one step, the idle test (pure)
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
@@ -567,6 +568,8 @@ private:
 
     unsigned long fetchInterval = 0;
     unsigned long lastFetch = 999999;
+    pollcadence::Pace pollPace;   // when the next feed request is due (PollCadence.h)
+    uint32_t pollOwn = 0;         // this board's own number, for its share of a slower pace; never printed
 
     // True once the first feed fetch has populated trackedAircraft. Lets the new-contact
     // buzzer chirp (HAS_AUDIO boards) stay silent through the initial bulk population and
