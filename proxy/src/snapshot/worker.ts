@@ -1,7 +1,7 @@
 // blipscope-snapshot: the Worker around the one snapshot holder (snapshot build plan; config snapshot.wrangler.toml).
 //
-// It has no route and no workers.dev URL. The only ways in are a service binding from our own proxies (fetch) and its
-// own cron (scheduled), which keeps the holder's loop armed while a run is open and logs one line saying which state
+// It has no route and no workers.dev URL. The only ways in are a service binding from our own proxies (fetch), one from
+// our own website (SiteReader, which can ask one question and nothing else) and its own cron (scheduled), which keeps the holder's loop armed while a run is open and logs one line saying which state
 // it found, so "not fetching" always says why (closed run, no key, no URL) instead of being silence.
 //
 // The worker's fetch reaches only the MAIN holder. The B2 control holder (holder.ts, CONTROL_NAME) is addressed by
@@ -10,7 +10,9 @@
 // PLACEMENT (plan section 2): the holder is created with a locationHint on its first get(). A Durable Object never
 // moves, so a hint that lands in the wrong place is answered by a NEW name (world-eu-2, "weur"), never a retry.
 
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { type HolderState, type SnapshotEnv, SnapshotHolderDO } from "./holder";
+import { type SiteAnswer, askHolder } from "./site";
 
 export { SnapshotHolderDO };
 
@@ -19,6 +21,13 @@ export const HOLDER_HINT: DurableObjectLocationHint = "eeur";
 
 function holder(env: SnapshotEnv) {
   return env.HOLDER.get(env.HOLDER.idFromName(HOLDER_NAME), { locationHint: HOLDER_HINT });
+}
+
+/** What the website's Worker binds to. It reaches `nearby` alone: not fetch, not the cells, not the control holder. */
+export class SiteReader extends WorkerEntrypoint<SnapshotEnv> {
+  async nearby(lat: unknown, lon: unknown): Promise<SiteAnswer> {
+    return askHolder(holder(this.env), lat, lon);
+  }
 }
 
 export default {

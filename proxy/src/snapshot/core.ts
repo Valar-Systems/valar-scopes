@@ -4,7 +4,12 @@
 // THE RATE IS AN AGREEMENT, NOT A TUNING KNOB. One fetch per 5 s is what adsb.fi agreed to. So:
 //   - starts are at least MIN_INTERVAL_MS apart, whatever SNAP_INTERVAL_MS says (a smaller value is raised, never obeyed);
 //   - never two fetches in flight: a tick that finds one running does nothing;
-//   - a 4xx (which adsb.fi counts against us) holds the next fetch for HOLD_4XX_MS, the same hold the chain uses.
+//   - a 4xx (which adsb.fi counts against us) holds the next fetch for HOLD_4XX_MS, the same hold the chain uses, and
+//     longer each time it is refused again (HOLDS_MS): running day and night with nobody watching, a key that has
+//     stopped working must not be tried every minute for a week.
+//
+// NO FETCH IS WAITED FOR WITHOUT END (FETCH_TIMEOUT_MS). "Never two in flight" means a fetch that never answered would
+// keep every later one from starting, and the holder would go on serving an older and older picture.
 //
 // THE KEY. It goes into one header, built here, `Authorization: Key <key>` (the owner's fact 2 of 12-07). It is
 // never logged, never in an error, never in a response header: every log line passes through redact() before it
@@ -16,9 +21,14 @@
 
 import { PointIndex, checkEveryPlace, worldCellCounts } from "./geo";
 import { type HeldAircraft, type ParsedSnapshot, parseSnapshot } from "./parse";
+import { SITE_DIST_NM, type SiteAnswer, isPlace } from "./site";
 
 export const MIN_INTERVAL_MS = 5000;
 export const HOLD_4XX_MS = 60_000;
+/** The hold after the 1st, 2nd, 3rd and every later 4xx in a row. A good fetch starts it again from the first. */
+export const HOLDS_MS = [HOLD_4XX_MS, 5 * 60_000, 15 * 60_000, 60 * 60_000] as const;
+/** How long to wait for a fetch's headers, and then again for its body. The probe's slowest whole fetch took 195 ms. */
+export const FETCH_TIMEOUT_MS = 20_000;
 export const TRACE_EVERY = 60;
 export const TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
 /** adsb.fi's own radius cap for a point query. */
@@ -32,6 +42,8 @@ export interface CoreDeps {
   now: () => number;
   log: (line: Record<string, unknown>) => void;
   userAgent: string;
+  /** Tests only: the limit, shortened. */
+  fetchTimeoutMs?: number;
 }
 
 export interface CoreConfig {
@@ -79,6 +91,7 @@ export class SnapshotCore {
   private inFlight = false;
   private lastStart = -Infinity;
   private fetches = 0;
+  private refusals = 0;
   private colo: string | null = null;
 
   constructor(private readonly deps: CoreDeps) {}
@@ -100,10 +113,28 @@ export class SnapshotCore {
     this.deps.log(JSON.parse(text) as Record<string, unknown>);
   }
 
+  /** `work`, or a rejection once the limit has passed. The request is aborted too, but the limit does not rely on it. */
+  private async bounded<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const limit = this.deps.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ctl.abort();
+        reject(new Error(`no answer in ${limit} ms`));
+      }, limit);
+    });
+    try {
+      return await Promise.race([work(ctl.signal), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async readColo(): Promise<void> {
     try {
-      const res = await this.deps.fetch(TRACE_URL, { headers: { "User-Agent": this.deps.userAgent } });
-      const text = await res.text();
+      const res = await this.bounded((signal) => this.deps.fetch(TRACE_URL, { headers: { "User-Agent": this.deps.userAgent }, signal }));
+      const text = await this.bounded(() => res.text());
       const m = /^colo=([A-Z]{3})$/m.exec(text);
       this.colo = m ? m[1] : null;
       this.emit({ evt: "snap_trace", ok: m !== null, colo: this.colo });
@@ -135,7 +166,8 @@ export class SnapshotCore {
       const headers: Record<string, string> = { Authorization: `Key ${cfg.key}`, "User-Agent": this.deps.userAgent };
       if (encoding !== "none") headers["Accept-Encoding"] = encoding;
       const fetchStart = this.deps.now();
-      const res = await this.deps.fetch(cfg.url, { headers });
+      const url = cfg.url;
+      const res = await this.bounded((signal) => this.deps.fetch(url, { headers, signal }));
       const fbMs = this.deps.now() - fetchStart;
       // Read BEFORE the body is touched: what came over the wire, not what the runtime decoded (plan section 3).
       const enc = res.headers.get("content-encoding") ?? "none";
@@ -143,12 +175,13 @@ export class SnapshotCore {
       const base = { evt: "snap_fetch", ...tags, n, enc_asked: encoding, status: res.status, colo: this.colo, fb_ms: fbMs, enc, clen };
       if (!res.ok) {
         await res.body?.cancel();
-        const hold = res.status >= 400 && res.status < 500;
-        this.emit({ ...base, ok: false, outcome: "http_error", held_ms: hold ? HOLD_4XX_MS : 0 });
+        const refused = res.status >= 400 && res.status < 500;
+        const holdMs = refused ? HOLDS_MS[Math.min(this.refusals++, HOLDS_MS.length - 1)] : 0;
+        this.emit({ ...base, ok: false, outcome: "http_error", held_ms: holdMs });
         const end = this.deps.now();
-        return { outcome: "http_error", next: hold ? end + HOLD_4XX_MS : Math.max(start + interval, end) };
+        return { outcome: "http_error", next: refused ? end + holdMs : Math.max(start + interval, end) };
       }
-      const buf = await res.arrayBuffer();
+      const buf = await this.bounded(() => res.arrayBuffer());
       const lastByte = this.deps.now();
       let json: unknown;
       try {
@@ -162,6 +195,7 @@ export class SnapshotCore {
         return { outcome: "refused", next: Math.max(start + interval, this.deps.now()) };
       }
       this.held = { snap: parsed, index: new PointIndex(parsed.positions), fbMs };
+      this.refusals = 0;
       this.emit({
         ...base,
         ok: true,
@@ -249,10 +283,23 @@ export class SnapshotCore {
       return new Response(JSON.stringify({ error: "bad_query" }), { status: 400, headers: this.proofHeaders() });
     }
     if (!this.held) return new Response(JSON.stringify({ error: "no_snapshot" }), { status: 503, headers: this.proofHeaders() });
-    const hits = this.held.index.within(lat, lon, distNm);
-    hits.sort((a, b) => a.distNm - b.distNm);
-    const ac = hits.map(({ item, distNm: d }) => ({ ...item, dst: Math.round(d * 1000) / 1000 }));
+    const ac = this.near(this.held, lat, lon, distNm);
     return new Response(JSON.stringify({ ac, now: this.held.snap.nowRaw, total: ac.length }), { headers: this.proofHeaders() });
+  }
+
+  /** The website's answer (site.ts): the same aircraft a point query gives, at the page's one fixed radius. */
+  answerSite(lat: number, lon: number): SiteAnswer {
+    if (!isPlace(lat, lon)) return { ok: false, error: "bad_place" };
+    if (!this.held) return { ok: false, error: "no_snapshot" };
+    const { snap } = this.held;
+    const ac = this.near(this.held, lat, lon, SITE_DIST_NM);
+    return { ok: true, ac, now: snap.nowRaw, nowMs: snap.nowMs, ageMs: this.deps.now() - snap.nowMs, total: ac.length };
+  }
+
+  private near(held: Held, lat: number, lon: number, distNm: number): (HeldAircraft & { dst: number })[] {
+    const hits = held.index.within(lat, lon, distNm);
+    hits.sort((a, b) => a.distNm - b.distNm);
+    return hits.map(({ item, distNm: d }) => ({ ...item, dst: Math.round(d * 1000) / 1000 }));
   }
 
   /** The every-location proof (plan Amendment 1), counts only: no coordinate leaves, cells are indices. */
