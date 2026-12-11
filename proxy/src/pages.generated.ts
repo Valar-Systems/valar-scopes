@@ -1096,8 +1096,9 @@ export const supportHtml = `<!DOCTYPE html>
        on 23 November also held the address and Cloudflare's estimate of its location,
        and the last of those are deleted by 1 December. Your
        browser's visits to these pages are logged too. Cloudflare keeps these logs for
-       up to seven days. Our records that a device checked in, and on which model and
-       firmware, also name the device and are kept for three months. Neither ever holds
+       up to seven days. Our records that a device checked in, on which model and
+       firmware, and how many aircraft were in each radar answer, also name the device
+       and are kept for three months. Neither ever holds
        the device's key. When we have no details for an aircraft, we keep its code for
        three months so the gap can be filled, never with your Blipscope's identifier. When
        we don't have its route yet, we ask adsb.lol, sending its callsign and position and
