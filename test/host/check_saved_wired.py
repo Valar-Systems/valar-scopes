@@ -12,6 +12,10 @@ from the source by brace matching.
   W5  No settings name is longer than the 15 characters the store takes. Such a name is never stored, and from v21 on
       it would make every save answer NOT SAVED.
   W6  /location: the refusal comes before the reply that echoes the position.
+  W7  /enroll-key REMOVES the override, and that is right only while an absent "cloud-key" means "use the device's own
+      key". So: AircraftManager takes the override through GetStoredString and, when it is empty, takes "cloud-key-fac";
+      GetStoredString gives an empty text for a key that is not there; the page reads it with an empty default; and
+      these are its only two readers in src/ and include/. A third one is a decision.
 
 CONTROLS: /save's body holds TrySaveCoord, /enroll-key's holds wellFormed and /location's holds ParseLocation, and the
 names found include one from each place they are written, so a reader that finds nothing cannot pass.
@@ -22,11 +26,16 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from check_picture_age_wired import strip_comments   # one comment rule for these checks
-
 WRITE = r"\bprefs\.(?:put\w+|remove|clear)\("
 MAX_NAME = 15
+# Read over whole files here, so a "/*" or "//" inside a text (a URL, a route) must not start a comment: texts are
+# matched first and kept, comments are dropped. check_picture_age_wired.py's simpler rule is for one function's body.
+TOKENS = re.compile(r'R"(\w*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'|//[^\n]*|/\*.*?\*/', re.S)
+
+
+def code(s):
+    """s without its comments."""
+    return TOKENS.sub(lambda m: " " if m.group(0).startswith(("//", "/*")) else m.group(0), s)
 
 
 def handlers(src):
@@ -37,7 +46,7 @@ def handlers(src):
         for j in range(m.end() - 1, len(src)):
             depth += {"{": 1, "}": -1}.get(src[j], 0)
             if depth == 0:
-                out[m.group(1)] = re.sub(r"\s+", " ", strip_comments(src[m.end() - 1:j + 1]))
+                out[m.group(1)] = re.sub(r"\s+", " ", code(src[m.end() - 1:j + 1]))
                 break
     return out
 
@@ -52,7 +61,7 @@ def main():
         print(__doc__)
         return 2
     text = {}
-    for rel in ("src/ConfigurationWebServer.cpp", "src/AircraftInfoFields.cpp", "include/DispSpeed.h"):
+    for rel in ("src/ConfigurationWebServer.cpp", "src/AircraftInfoFields.cpp", "include/DispSpeed.h", "src/AircraftManager.cpp"):
         try:
             text[rel] = open(f"{sys.argv[1]}/{rel}", encoding="utf-8").read()
         except OSError as e:
@@ -66,7 +75,7 @@ def main():
             return 2
     save, enroll, location = h["/save"], h["/enroll-key"], h["/location"]
 
-    names = re.findall(r'\b(?:TrySaveParam|TrySaveCoord|SaveToggle|prefs\.putString|prefs\.remove)\("([^"]*)"', strip_comments(src))
+    names = re.findall(r'\b(?:TrySaveParam|TrySaveCoord|SaveToggle|prefs\.putString|prefs\.remove)\("([^"]*)"', code(src))
     names += re.findall(r'\{ "([^"]+)",\s*"[^"]*",\s*(?:true|false)', text["src/AircraftInfoFields.cpp"])
     names += re.findall(r'\bkKey = "([^"]*)"', text["include/DispSpeed.h"])
     missing = {"map-terrain", "latitude", "lookup-alert", "cloud-key-fac", "info-route", "disp-speed"} - set(names)
@@ -77,7 +86,7 @@ def main():
 
     writers = {r for r, b in h.items() if re.search(WRITE, b)}
     in_handlers = sum(len(re.findall(WRITE, b)) for b in h.values())
-    in_file = len(re.findall(WRITE, strip_comments(src)))
+    in_file = len(re.findall(WRITE, code(src)))
     w1 = (writers == {"/location", "/save", "/enroll-key"} and in_handlers == in_file
           and all(h[r].count("checkedprefs::CheckedPrefs prefs;") == 1
                   and len(re.findall(r"\bPreferences\b", h[r])) == 0 for r in writers))
@@ -111,14 +120,31 @@ def main():
     at = [location.find(s) for s in order]
     w6 = all(a >= 0 for a in at) and at == sorted(at) and all(location.count(s) == 1 for s in order)
 
+    fold = {rel: re.sub(r"\s+", " ", code(text[rel])) for rel in ("src/AircraftManager.cpp", "src/ConfigurationWebServer.cpp")}
+    readers = []
+    for top in ("src", "include"):
+        for d, _, files in os.walk(os.path.join(sys.argv[1], top)):
+            for f in sorted(files):
+                if f.endswith((".cpp", ".h")):
+                    readers += [f] * len(re.findall(r'\b(?:GetStoredString|getString|getType|isKey)\("cloud-key"',
+                                                    code(open(os.path.join(d, f), encoding="utf-8").read())))
+    w7 = (fold["src/AircraftManager.cpp"].count(
+              'cloudKey = configServer.GetStoredString("cloud-key"); cloudKey.trim(); if (cloudKey.isEmpty()) { '
+              'cloudKey = configServer.GetStoredString("cloud-key-fac");') == 1
+          and fold["src/ConfigurationWebServer.cpp"].count(
+              'const String value = prefs.isKey(key) ? prefs.getString(key, "") : String(); prefs.end(); return value;') == 1
+          and fold["src/ConfigurationWebServer.cpp"].count('prefs.getString("cloud-key", "")') == 1
+          and sorted(readers) == ["AircraftManager.cpp", "ConfigurationWebServer.cpp"])
+
     for name, ok in (("W1 the three handlers that write settings use the checked store, and nothing else writes one", w1),
                      ("W2 /save answers a refused setting first", w2),
                      ("W3 /enroll-key: the override goes after the key is stored, \"verified\" after the refusal", w3),
                      ("W4 the screen-speed restart needs its value stored", w4),
                      ("W5 every settings name fits the store", w5),
-                     ("W6 /location answers a refused position first", w6)):
+                     ("W6 /location answers a refused position first", w6),
+                     ("W7 an absent override means the device's own key, for both of its readers", w7)):
         print(f"{name}: {ok}")
-    return 0 if (w1 and w2 and w3 and w4 and w5 and w6) else 1
+    return 0 if (w1 and w2 and w3 and w4 and w5 and w6 and w7) else 1
 
 
 if __name__ == "__main__":

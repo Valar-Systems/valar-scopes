@@ -1,5 +1,5 @@
 """The settings page's "not stored" answer: its sabotages (include/CheckedPrefs.h). Each plants ONE break into a copy of
-include/CheckedPrefs.h or src/ConfigurationWebServer.cpp and requires the checks to turn red in exactly the cases named,
+include/CheckedPrefs.h, src/ConfigurationWebServer.cpp or src/AircraftManager.cpp and requires the checks to turn red in exactly the cases named,
 no fewer and no more. The tree itself is never touched. Every row's cases were written down before the code.
 
     python -I sabotage_checked_prefs.py [<repo-root> <c++ compiler>]   exit 0 every sabotage as predicted, 1 otherwise, 2 rig
@@ -26,6 +26,7 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 
 HEADER = os.path.join("include", "CheckedPrefs.h")
 SOURCE = os.path.join("src", "ConfigurationWebServer.cpp")
+MANAGER = os.path.join("src", "AircraftManager.cpp")
 COUNT = "        ++tally_.refused;\n"
 STORES = ("        esp_err_t err = _started ? nvs_set_str(_handle, key, value.c_str()) : ESP_ERR_NVS_INVALID_HANDLE;\n"
           "        if (err == ESP_OK) err = nvs_commit(_handle);\n        return Note(key, err);\n")
@@ -38,6 +39,8 @@ KEY_SAYS = '        if (checkedprefs::RefusalOf(prefs.Writes(), "key", why, size
 LOC_PREFS = "        checkedprefs::CheckedPrefs prefs;\n        prefs.begin(\"config\", false);\n        if (prefs.putString(\"latitude\""
 LOC_SAYS = '        if (checkedprefs::RefusalOf(prefs.Writes(), "location", why, sizeof why)) {\n'
 OVERRIDE = '        if (keyStored) prefs.remove("cloud-key");\n'
+ABSENT_READ = '    const String value = prefs.isKey(key) ? prefs.getString(key, "") : String();\n'
+OWN_KEY = '        cloudKey = configServer.GetStoredString("cloud-key-fac");\n'
 SPEED = "            if (stored && dispspeed::Reboots(d)) {\n"
 
 # (label, file, old, new, the cases that must go red: test rows for the header, W rows for the source)
@@ -62,12 +65,16 @@ PLANTS = [
      '        SaveToggle("lookup-alert");\n        SaveToggle("lookup-alert-two");\n', {"W5"}),
     ("X13 /location on the core's own class", SOURCE, LOC_PREFS, LOC_PREFS.replace("checkedprefs::CheckedPrefs", "Preferences"), {"W1"}),
     ("X14 /location answers without looking", SOURCE, LOC_SAYS, "        if (false) {\n", {"W6"}),
+    ("X15 an absent setting reads as a dash", SOURCE, ABSENT_READ, ABSENT_READ.replace("String();", 'String("-");'), {"W7"}),
+    ("X16 an empty override no longer means the device's own key", MANAGER, OWN_KEY, "", {"W7"}),
+    ("X17 a third reader asks whether the override exists", MANAGER, OWN_KEY,
+     '        if (configServer.prefs.isKey("cloud-key")) return;\n' + OWN_KEY, {"W7"}),
 ]
 
 TEST = "test_checked_prefs"
 CHECKS = 22
 WIRED = os.path.join("test", "host", "check_saved_wired.py")
-ALSO_READ = [os.path.join("src", "AircraftInfoFields.cpp"), os.path.join("include", "DispSpeed.h")]
+ALSO_READ = [SOURCE, MANAGER, os.path.join("src", "AircraftInfoFields.cpp"), os.path.join("include", "DispSpeed.h")]
 
 
 def red(output):
