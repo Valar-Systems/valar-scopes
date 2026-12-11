@@ -37,6 +37,9 @@ export interface RequestMetric {
   /** /basemap only: the branch the request took (docs/basemap-branch-log.md). It reaches the log line through
    *  record()'s spread and is NOT written to the dataset point, whose blobs are positional (see record()). */
   bm?: BasemapBranch;
+  /** /blips only: how many aircraft the answer held, without Santa. Set only on a 200. It goes to the dataset point and NOT
+   *  to the log line, whose exact keys are pinned and published (record()). */
+  aircraft?: number;
 }
 
 // Device attribution for a metric, applied ONLY once a request has proven it
@@ -248,7 +251,7 @@ export function record(env: Env, m: RequestMetric): void {
   // The console line carries `devl`, the device LABEL, and NEVER `dev` (the owner's ruling, 2026-11-17;
   // docs/workers-logs-invocation-off.md). `dev` stays in the Analytics Engine point below. test/device-label.test.ts
   // pins the line's EXACT key set, so `dev` coming back, or a new field such as an address, turns it red.
-  const { dev: _dev, ...line } = m;
+  const { dev: _dev, aircraft, ...line } = m;
   console.log(JSON.stringify({ evt: "req", ...line }));
   try {
     const sampled = m.status < 400 && (m.cache === "HIT" || m.cache === "STALE");
@@ -258,9 +261,13 @@ export function record(env: Env, m: RequestMetric): void {
     // the meaning of three months of retained points. Append-only is the rule for
     // this dataset -- same reasoning as the schema evolution rule in the README.
     const route = routeTemplate(m.ep);
+    //
+    // double5 is the number of aircraft in a radar answer, and blob7 = "n" says the row HAS one: Analytics Engine reads a
+    // missing double as 0, and a refused answer, another route or a row from before this must never read as an empty sky.
+    const counted = aircraft !== undefined;
     env.METRICS?.writeDataPoint({
-      blobs: [route, m.cache ?? "", m.upstream ?? "", m.model, m.dev ?? "", m.fw ?? ""],
-      doubles: [m.status, m.ms, m.upstreamMs ?? 0, sampled ? 1 / HIT_SAMPLE_RATE : 1],
+      blobs: [route, m.cache ?? "", m.upstream ?? "", m.model, m.dev ?? "", m.fw ?? "", ...(counted ? ["n"] : [])],
+      doubles: [m.status, m.ms, m.upstreamMs ?? 0, sampled ? 1 / HIT_SAMPLE_RATE : 1, ...(counted ? [aircraft] : [])],
       indexes: [route],
     });
     // A FAILED request (5xx) also records the Cloudflare data centre that served it -- on a point of its own, the
