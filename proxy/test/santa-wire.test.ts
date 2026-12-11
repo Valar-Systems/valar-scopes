@@ -12,6 +12,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import src from "virtual:santa-sources";
 import { DetailsCore, __tapEnrichRequest, type CoreEnv } from "../src/screen/details";
+import { SANTA_PICTURE_KEYS } from "../src/santa/picture-keys.generated";
 import {
   SANTA,
   STOPS,
@@ -208,8 +209,11 @@ describe("Santa on the wire (registration section 7)", () => {
   it("W06 his card, both directions", async () => {
     __resetSantaForTests();
     expect(MXP).toBeGreaterThanOrEqual(0);
-    expect(await enrich(hexFor(MXP, 0), "SANTA", midOffset())).toEqual({ v: 1, r: "", t: "", tn: "Reindeer sleigh", op: "", o: "NPOL", d: "MXP" });
-    expect(await enrich(hexFor(MXP, 1), "SANTA", midOffset())).toEqual({ v: 1, r: "", t: "", tn: "Reindeer sleigh", op: "", o: "MXP", d: "NPOL" });
+    // enrich() sends no firmware header, so the picture is the rectangle (correction 8); P02 does the other sizes.
+    const picture = { p: "/api/v1/blipscope/photo/" + SANTA_PICTURE_KEYS.legacy, pk: "hex" };
+    expect(SANTA_PICTURE_KEYS.legacy).toMatch(/^photo:SANTA-[0-9a-f]{8}$/);
+    expect(await enrich(hexFor(MXP, 0), "SANTA", midOffset())).toEqual({ v: 1, r: "", t: "", tn: "Reindeer sleigh", op: "", o: "NPOL", d: "MXP", ...picture });
+    expect(await enrich(hexFor(MXP, 1), "SANTA", midOffset())).toEqual({ v: 1, r: "", t: "", tn: "Reindeer sleigh", op: "", o: "MXP", d: "NPOL", ...picture });
   });
 
   it("W07 cs SANTA outside the envelope, killed, or on an unassigned hex: the empty body and no fetch", async () => {
