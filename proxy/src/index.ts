@@ -33,7 +33,7 @@ import { PRODUCTS, ROUTED } from "./wx/products";
 import { handleWeatherscope, weatherscopeHealth } from "./weatherscope/handler";
 import { routesHealth } from "./routeshealth";
 import { sitefeedHealth } from "./sitefeed/bend";
-import { santaHealth } from "./santa/santa";
+import { santaEnrich, santaHealth } from "./santa/santa";
 import { santaPhoto } from "./santa/picture";
 
 // Authenticate a request. Per-device keys are now the ONLY way in: an
@@ -436,7 +436,8 @@ async function route(
   if (airportMatch) return handleAirportByCode(env, airportMatch[1] as string);
   if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env);
   const enrichMatch = api.suffix.match(/^enrich\/([^/]+)$/);
-  if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta);
+  // Santa may answer first, and only here (src/santa/santa.ts): the screen service calls handleEnrich without him.
+  if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta, santaEnrich);
   const photoMatch = api.suffix.match(/^photo\/([^/]+)$/);
   // Santa's picture first, from the bundle (src/santa/picture.ts: his keys only, no KV read); every other key unchanged.
   if (photoMatch) return santaPhoto(photoMatch[1] as string) ?? handlePhoto(env, photoMatch[1] as string);

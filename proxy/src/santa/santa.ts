@@ -223,8 +223,12 @@ const BODY_T = /^\{"v":\d+,"t":(-?\d+),/; // blipsBody's own key order (schema.t
  * stored body can contain him. Any body it does not change goes out as the same string, unparsed.
  *
  * ORDER IS PART OF THE DESIGN (registration section 7, X3/X4): the envelope, then the kill read, then sleigh().
+ *
+ * HE IS ALWAYS ONE ROW MORE, also when the list is already as long as the board asked for (correction 13.4, option c):
+ * no aircraft loses its row to him. v20 takes it: its parser has no row bound and its only cut is MAX_AIRCRAFT, 60,
+ * against the 40 it asks for. `t` is never touched, so his row says nothing about the picture's age.
  */
-export async function addSanta(body: string, env: Env, lat: number, lon: number, rReq: number, limit: number): Promise<string> {
+export async function addSanta(body: string, env: Env, lat: number, lon: number, rReq: number): Promise<string> {
   try {
     const m = BODY_T.exec(body);
     if (!m) return body;
@@ -239,8 +243,7 @@ export async function addSanta(body: string, env: Env, lat: number, lon: number,
     const parsed = JSON.parse(body) as { v: number; t: number; n: number; a: unknown[][] };
     if (parsed.a.some((r) => r[0] === row.hex)) return body; // a row already carries his hex: leave it alone
     const santaRow = [row.hex, SANTA.CS, Math.round(row.lat * 1e4), Math.round(row.lon * 1e4), SANTA.ALT_FT, row.gsKt, row.trackDeg, 0, 0, 0];
-    // n <= limit always: with a full list he replaces the last row, the farthest from the tile centre.
-    parsed.a = parsed.a.length < limit ? [...parsed.a, santaRow] : [...parsed.a.slice(0, Math.max(0, limit - 1)), santaRow];
+    parsed.a = [...parsed.a, santaRow];
     parsed.n = parsed.a.length;
     return JSON.stringify(parsed);
   } catch {
@@ -254,6 +257,14 @@ export async function addSanta(body: string, env: Env, lat: number, lon: number,
  * His card, or the empty body, for a SANTA request on a hex in his block; null for anything else, which then takes
  * the normal path unchanged (a real aircraft that ever holds one of these addresses keeps its card: a wrong exclusion
  * blanks something real, a normal lookup costs one request). Reads no KV key but cfg:santa and calls no upstream.
+ *
+ * WHEN HE IS NOT FLYING -- outside the envelope, or switched off -- callsign SANTA on a hex in the block gets the EMPTY
+ * card, not a lookup. That is safe because the block is nobody's: S02-S04 read the firmware's and the Worker's own
+ * tables and find it outside every non-ICAO and military range and inside a gap of the country table, so there is no
+ * aircraft to blank. Both must hold, the block AND the callsign, and no other callsign on those hexes is touched.
+ *
+ * PASSED IN BY index.ts as handleEnrich's `answerFirst`, and named nowhere else (W13): the screen service calls
+ * handleEnrich without it.
  */
 export async function santaEnrich(env: Env, hex: string, cs: string, meta: RequestMetric, request: Request): Promise<Response | null> {
   if (!inSantaBlock(hex)) return null;

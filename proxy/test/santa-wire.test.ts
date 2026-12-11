@@ -1,6 +1,9 @@
-// W01-W14 of the Santa registration (_handoffs/map-server/santa/santa-registration-20261207.md, 3760f9c914ae,
-// section 7): the Worker, through its own dispatch. Each test is named by its id. Time is moved into the window by
-// the staging seam SANTA_CLOCK_OFFSET_S, passed as an env override exactly as staging would set it.
+// W01-W17 of the Santa registration (_handoffs/map-server/santa/santa-registration-20261207.md, section 7 and
+// correction 13): the Worker, through its own dispatch. Each test is named by its id. Time is moved by the staging seam
+// SANTA_CLOCK_OFFSET_S, passed as an env override exactly as staging would set it: into the window, and also OUT of it,
+// so no test depends on the day it runs. (Until 2026-12-11 "outside" was simply today's clock, which would have turned
+// every server PR red from 23 Dec, and W10 until the removal in January.) Every other suite runs a year back, by the
+// pool's default (vitest.config.mts).
 //
 // CONTROLS (W01, W08, W12, W13, W14) touch no santa function that the stub makes throw, so they are green against the
 // stub as section 7 predicts; every other test is red against it.
@@ -8,6 +11,7 @@ import { fetchMock } from "cloudflare:test";
 import { env } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import src from "virtual:santa-sources";
+import { DetailsCore, __tapEnrichRequest, type CoreEnv } from "../src/screen/details";
 import {
   SANTA,
   STOPS,
@@ -18,7 +22,7 @@ import {
   passPlan,
   type Plan,
 } from "../src/santa/santa";
-import { apiRequest, call, makeAc, pointBody } from "./helpers";
+import { apiRequest, call, hexBody, makeAc, pointBody, testEnv } from "./helpers";
 
 beforeAll(() => {
   fetchMock.activate();
@@ -30,6 +34,7 @@ const LOL = "https://api.adsb.lol";
 const ENV_LO = 1798027200;
 const ENV_HI = 1798286400;
 const MID = 1798156800; // 2026-12-25T00:00Z, inside the envelope
+const BEFORE = ENV_LO - 14 * 86400; // 2026-12-09T12:00Z, two weeks before it opens
 
 /** Reset santa's per-isolate memo when the module is built; a no-op against the stub (controls only). */
 function resetIfBuilt(): void {
@@ -60,6 +65,9 @@ function spyKv(failKey?: string): { kv: KVNamespace; reads: string[] } {
   return { kv, reads };
 }
 const offsetTo = (tEff: number, tNow: number) => String(tEff - tNow);
+const nowS = () => Math.floor(Date.now() / 1000);
+/** The override that puts a request two weeks before his window, whatever the day. */
+const outside = () => ({ SANTA_CLOCK_OFFSET_S: offsetTo(BEFORE, nowS()) });
 function firstAlertCentre(lat: number, lon: number, r: number): number {
   const plan = passPlan(lat, lon, r) as Plan;
   for (let k = 0; ; k++) {
@@ -87,7 +95,7 @@ describe("Santa on the wire (registration section 7)", () => {
     resetIfBuilt();
     const { kv, reads } = spyKv();
     fetchMock.get(LOL).intercept({ path: "/v2/lat/-23.55/lon/-46.65/dist/24" }).reply(200, pointBody([makeAc({ lat: -23.55, lon: -46.65 })], Date.now()));
-    await blips("-23.55", "-46.65", 40, 40, { ENRICH_KV: kv });
+    await blips("-23.55", "-46.65", 40, 40, { ENRICH_KV: kv, ...outside() });
     // The spy is wired into the Worker: it saw the auth layer's revocation read. That read is memoised per isolate for
     // 60 s (revocation.ts), so this test runs FIRST in the file, where the memo is cold; moved, it fails loudly.
     expect(reads).toContain("cfg:revoked");
@@ -98,7 +106,7 @@ describe("Santa on the wire (registration section 7)", () => {
     resetIfBuilt();
     const nowMs = Date.now();
     fetchMock.get(LOL).intercept({ path: "/v2/lat/35.00/lon/139.00/dist/24" }).reply(200, pointBody([makeAc({ lat: 35.0, lon: 139.0 })], nowMs));
-    const { text } = await blips("35.00", "139.00", 40, 40);
+    const { text } = await blips("35.00", "139.00", 40, 40, outside());
     const row = ["4b1817", "SWR123", 350000, 1390000, 37000, 451, 231, -704, 4, 2];
     expect(text).toBe(JSON.stringify({ v: 1, t: Math.floor(nowMs / 1000), n: 1, a: [row] }));
   });
@@ -130,25 +138,35 @@ describe("Santa on the wire (registration section 7)", () => {
     expect(cached.n).toBe(1);
   });
 
-  it("W04 for limit 1..60, n = a.length <= limit, and with a full list he replaces the last row", async () => {
+  it("W04 he is one row more, also when the list is full: for limit 1..60 every aircraft keeps its row", async () => {
     __resetSantaForTests();
-    const t = firstAlertCentre(30.0, 31.2, 40);
-    // 60 aircraft at strictly increasing distance from the tile centre, so the order is known.
-    const fleet = Array.from({ length: 60 }, (_, i) =>
-      makeAc({ hex: (0x700000 + i).toString(16), lat: 30.0 + 0.001 * (i + 1), lon: 31.2 }),
-    );
-    for (let limit = 1; limit <= 60; limit++) {
+    // Aircraft at strictly increasing distance from the tile centre, so the order is known.
+    const fleet = (n: number, lat: number, lon: number) =>
+      Array.from({ length: n }, (_, i) => makeAc({ hex: (0x700000 + i).toString(16), lat: lat + 0.001 * (i + 1), lon }));
+    /** The same stored picture twice: as the board would have had it without him, then with him. */
+    const both = async (lat: string, lon: string, planes: Record<string, unknown>[], limit: number) => {
       const nowMs = Date.now();
-      fetchMock.get(LOL).intercept({ path: "/v2/lat/30.00/lon/31.20/dist/24" }).reply(200, pointBody(fleet, nowMs));
-      const { text } = await blips("30.00", "31.20", 40, limit, { SANTA_CLOCK_OFFSET_S: offsetTo(t, Math.floor(nowMs / 1000)) });
-      const body = JSON.parse(text);
-      expect(body.n).toBe(body.a.length);
-      expect(body.n).toBe(limit);
-      expect(body.a[limit - 1][1]).toBe("SANTA");
-      expect(body.a.slice(0, limit - 1).map((row: unknown[]) => row[0])).toEqual(
-        fleet.slice(0, limit - 1).map((a) => a.hex),
+      fetchMock.get(LOL).intercept({ path: `/v2/lat/${lat}/lon/${lon}/dist/24` }).reply(200, pointBody(planes, nowMs));
+      const without = JSON.parse((await blips(lat, lon, 40, limit, outside())).text);
+      const t = firstAlertCentre(Number(lat), Number(lon), 40);
+      const withHim = JSON.parse(
+        (await blips(lat, lon, 40, limit, { SANTA_CLOCK_OFFSET_S: offsetTo(t, Math.floor(nowMs / 1000)), BLIPS_FRESH_TTL_MS: "60000" })).text,
       );
+      return { without, withHim };
+    };
+    const planes = fleet(60, 30.0, 31.2);
+    for (let limit = 1; limit <= 60; limit++) {
+      const { without, withHim } = await both("30.00", "31.20", planes, limit);
+      expect(without.a.map((row: unknown[]) => row[0])).toEqual(planes.slice(0, limit).map((a) => a.hex)); // full
+      expect([limit, withHim.n, withHim.a.length]).toEqual([limit, limit + 1, limit + 1]);
+      expect(withHim.a.slice(0, limit)).toEqual(without.a); // every aircraft, unchanged and in its place
+      expect(withHim.a[limit][1]).toBe("SANTA");
     }
+    // And a list with room to spare: the same rule.
+    const { without, withHim } = await both("30.50", "31.20", fleet(7, 30.5, 31.2), 40);
+    expect([without.n, withHim.n, withHim.a.length]).toEqual([7, 8, 8]);
+    expect(withHim.a.slice(0, 7)).toEqual(without.a);
+    expect(withHim.a[7][1]).toBe("SANTA");
   }, 120_000);
 
   it("W05 kill: absent and 'on' run; 'off', 'x', empty and a failed read kill", async () => {
@@ -184,7 +202,7 @@ describe("Santa on the wire (registration section 7)", () => {
     expect(res.status).toBe(200);
     return res.json() as Promise<Record<string, unknown>>;
   }
-  const midOffset = () => MID - Math.floor(Date.now() / 1000);
+  const midOffset = () => MID - nowS();
   const EMPTY = { v: 1, r: "", t: "", tn: "", op: "", o: "", d: "" };
 
   it("W06 his card, both directions", async () => {
@@ -197,7 +215,7 @@ describe("Santa on the wire (registration section 7)", () => {
   it("W07 cs SANTA outside the envelope, killed, or on an unassigned hex: the empty body and no fetch", async () => {
     __resetSantaForTests();
     const spy = vi.spyOn(globalThis, "fetch");
-    expect(await enrich(hexFor(MXP, 0), "SANTA", 0)).toEqual(EMPTY); // Dec 7: outside
+    expect(await enrich(hexFor(MXP, 0), "SANTA", BEFORE - nowS())).toEqual(EMPTY); // before
     expect(await enrich(hexFor(MXP, 0), "SANTA", ENV_HI - Math.floor(Date.now() / 1000) + 60)).toEqual(EMPTY); // after
     const unassigned = (SANTA.BLOCK_LO + 2 * STOPS.length).toString(16);
     expect(await enrich(unassigned, "SANTA", midOffset())).toEqual(EMPTY);
@@ -222,7 +240,7 @@ describe("Santa on the wire (registration section 7)", () => {
     const base = spyKv();
     await call(apiRequest("/v1/enrich/2b0001?cs=SANTA"), { ENRICH_KV: base.kv });
     const spy = vi.spyOn(globalThis, "fetch");
-    for (const [hex, offset] of [[hexFor(MXP, 0), midOffset()], [hexFor(MXP, 1), 0]] as const) {
+    for (const [hex, offset] of [[hexFor(MXP, 0), midOffset()], [hexFor(MXP, 1), BEFORE - nowS()]] as const) {
       const s = spyKv();
       await enrich(hex, "SANTA", offset, s.kv);
       const extra = s.reads.filter((k) => k !== "cfg:santa" && !base.reads.includes(k));
@@ -237,15 +255,19 @@ describe("Santa on the wire (registration section 7)", () => {
       const res = await call(new Request("https://proxy.test/healthz"), { SANTA_CLOCK_OFFSET_S: String(offset) });
       return ((await res.json()) as { santa: unknown }).santa;
     };
-    const now = () => Math.floor(Date.now() / 1000);
-    expect(await health(0)).toEqual({ state: "before", kill: "unread", offsetS: 0 });
-    let off = MID - now();
+    // With no offset, as production runs: the state is today's own, worked out here from the clock.
+    const t = nowS();
+    const state = t < ENV_LO ? "before" : t >= ENV_HI ? "after" : "open";
+    expect(await health(0)).toEqual({ state, kill: state === "open" ? "run" : "unread", offsetS: 0 });
+    let off = BEFORE - nowS();
+    expect(await health(off)).toEqual({ state: "before", kill: "unread", offsetS: off });
+    off = MID - nowS();
     expect(await health(off)).toEqual({ state: "open", kill: "run", offsetS: off });
     await env.ENRICH_KV.put("cfg:santa", "off");
-    off = MID - now();
+    off = MID - nowS();
     expect(await health(off)).toEqual({ state: "open", kill: "killed", offsetS: off });
     await env.ENRICH_KV.delete("cfg:santa");
-    off = ENV_HI + 3600 - now();
+    off = ENV_HI + 3600 - nowS();
     expect(await health(off)).toEqual({ state: "after", kill: "unread", offsetS: off });
   });
 
@@ -280,15 +302,111 @@ describe("Santa on the wire (registration section 7)", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("W13 GUARD: nothing under src/screen/ or src/sitefeed/ imports src/santa/", () => {
-    const files = Object.keys(src.guarded);
-    expect(files.some((f) => f.endsWith("src/screen/answer.ts"))).toBe(true); // the guarded set is the real one
-    expect(files.some((f) => f.includes("src/sitefeed/"))).toBe(true);
-    // `from "..."`, `import("...")` AND a bare side-effect `import "..."` (X9 found the last one missing).
-    const importers = files.filter((f) =>
-      /(?:\bfrom\s*|\bimport\s*\(?\s*)["'][^"']*santa[^"']*["']/.test(src.guarded[f] as string),
-    );
-    expect(importers).toEqual([]);
+  it("W13 GUARD: no import path leads from the screen or the site feed to src/santa/, and only index.ts passes him in", () => {
+    /** Every file reachable at run time from `roots`, and every import of our own the walk could not follow. */
+    const walk = (roots: string[]) => {
+      const seen = new Set<string>();
+      const lost: string[] = [];
+      const todo = [...roots];
+      while (todo.length > 0) {
+        const f = todo.pop() as string;
+        if (seen.has(f)) continue;
+        seen.add(f);
+        for (const spec of src.imports[f] ?? []) {
+          if (!spec.startsWith(".")) {
+            if (spec === "<computed>") lost.push(`${f}: ${spec}`);
+            continue; // a package or cloudflare:* -- not our source
+          }
+          const base = new URL(spec, `file:///${f}`).pathname.slice(1);
+          const hit = [`${base}.ts`, `${base}/index.ts`, base].find((p) => p in src.imports);
+          if (hit) todo.push(hit);
+          else lost.push(`${f}: ${spec}`);
+        }
+      }
+      return { seen, lost };
+    };
+    const under = (dir: string) => Object.keys(src.imports).filter((f) => f.startsWith(dir));
+    const santa = (seen: Set<string>) => [...seen].filter((f) => f.startsWith("src/santa/")).sort();
+
+    const screen = walk(under("src/screen/"));
+    const siteFeed = walk(under("src/sitefeed/"));
+    expect(under("src/sitefeed/").length).toBeGreaterThan(0);
+    expect([...screen.lost, ...siteFeed.lost]).toEqual([]);
+    expect([santa(screen.seen), santa(siteFeed.seen)]).toEqual([[], []]);
+    // CONTROLS: the walk from the screen does go through enrich.ts, and the same walk from the boards' entry finds him.
+    expect(screen.seen.has("src/enrich.ts")).toBe(true);
+    expect(walk(["src/index.ts"]).seen.has("src/santa/santa.ts")).toBe(true);
+
+    const naming = Object.keys(src.srcTs).filter((f) => !f.startsWith("src/santa/") && (src.srcTs[f] as string).includes("santaEnrich"));
+    expect(naming).toEqual(["src/index.ts"]);
+  });
+
+  it("W15 the screen's details for his hex and callsign are the normal answer, never his card", async () => {
+    __resetSantaForTests();
+    const hex = hexFor(MXP, 0); // b1216e, the one W02 pins
+    const clock = { SANTA_CLOCK_OFFSET_S: String(midOffset()) }; // inside the envelope; cfg:santa absent = run
+    await env.ENRICH_KV.put("cfg:screen-blocked", "[]");
+    // The screen hands a callsign on only when the route mirror holds it (details.ts, P-R1). This row makes it hold
+    // SANTA, so the callsign does reach handleEnrich and the function argument is all that keeps him out (X12).
+    await env.ENRICH_KV.put("rt:SANTA", JSON.stringify({ o: "ZRH", d: "MXP" }));
+    fetchMock.get(LOL).intercept({ path: `/v2/hex/${hex}` }).reply(200, hexBody([makeAc({ hex, flight: "SANTA   ", r: "X-SYNTH", t: "A320" })]));
+    const row = { hex, cs: "SANTA", lat: 47.4, lon: 8.55, alt_ft: 2500, gs_kt: 450, track_deg: 180, vrate_fpm: 0, category: 0, seen_s: 0, t: "A320", desc: null, dbFlags: null };
+    const feed = {
+      available: true, v: 2, centre: { lat: 47.45, lon: 8.55 }, radius_km: 40, t: nowS(), age_s: 1, stale: false,
+      source: "adsb.lol", attribution: "fixture", attribution_url: "https://example.test/", aircraft: [row],
+    };
+    const background: Promise<unknown>[] = [];
+    const askedFor: Array<string | null> = [];
+    __tapEnrichRequest((r) => void askedFor.push(new URL(r.url).searchParams.get("cs")));
+    let out;
+    try {
+      const core = new DetailsCore(
+        { ...testEnv(clock), SITE_FEED: { snapshot: async () => feed }, SCREEN_LIMIT_WEBSITE_PER_MIN: "10", SCREEN_RESOLVE_PER_MIN: "10" } as unknown as CoreEnv,
+        (p) => void background.push(p),
+      );
+      out = await core.serve({ method: "enrich", caller: "website", model: "s3-128", hex });
+      await Promise.allSettled(background);
+    } finally {
+      __tapEnrichRequest(undefined);
+    }
+    expect(askedFor).toEqual(["SANTA"]);
+    const text = JSON.stringify(out);
+    expect(text).toContain('"r":"X-SYNTH"'); // the normal answer, from the aircraft record
+    for (const his of ["Reindeer sleigh", "NPOL", "photo:SANTA"]) expect(text).not.toContain(his);
+    // CONTROL: the same hex, callsign and clock on the boards' own path is his card.
+    expect((await enrich(hex, "SANTA", midOffset())).tn).toBe("Reindeer sleigh");
+  });
+
+  it("W16 a picture past the age limit is refused before he is considered: the plain refusal, and cfg:santa is never read", async () => {
+    const nowMs = Date.now() - 2000; // the picture is already two seconds old, so a limit of 0 refuses it
+    fetchMock.get(LOL).intercept({ path: "/v2/lat/48.85/lon/2.35/dist/24" }).reply(200, pointBody([makeAc({ lat: 48.85, lon: 2.35 })], nowMs));
+    await blips("48.85", "2.35", 40, 40, outside()); // stores the picture
+    const clock = offsetTo(firstAlertCentre(48.85, 2.35, 40), Math.floor(nowMs / 1000)); // he is overhead
+    const ask = async (limitS: string) => {
+      __resetSantaForTests();
+      const { kv, reads } = spyKv();
+      const res = await call(apiRequest("/v1/blips?lat=48.85&lon=2.35&r=40&limit=40"), {
+        SANTA_CLOCK_OFFSET_S: clock, BLIPS_MAX_PICTURE_AGE_S: limitS, BLIPS_FRESH_TTL_MS: "60000", ENRICH_KV: kv,
+      });
+      return { status: res.status, retryAfter: res.headers.get("Retry-After"), text: await res.text(), santaReads: reads.filter((k) => k === "cfg:santa").length };
+    };
+    expect(await ask("0")).toEqual({ status: 503, retryAfter: "5", text: '{"v":1,"error":"no_fresh_picture"}', santaReads: 0 });
+    // CONTROL: the same stored picture under the real limit is served, with him in it, after one read of the switch.
+    const ok = await ask("120");
+    expect([ok.status, ok.santaReads, santaRows(JSON.parse(ok.text)).length]).toEqual([200, 1, 1]);
+  });
+
+  it("W17 his row leaves the picture's time alone: the served t is the stored t", async () => {
+    __resetSantaForTests();
+    const nowMs = Date.now() - 5000; // five seconds old, so "now" written into t would show
+    const t = Math.floor(nowMs / 1000);
+    fetchMock.get(LOL).intercept({ path: "/v2/lat/52.50/lon/13.40/dist/24" }).reply(200, pointBody([makeAc({ lat: 52.5, lon: 13.4 })], nowMs));
+    const { text } = await blips("52.50", "13.40", 40, 40, { SANTA_CLOCK_OFFSET_S: offsetTo(firstAlertCentre(52.5, 13.4, 40), t) });
+    const stored = await caches.default.match(new Request("https://blips-cache.internal/v1/blips?lat=52.50&lon=13.40&r=40&limit=40&sv=1"));
+    expect(stored).toBeDefined();
+    const servedBody = JSON.parse(text);
+    expect(santaRows(servedBody).length).toBe(1);
+    expect([servedBody.t, JSON.parse(await (stored as Response).text()).t]).toEqual([t, t]);
   });
 
 });

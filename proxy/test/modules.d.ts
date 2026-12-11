@@ -51,13 +51,13 @@ declare module "virtual:opera-fixture-py" {
   export default text;
 }
 
-// Santa's other sides as their exact text (vitest.config.mts `santaSources`; the Santa registration, section 7).
 // Santa's picture files, base64 by file name (vitest.config.mts `santaPictureFiles`; the Santa registration, correction 8).
 declare module "virtual:santa-picture-files" {
   const files: Record<string, string>;
   export default files;
 }
 
+// Santa's other sides as their exact text (vitest.config.mts `santaSources`; the Santa registration, section 7).
 declare module "virtual:santa-sources" {
   const s: {
     airportsH: string;
@@ -65,7 +65,10 @@ declare module "virtual:santa-sources" {
     countryCpp: string;
     aircraftManagerCpp: string;
     wranglerToml: string;
-    guarded: Record<string, string>;
+    /** Every src/**.ts file that is not generated, as LF text, by its path from proxy/ ("src/index.ts"). */
+    srcTs: Record<string, string>;
+    /** Every src/**.ts file's run-time imports, generated files included (vitest.config.mts `runtimeImports`). */
+    imports: Record<string, string[]>;
   };
   export default s;
 }

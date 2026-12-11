@@ -27,6 +27,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const MID = 1798156800; // 2026-12-25T00:00Z, inside the envelope
 const midOffset = () => MID - Math.floor(Date.now() / 1000);
+const outsideOffset = () => midOffset() - 14 * 86400; // 2026-12-11, whatever the day: before the envelope
 const MXP = STOPS.findIndex((s) => s.code === "MXP");
 const FW = String(FULLBLEED_MIN_FW); // the first full-bleed firmware, read from photos.ts rather than typed
 
@@ -139,7 +140,7 @@ describe("Santa's picture (the registration, section 5 and correction 8)", () =>
 
   it("P05 CONTROL: outside the envelope the empty body carries no p, for every size", async () => {
     for (const s of SIZES) {
-      expect(await card(s.headers, 0)).toEqual({ v: 1, r: "", t: "", tn: "", op: "", o: "", d: "" });
+      expect(await card(s.headers, outsideOffset())).toEqual({ v: 1, r: "", t: "", tn: "", op: "", o: "", d: "" });
     }
   });
 });

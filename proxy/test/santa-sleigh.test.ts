@@ -130,6 +130,62 @@ async function breathe(): Promise<void> {
   await new Promise((r) => setTimeout(r, 0));
 }
 
+// ---- S13's reader: the device's distance formula, wherever AircraftManager.cpp keeps it ----------------------------------
+// It is in IsOverhead today. #427 moves it, unchanged, into CentreDistanceKm, which IsOverhead then calls. So: when
+// IsOverhead CALLS that function, read it there; otherwise read IsOverhead. Comments are stripped first, because #884's
+// IsOverhead names CentreDistanceKm in a comment while the formula is still in place.
+const MOVED = "CentreDistanceKm(tracked)";
+function fnBody(cpp: string, signature: string): string {
+  const at = cpp.indexOf(signature);
+  if (at < 0) throw new Error(`no ${signature}`);
+  const rest = cpp.slice(at);
+  const end = rest.indexOf("\n}\n");
+  if (end < 0) throw new Error(`no end of ${signature}`); // a -1 here once read as most of the file (7 factors, not 2)
+  return stripComments(rest.slice(0, end));
+}
+function overheadFormula(cpp: string): { factors: number; cosOfLat: boolean } {
+  const own = fnBody(cpp, "bool AircraftManager::IsOverhead(");
+  const body = own.includes(MOVED) ? fnBody(cpp, "float AircraftManager::CentreDistanceKm(") : own;
+  return { factors: body.match(/\* 111\.0f/g)?.length ?? 0, cosOfLat: body.includes("cosf(radians((float)lat))") };
+}
+const SAME_FORMULA = { factors: 2, cosOfLat: true };
+/** #884 at a67a43beee51, verbatim. */
+const FORM_884 = `bool AircraftManager::IsOverhead(const TrackedAircraft& tracked) const
+{
+    if (tracked.state.onGround)
+        return false;
+    // The ghosts rule: no overhead claim from a picture too old to be true. Every claim -- the LOOK UP ring, the tone,
+    // ntfy, MQTT's flag and its event -- comes through here, so the rule lives here once. (The auto card picks its own
+    // way, CentreDistanceKm + autocard::Pick, so it carries the same check itself.)
+    if (!PictureFreshForAlert(tracked))
+        return false;
+    auto [aLat, aLon] = tracked.GetDisplayPosition();
+    const float dLatKm = (aLat - (float)lat) * 111.0f;
+    const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
+    return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm) <= (float)overheadKm;
+}
+`;
+/** #427 at 6fe91feb0bb0, verbatim. */
+const FORM_427 = `float AircraftManager::CentreDistanceKm(const TrackedAircraft& tracked) const
+{
+    auto [aLat, aLon] = tracked.GetDisplayPosition();
+    const float dLatKm = (aLat - (float)lat) * 111.0f;
+    const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
+    return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm);
+}
+bool AircraftManager::IsOverhead(const TrackedAircraft& tracked) const
+{
+    if (tracked.state.onGround)
+        return false;
+    // The ghosts rule: no overhead claim from a picture too old to be true. Every claim -- the LOOK UP ring, the tone,
+    // ntfy, MQTT's flag and its event -- comes through here, so the rule lives here once. (The auto card picks its own
+    // way, CentreDistanceKm + autocard::Pick, so it carries the same check itself.)
+    if (!PictureFreshForAlert(tracked))
+        return false;
+    return CentreDistanceKm(tracked) <= (float)overheadKm;
+}
+`;
+
 describe("Santa: the pure function (registration section 7)", () => {
   it("S01 the stop table equals include/Airports.h AIRPORTS[], in order", () => {
     expect(HEADER_STOPS.length).toBeGreaterThan(200); // the parse itself found the table
@@ -292,15 +348,15 @@ describe("Santa: the pure function (registration section 7)", () => {
   }, SLOW);
 
   it("S13 alert passes cross the request position; the rest pass >= 6.48 km off (the device's own formula)", async () => {
-    // The device's IsOverhead, read from its source: two 111.0f factors and a cosf of the board's latitude.
-    const at = src.aircraftManagerCpp.indexOf("bool AircraftManager::IsOverhead(");
-    expect(at).toBeGreaterThanOrEqual(0);
-    const fn = src.aircraftManagerCpp.slice(at);
-    const end = fn.indexOf("\n}\n");
-    expect(end).toBeGreaterThan(0); // a -1 here once read as most of the file (7 factors, not 2)
-    const body = fn.slice(0, end);
-    expect(body.match(/\* 111\.0f/g)?.length).toBe(2);
-    expect(body).toContain("cosf(radians((float)lat))");
+    // The device's own formula, read from its source: two 111.0f factors and a cosf of the board's latitude.
+    expect(overheadFormula(src.aircraftManagerCpp)).toEqual(SAME_FORMULA);
+    // The reader itself, on the two forms that are on their way (both verbatim), and on two it must not accept.
+    expect(overheadFormula(FORM_884)).toEqual(SAME_FORMULA); // in IsOverhead, under a comment that names the other function
+    expect(overheadFormula(FORM_427)).toEqual(SAME_FORMULA); // moved into CentreDistanceKm, which IsOverhead calls
+    expect(() => overheadFormula(FORM_427.replace("float AircraftManager::CentreDistanceKm(", "float AircraftManager::Gone("))).toThrow("no float AircraftManager::CentreDistanceKm(");
+    const changed = FORM_427.replace("* 111.0f *", "* 110.0f *");
+    expect(changed).not.toBe(FORM_427);
+    expect(overheadFormula(changed)).not.toEqual(SAME_FORMULA);
     let alerts = 0;
     let others = 0;
     for (const c of COMBOS) {

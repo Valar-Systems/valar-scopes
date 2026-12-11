@@ -6,8 +6,8 @@
  *   src/santa/picture-keys.generated.ts    size label -> content-addressed key (his card's `p`; tiny)
  *   src/santa/picture-bytes.generated.ts   key -> bytes (served by the device Worker's photo route only)
  *
- * Two modules, not one, so the bytes stay out of the screen service's bundle: santa.ts is on the screen's path through
- * enrich.ts and needs only the keys (D6: boards only).
+ * Two modules, not one: santa.ts needs only the keys, and the bytes are read by the photo route alone. Neither is in the
+ * screen service's bundle (D6: boards only; test/santa-wire.test.ts W13).
  *
  * ALL FOUR FILES OR NONE. None is the state before the picture lands: both tables empty, and his card has no `p`. A
  * partial set is refused, because a board whose size is missing would get no picture while the others do -- a gap
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
   const bytes =
     "// GENERATED FILE -- DO NOT EDIT. Source: proxy/santa-picture/*.jpg, by `npx tsx scripts/embed-santa-picture.ts`;\n" +
     "// CI fails if it is stale. Santa's picture bytes, by key: imported by src/santa/picture.ts alone, which only the\n" +
-    "// device Worker's photo route calls, so the screen service's bundle never carries them. Decoded once at module scope.\n\n" +
+    "// device Worker's photo route calls. Decoded once at module scope.\n\n" +
     "const B64: Record<string, string> = {\n" +
     rows.map((r) => `  ${JSON.stringify(r.key)}: ${JSON.stringify(r.b64)},\n`).join("") +
     "};\n\n" +

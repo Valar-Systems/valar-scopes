@@ -189,11 +189,11 @@ export async function handleBlips(
   const deadlineMs = intEnv(env.BLIPS_SERVE_DEADLINE_MS, DEFAULT_SERVE_DEADLINE_MS);
   const maxAgeS = intEnv(env.BLIPS_MAX_PICTURE_AGE_S, MAX_PICTURE_AGE_S);
 
-  // Every 200 body leaves through here. Santa is added at SERVE time, with this request's own position, range and
-  // limit, and never in buildFresh: no cached tile, site-feed handoff or other reuse of a stored body can contain
-  // him. Outside his envelope the body goes out as the same string (src/santa/santa.ts).
+  // Every 200 body leaves through here. Santa is added at SERVE time, with this request's own position and range, and
+  // never in buildFresh: no cached tile, site-feed handoff or other reuse of a stored body can contain him. Outside
+  // his envelope the body goes out as the same string (src/santa/santa.ts).
   const serve = (body: string, cacheState: "HIT" | "STALE" | "MISS", upstream: string): Promise<Response> =>
-    served(body, cacheState, upstream, maxAgeS, (b) => addSanta(b, env, lat, lon, r, limit));
+    served(body, cacheState, upstream, maxAgeS, (b) => addSanta(b, env, lat, lon, r));
 
   const stored = await caches.default.match(cacheKey);
   if (stored) {

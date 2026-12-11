@@ -36,8 +36,6 @@ const DROP: ReadonlyArray<[string, unknown[], string]> = [
   ["enrich_gap (the hex: the ask)", [j({ evt: "enrich_gap", gap: "photo", t: "A320", hex: HEX })], "enrich_gap"],
   ["route_stale (a text line: the callsign)", ["route_stale cs=TST141 SEA->BUR not_for_position"], "text"],
   ["req (unreachable from the path; dropped if it ever arrives)", [j({ evt: "req", ep: "enrich", status: 200 })], "req"],
-  // Santa is boards only (D6): santa.ts is on the screen's path through enrich.ts, and its line is dropped by name.
-  ["santa (boards only: the screen never takes Santa's path)", [j({ evt: "santa", what: "killed" })], "santa"],
   ["an allowed evt with an extra key", [j({ evt: "tn_miss", t: "A320", hex: HEX })], "tn_miss"],
   ["err: a runtime message", [j({ evt: "upstream", id: "adsb_lol", op: "hex", ok: false, ms: 9, err: "Network connection lost." })], "upstream"],
   ["err: Error: HTTP 5000 (4 digits, fe's)", [j({ evt: "upstream", id: "adsb_lol", op: "hex", ok: false, ms: 9, err: "Error: HTTP 5000" })], "upstream"],

@@ -9,7 +9,9 @@ export interface RequestMetric {
   ms: number;
   model: string;
   colo: string;
-  cache?: string; // HIT | STALE | MISS (blips), HIT | MISS (enrich KV)
+  // HIT | STALE | MISS (blips); HIT | MISS (enrich KV), SKIP (enrich, a non-ICAO address: no lookup) and SANTA
+  // (enrich, his card or the empty one: no lookup; 24-25 Dec 2026). Only HIT and STALE are ever sampled.
+  cache?: string;
   upstream?: string;
   upstreamMs?: number;
   // The authenticated device id, or "" -- see setDeviceAttribution() for why

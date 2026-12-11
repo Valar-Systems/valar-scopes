@@ -1,6 +1,6 @@
 // GENERATED FILE -- DO NOT EDIT. Source: proxy/santa-picture/*.jpg, by `npx tsx scripts/embed-santa-picture.ts`;
 // CI fails if it is stale. Santa's picture bytes, by key: imported by src/santa/picture.ts alone, which only the
-// device Worker's photo route calls, so the screen service's bundle never carries them. Decoded once at module scope.
+// device Worker's photo route calls. Decoded once at module scope.
 
 const B64: Record<string, string> = {
 };

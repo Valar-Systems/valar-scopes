@@ -1,8 +1,8 @@
 // Santa's picture on the device Worker's photo route (the Santa registration, section 5; correction 8). His keys are
 // answered from the bundle before the library's KV read; every other key falls through to handlePhoto unchanged.
 //
-// Imported by index.ts alone. santa.ts is on the screen service's path (details.ts -> enrich.ts -> santa.ts) and needs
-// only the keys, so the bytes live in their own module and stay out of that bundle (D6: boards only).
+// Imported by index.ts alone. The bytes live in their own module, apart from the keys his card names, so santa.ts
+// stays small for whoever reads it; neither is on the screen service's path (D6: boards only; W13).
 //
 // What handlePhoto establishes before its KV read, and how this path stands on each: the key's shape (BLOB_KEY_RE) --
 // an exact lookup in a table whose keys are deriveBlobKey("SANTA", bytes), the library's own derivation, so only a
