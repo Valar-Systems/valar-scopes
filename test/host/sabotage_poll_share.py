@@ -58,7 +58,10 @@ PLANTS = [
      "        if (now - lastFetch >= 60000UL) RequestFetch();\n" + THE_ASK, {"W1"}),
 ]
 
-TESTS = {"test_poll_share": 6, "test_poll_share_web": 1}   # test file -> its checks
+# The suite counts live here and nowhere else (lint_driver_counts.py): the run path and --control both read them.
+POLL_CHECKS = 6
+WEB_ROWS = ("P7",)   # the web build's test holds this one row
+TESTS = {"test_poll_share": POLL_CHECKS, "test_poll_share_web": len(WEB_ROWS)}   # test file -> its checks
 WIRED = os.path.join("test", "host", "check_poll_share_wired.py")
 
 
@@ -102,7 +105,7 @@ def main():
         if codes != {0}:
             print(f"  RIG: the unplanted wiring check did not pass (exit {codes})\n{out[-600:]}")
             return 2
-        print("  control: test_poll_share 6 checks, test_poll_share_web 1 check, 0 failures; check_poll_share_wired exit 0")
+        print("  control: " + ", ".join(f"{name} {n}" for name, n in TESTS.items()) + " checks, 0 failures; check_poll_share_wired exit 0")
         bad = 0
         for i, (label, rel, old, new, want) in enumerate(PLANTS):
             original = open(os.path.join(ROOT, rel), encoding="utf-8", newline="").read()
@@ -143,7 +146,8 @@ def anchor_entries():
 
 
 # --control: this driver's unplanted run alone, each suite against its own table, nothing planted.
-CONTROL_TABLE = {"test_poll_share": ("checks", 6), "test_poll_share_web": ("checks", 1), "check_poll_share_wired.py": ("exit", 0)}
+CONTROL_TABLE = {"test_poll_share": ("checks", POLL_CHECKS), "test_poll_share_web": ("checks", len(WEB_ROWS)),
+                 "check_poll_share_wired.py": ("exit", 0)}
 
 
 def control():
