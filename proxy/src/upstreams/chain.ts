@@ -418,10 +418,13 @@ export async function fetchPointChain(
   // buckets of the same tile disagree about which relay owns them.
   const feeds = ordered(env, POINT_ORDER, `${latQ},${lonQ},${distNm}`);
   const maxAgeMs = intEnv(env.BLIPS_FEED_MAX_AGE_MS, DEFAULT_FEED_MAX_AGE_MS);
-  // Freshest degraded answer seen so far. A stale picture still beats no picture, so
-  // we never DISCARD one -- we only decline to stop walking the chain on it. This
-  // makes the fix strictly non-regressive: every request that used to get data still
-  // gets data, and some now get fresher data from a feed we previously never reached.
+  // Freshest degraded answer seen so far. The chain never DISCARDS one -- it only
+  // declines to stop walking on it, so some requests now get fresher data from a feed
+  // we previously never reached. It returns ANY age; whether a device is SERVED it is
+  // not decided here. /v1/blips refuses a picture older than MAX_PICTURE_AGE_S
+  // (src/pictureage.ts, applied in blips.ts served()), so "every request that used to
+  // get data still gets data" no longer holds past that age -- by design (ghosts,
+  // 2026-12-08: a 27-minute-old picture drew ~35 aircraft that were not there).
   let bestStale: PointResult | null = null;
   let bestStaleAgeMs = Infinity;
 
@@ -474,7 +477,8 @@ export async function fetchPointChain(
       logUpstream(feed.id, "point", false, Date.now() - started, err);
     }
   }
-  // Every feed was degraded (or failed): serve the freshest picture anyone had.
+  // Every feed was degraded (or failed): return the freshest picture anyone had. Its
+  // caller stores it; the age ceiling in blips.ts decides whether it is served.
   return bestStale;
 }
 

@@ -685,7 +685,7 @@ describe("the limits (P-L1 strict, P-L1b, P-T1)", () => {
 describe("model and place (P-V1, P-D1, P-G2, P-G3)", () => {
   it("P-V1: for each model, details.p equals the device route's square for that model at fw 7; never the rectangle", async () => {
     await env.ENRICH_KV.put(pointerKey("type", "A320"), "photo:A320-0000aaaa");
-    const SQ: Record<string, number> = { "s3-128": 240, "s3-146": 412, "s3-21": 480 };
+    const SQ: Record<string, number> = { "s3-128": 240, "s3-146": 412, "s3-21": 480, "p4-40": 240 };
     for (const s of Object.values(SQ)) await env.ENRICH_KV.put(pointerKey("type", "A320", s), `photo:A320-0000a${s}`);
     const h = harness();
     for (const m of Object.keys(SQ)) {

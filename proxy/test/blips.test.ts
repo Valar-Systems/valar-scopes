@@ -1,5 +1,6 @@
 import { fetchMock } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { MAX_PICTURE_AGE_S } from "../src/pictureage";
 import { __resetBreakersForTests } from "../src/upstreams/types";
 import { apiRequest, call, makeAc, pointBody, FIXTURE_NOW_MS } from "./helpers";
 
@@ -251,12 +252,14 @@ describe("/v1/blips", () => {
   });
 
   it("serves the FRESHEST stale picture when every feed is degraded", async () => {
-    // Non-regression: a degraded feed is never discarded, only deprioritized. Every
-    // request that used to get data must still get data.
+    // The CHAIN never discards a degraded feed, only deprioritizes it: it returns the
+    // freshest picture anyone had. Whether that picture is SERVED is the age ceiling's
+    // decision (MAX_PICTURE_AGE_S; "ceiling G1"), so the ceiling is lifted here and this
+    // test keeps testing the chain alone.
     fetchMock.get(A).intercept({ path: tile(68) }).reply(200, pointBody([makeAc({ hex: "aa0003", lat: 68, lon: 50 })], FIXTURE_NOW_MS - 600_000));
     fetchMock.get(B).intercept({ path: tile(68) }).reply(200, pointBody([makeAc({ hex: "bb0003", lat: 68, lon: 50 })], FIXTURE_NOW_MS - 120_000));
 
-    const res = await call(apiRequest("/v1/blips?lat=68&lon=50&r=40"), RELAY);
+    const res = await call(apiRequest("/v1/blips?lat=68&lon=50&r=40"), { ...RELAY, BLIPS_MAX_PICTURE_AGE_S: "3600" });
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Upstream")).toBe("adsb_lol_b"); // 2 min beats 10 min
     expect(((await res.json()) as { a: unknown[][] }).a[0]?.[0]).toBe("bb0003");
@@ -275,12 +278,14 @@ describe("/v1/blips", () => {
   it("honours BLIPS_FEED_MAX_AGE_MS -- the threshold must track the relay TTL", async () => {
     // Raising the relay CACHE_TTL (as the adsb.fi 1 req/s budget requires) makes
     // legitimately-old pictures normal, so N has to move with it or the chain walks
-    // every feed on every request.
+    // every feed on every request. (The age ceiling is lifted: this tests the chain's
+    // threshold, not what may be served -- see "ceiling G1".)
     fetchMock.get(A).intercept({ path: tile(69) }).reply(200, pointBody([makeAc({ hex: "aa0005", lat: 69, lon: 50 })], FIXTURE_NOW_MS - 90_000));
 
     const res = await call(apiRequest("/v1/blips?lat=69&lon=50&r=40"), {
       ...RELAY,
       BLIPS_FEED_MAX_AGE_MS: "120000",
+      BLIPS_MAX_PICTURE_AGE_S: "3600",
     });
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Upstream")).toBe("adsb_lol"); // 90 s < 120 s -> fresh enough
@@ -455,5 +460,128 @@ describe("/v1/blips", () => {
       expect(res.status).toBe(200);
       expect(res.headers.get("X-Upstream")).toBe("adsb_lol");
     });
+  });
+});
+
+// THE AGE CEILING (ghosts; the owner, 2026-12-08): /v1/blips never serves a picture older than
+// MAX_PICTURE_AGE_S, measured on the body's own `t` (src/pictureage.ts). Every 200 leaves through one
+// gate, and each test below reaches it through a DIFFERENT site in blips.ts, so a site that skips the
+// gate turns exactly one of them red (registration e0d94dbc435c, sabotages S2-S6). The answer when
+// nothing fresh enough exists is 503 "no_fresh_picture": every board keeps its picture on a non-2xx.
+describe("/v1/blips age ceiling (MAX_PICTURE_AGE_S)", () => {
+  const L = MAX_PICTURE_AGE_S;
+  const tilePath = (lat: number) => `/v2/lat/${lat}.00/lon/120.00/dist/24`;
+  const blips = (lat: number) => apiRequest(`/v1/blips?lat=${lat}&lon=120&r=40`);
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function expectNoFreshPicture(res: Response): Promise<void> {
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBe("5");
+    expect(((await res.json()) as { error: string }).error).toBe("no_fresh_picture");
+  }
+
+  it("ceiling G1: the cold path refuses a picture older than the limit", async () => {
+    // The only feed is degraded past the limit, so the chain hands back its stale picture.
+    fetchMock.get(LOL).intercept({ path: tilePath(21) }).reply(200, pointBody([makeAc({ hex: "c10001", lat: 21, lon: 120 })], Date.now() - (L + 60) * 1000));
+    await expectNoFreshPicture(await call(blips(21)));
+  });
+
+  it("ceiling G2: the HIT path refuses a cached picture older than the limit", async () => {
+    // Stored with a FRESH fetch time (the ceiling lifted for this one request), so the next poll is a HIT.
+    fetchMock.get(LOL).intercept({ path: tilePath(22) }).reply(200, pointBody([makeAc({ hex: "c20001", lat: 22, lon: 120 })], Date.now() - (L + 60) * 1000));
+    const r1 = await call(blips(22), { BLIPS_MAX_PICTURE_AGE_S: "3600" });
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("X-Cache")).toBe("MISS");
+    // No interceptor: an upstream call here would throw, and answer "upstream_unavailable", not this.
+    await expectNoFreshPicture(await call(blips(22)));
+  });
+
+  it("ceiling G3: the background-refresh path refuses a stored picture that aged past the limit", async () => {
+    const env = { BLIPS_MAX_PICTURE_AGE_S: "2", BLIPS_FRESH_TTL_MS: "0", BLIPS_STALE_SERVE_MS: "60000" };
+    fetchMock.get(LOL).intercept({ path: tilePath(23) }).reply(200, pointBody([makeAc({ hex: "c30001", lat: 23, lon: 120 })], Date.now()));
+    const r1 = await call(blips(23), env);
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("X-Cache")).toBe("MISS");
+    await wait(3_100);
+    // The background refresh this poll starts answers an hour-old picture; the response is the STORED body's.
+    fetchMock.get(LOL).intercept({ path: tilePath(23) }).reply(200, pointBody([makeAc({ hex: "c30002", lat: 23, lon: 120 })], Date.now() - 3_600_000));
+    await expectNoFreshPicture(await call(blips(23), env));
+  });
+
+  it("ceiling G4: the deadline-lost path refuses a stored picture past the limit", async () => {
+    const base = { BLIPS_MAX_PICTURE_AGE_S: "2", BLIPS_FRESH_TTL_MS: "0", BLIPS_STALE_SERVE_MS: "0" };
+    fetchMock.get(LOL).intercept({ path: tilePath(24) }).reply(200, pointBody([makeAc({ hex: "c40001", lat: 24, lon: 120 })], Date.now()));
+    const r1 = await call(blips(24), { ...base, BLIPS_SERVE_DEADLINE_MS: "5000" });
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("X-Cache")).toBe("MISS");
+    await wait(3_100);
+    // The in-band rebuild is slower than its 50 ms deadline, so the stored body is what would be served.
+    fetchMock.get(LOL).intercept({ path: tilePath(24) }).reply(200, pointBody([makeAc({ hex: "c40002", lat: 24, lon: 120 })], Date.now())).delay(250);
+    await expectNoFreshPicture(await call(blips(24), { ...base, BLIPS_SERVE_DEADLINE_MS: "50", UPSTREAM_TIMEOUT_MS: "5000" }));
+  });
+
+  it("ceiling G5 CONTROL: a picture inside the limit is still served, MISS then HIT", async () => {
+    // Without this, a gate that refuses everything would pass G1-G4 and G6.
+    fetchMock.get(LOL).intercept({ path: tilePath(25) }).reply(200, pointBody([makeAc({ hex: "c50001", lat: 25, lon: 120 })], Date.now() - (L - 10) * 1000));
+    const r1 = await call(blips(25));
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("X-Cache")).toBe("MISS");
+    const b1 = (await r1.json()) as { t: number; n: number };
+    expect(b1.n).toBe(1);
+    const r2 = await call(blips(25));
+    expect(r2.status).toBe(200);
+    expect(r2.headers.get("X-Cache")).toBe("HIT");
+    expect(((await r2.json()) as { t: number }).t).toBe(b1.t);
+  });
+
+  it("ceiling G6: the in-band winner refuses a rebuilt picture older than the limit", async () => {
+    const env = { BLIPS_FRESH_TTL_MS: "0", BLIPS_STALE_SERVE_MS: "0", BLIPS_SERVE_DEADLINE_MS: "5000" };
+    fetchMock.get(LOL).intercept({ path: tilePath(26) }).reply(200, pointBody([makeAc({ hex: "c60001", lat: 26, lon: 120 })], Date.now()));
+    const r1 = await call(blips(26), env);
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("X-Cache")).toBe("MISS");
+    // The rebuild wins its deadline -- with a picture past the limit.
+    fetchMock.get(LOL).intercept({ path: tilePath(26) }).reply(200, pointBody([makeAc({ hex: "c60002", lat: 26, lon: 120 })], Date.now() - (L + 60) * 1000));
+    await expectNoFreshPicture(await call(blips(26), env));
+  });
+});
+
+// EVERY BODY THE CEILING CAN SEE COMES FROM ONE PRODUCER: buildFresh (blips.ts), whose `t` is
+// floor(upstreamNowMs(json.now) / 1000). pictureTooOld REFUSES a body without a readable `t`, so a
+// branch of upstreamNowMs that ever yielded one would 503 every board on that path -- an outage caused
+// by the ceiling. One test per branch, each at age 0 (registration correction 1; sabotages S8, S9).
+describe("/v1/blips: every producer's picture passes the ceiling at age 0", () => {
+  const tilePath = (lat: number) => `/v2/lat/${lat}.00/lon/120.00/dist/24`;
+  const blips = (lat: number) => apiRequest(`/v1/blips?lat=${lat}&lon=120&r=40`);
+  const ac = (lat: number) => [makeAc({ hex: `d${lat}001`, lat, lon: 120 })];
+
+  async function expectServed(res: Response): Promise<number> {
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Cache")).toBe("MISS");
+    return ((await res.json()) as { t: number }).t;
+  }
+
+  it("PR1: an upstream `now` in epoch ms", async () => {
+    const nowMs = Date.now();
+    fetchMock.get(LOL).intercept({ path: tilePath(27) }).reply(200, pointBody(ac(27), nowMs));
+    expect(await expectServed(await call(blips(27)))).toBe(Math.floor(nowMs / 1000));
+  });
+
+  it("PR2: an upstream `now` in epoch SECONDS", async () => {
+    const nowS = Math.floor(Date.now() / 1000);
+    fetchMock.get(LOL).intercept({ path: tilePath(28) }).reply(200, pointBody(ac(28), nowS));
+    expect(await expectServed(await call(blips(28)))).toBe(nowS);
+  });
+
+  it("PR3: an upstream body with NO `now` (the clock fallback)", async () => {
+    fetchMock.get(LOL).intercept({ path: tilePath(29) }).reply(200, JSON.stringify({ ac: ac(29), msg: "No error", total: 1 }));
+    const t = await expectServed(await call(blips(29)));
+    expect(Math.abs(t * 1000 - Date.now())).toBeLessThan(2_000);
+  });
+
+  it("PR4: an upstream `now` that is not a number (the clock fallback)", async () => {
+    fetchMock.get(LOL).intercept({ path: tilePath(30) }).reply(200, JSON.stringify({ ac: ac(30), msg: "No error", now: "soon", total: 1 }));
+    const t = await expectServed(await call(blips(30)));
+    expect(Math.abs(t * 1000 - Date.now())).toBeLessThan(2_000);
   });
 });

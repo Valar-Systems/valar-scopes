@@ -9,18 +9,23 @@ import {
   SCHEMA_V,
   type NormalizedAircraft,
 } from "./schema";
+import { MAX_PICTURE_AGE_S, pictureTooOld } from "./pictureage";
 import { fetchPointChain } from "./upstreams/chain";
 import { errorResponse, intEnv, jsonResponse } from "./util";
 import { bendWriter, type OnFetched } from "./sitefeed/bend"; // Bend site feed -- removable (README)
 
 // Freshness window: a cached tile younger than this is served as-is (HIT).
 // Older entries serve immediately as STALE while one background revalidation
-// refreshes the tile (classic stale-while-revalidate).
+// refreshes the tile (classic stale-while-revalidate) -- but only while the
+// PICTURE is within the age ceiling (see served() and src/pictureage.ts).
 const DEFAULT_FRESH_TTL_MS = 3000;
 
-// Storage ceiling: how long a stale tile may keep serving under SWR while the
-// upstream chain is down. Past this the entry evicts and devices get 503 --
-// they keep their last picture and show the stale indicator.
+// Storage ceiling: how long a stale tile stays in the cache while the upstream
+// chain is down. It is NOT how old a served picture may be: that is the age
+// ceiling, MAX_PICTURE_AGE_S, measured on the picture's own `t` (served()). Past
+// the ceiling devices get 503 "no_fresh_picture"; past this the entry evicts and
+// they get the cold path's 503s. Either way they keep their last picture and show
+// the stale indicator.
 const SWR_MAX_AGE_S = 600;
 
 const DEFAULT_LIMIT = 25;
@@ -109,7 +114,17 @@ async function buildFresh(
 
 // What actually goes to the device: the cached wire body re-wrapped with
 // device-facing headers (the stored copy's headers are internal bookkeeping).
-function served(body: string, cacheState: "HIT" | "STALE" | "MISS", upstream: string): Response {
+//
+// THE AGE CEILING LIVES HERE, and only here, because every 200 this endpoint sends
+// leaves through this function: a path cannot go round it. A picture older than
+// `maxAgeS` -- measured on the body's own `t`, the subtraction the board makes, so a
+// relay's stale picture stored with a FRESH fetch time is caught as surely as a
+// stored body that aged at the edge -- is answered 503 "no_fresh_picture". Every
+// board keeps its current picture on any non-2xx (AircraftManager.cpp's fetch
+// result branch); a 200 with an empty list would be merged as a fresh, empty sky.
+// What is fetched, stored and revalidated is unchanged: only what is SERVED is.
+function served(body: string, cacheState: "HIT" | "STALE" | "MISS", upstream: string, maxAgeS: number): Response {
+  if (pictureTooOld(body, Date.now(), maxAgeS)) return errorResponse(503, "no_fresh_picture", { "Retry-After": "5" });
   return jsonResponse(body, 200, { "X-Cache": cacheState, "X-Upstream": upstream });
 }
 
@@ -125,7 +140,8 @@ async function revalidate(
   try {
     const built = await buildFresh(env, latQ, lonQ, bucketKm, limit, undefined, onFetched);
     if (built) await caches.default.put(cacheKey, built.stored);
-    // On failure the stale entry simply keeps serving until SWR_MAX_AGE_S.
+    // On failure the stale entry stays until SWR_MAX_AGE_S, and is served only while
+    // its picture is inside the age ceiling (served()).
   } finally {
     inflightRevalidations.delete(cacheKey.url);
   }
@@ -161,6 +177,7 @@ export async function handleBlips(
   const freshTtlMs = intEnv(env.BLIPS_FRESH_TTL_MS, DEFAULT_FRESH_TTL_MS);
   const staleServeMs = intEnv(env.BLIPS_STALE_SERVE_MS, DEFAULT_STALE_SERVE_MS);
   const deadlineMs = intEnv(env.BLIPS_SERVE_DEADLINE_MS, DEFAULT_SERVE_DEADLINE_MS);
+  const maxAgeS = intEnv(env.BLIPS_MAX_PICTURE_AGE_S, MAX_PICTURE_AGE_S);
 
   const stored = await caches.default.match(cacheKey);
   if (stored) {
@@ -170,7 +187,7 @@ export async function handleBlips(
     const age = Date.now() - fetchedAt;
     if (age <= freshTtlMs) {
       meta.cache = "HIT";
-      return served(body, "HIT", upstream);
+      return served(body, "HIT", upstream, maxAgeS);
     }
 
     // Very stale: the background path isn't keeping up (see DEFAULT_STALE_SERVE_MS).
@@ -189,7 +206,7 @@ export async function handleBlips(
         await caches.default.put(cacheKey, winner.stored);
         inflightRevalidations.delete(cacheKey.url);
         meta.cache = "MISS";
-        return served(winner.body, "MISS", winner.stored.headers.get("X-Upstream") ?? upstream);
+        return served(winner.body, "MISS", winner.stored.headers.get("X-Upstream") ?? upstream, maxAgeS);
       }
       ctx.waitUntil(
         buildPromise
@@ -200,18 +217,19 @@ export async function handleBlips(
           .finally(() => inflightRevalidations.delete(cacheKey.url)),
       );
       meta.cache = "STALE";
-      return served(body, "STALE", upstream);
+      return served(body, "STALE", upstream, maxAgeS);
     }
 
     // Moderately stale: answer immediately with the old picture -- its body still
-    // carries the ORIGINAL `t`, so the device's stale indicator stays honest -- and
-    // refresh in the background.
+    // carries the ORIGINAL `t`, so the device's stale indicator stays honest, and
+    // served() refuses it once that `t` is past the age ceiling -- and refresh in
+    // the background.
     if (!inflightRevalidations.has(cacheKey.url)) {
       inflightRevalidations.add(cacheKey.url);
       ctx.waitUntil(revalidate(env, cacheKey, latQ, lonQ, bucketKm, limit, siteFeed));
     }
     meta.cache = "STALE";
-    return served(body, "STALE", upstream);
+    return served(body, "STALE", upstream, maxAgeS);
   }
 
   meta.cache = "MISS";
@@ -236,5 +254,5 @@ export async function handleBlips(
 
   if (!winner) return errorResponse(503, "upstream_unavailable", { "Retry-After": "10" });
   await caches.default.put(cacheKey, winner.stored);
-  return served(winner.body, "MISS", meta.upstream ?? "");
+  return served(winner.body, "MISS", meta.upstream ?? "", maxAgeS);
 }

@@ -138,3 +138,62 @@ export function worldCellCounts(
   }
   return { cells, sum, positions: items.length, cellsWithAircraft: cells.size };
 }
+
+/** What checkEveryPlace found. Counts only: no field is, or can be turned into, a position. */
+export interface EveryPlace {
+  /** Places asked: one per cell of the world grid. */
+  places: number;
+  /** Cells holding at least one aircraft, and the per-cell counts' sum, which must equal `positions`. */
+  occupied: number;
+  positions: number;
+  sum: number;
+  /** CONTROL: the same sum with a cell rule that counts some positions twice. It must exceed `positions`. */
+  overlapSum: number;
+  /** Aircraft returned over all places, and places where the index and brute force returned different aircraft. */
+  hits: number;
+  mismatched: number;
+  /** CONTROL: places that differ when the index is asked 1 NM short. 0 would mean the comparison cannot see a miss. */
+  shortMismatched: number;
+}
+
+/**
+ * The every-place check on one real picture (build plan, B3): ask every cell of a world grid for the aircraft around
+ * one place in it, and compare the index's answer with brute force over every position. An occupied cell is asked at
+ * its first aircraft's place, rounded to 2 decimals as a visitor's place is; an empty one at its centre. The places
+ * are used here and never returned.
+ */
+export function checkEveryPlace<T extends Positioned>(
+  items: readonly T[],
+  within: (lat: number, lon: number, distNm: number) => { item: T }[],
+  stepDeg: number,
+  distNm: number,
+): EveryPlace {
+  const rows = Math.round(180 / stepDeg);
+  const cols = Math.round(360 / stepDeg);
+  const first = new Map<number, T>();
+  for (const it of items) {
+    const k = worldCell(it.lat, it.lon, stepDeg);
+    if (!first.has(k)) first.set(k, it);
+  }
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const differs = (got: { item: T }[], want: ReadonlySet<T>) => got.length !== want.size || got.some((h) => !want.has(h.item));
+  let hits = 0;
+  let mismatched = 0;
+  let shortMismatched = 0;
+  for (let k = 0; k < rows * cols; k++) {
+    const it = first.get(k);
+    const lat = it ? round2(it.lat) : -90 + (Math.floor(k / cols) + 0.5) * stepDeg;
+    const lon = it ? round2(it.lon) : -180 + ((k % cols) + 0.5) * stepDeg;
+    const want = new Set(items.filter((p) => greatCircleNm(lat, lon, p.lat, p.lon) <= distNm));
+    hits += want.size;
+    if (differs(within(lat, lon, distNm), want)) mismatched++;
+    if (differs(within(lat, lon, distNm - 1), want)) shortMismatched++;
+  }
+  const c = worldCellCounts(items, stepDeg);
+  const overlap = worldCellCounts(items, stepDeg, (lat, lon, step) => {
+    const one = worldCell(lat, lon, step);
+    const inCell = (lon + 180) / step;
+    return inCell - Math.floor(inCell) < 0.1 ? [one, (one + 1) % (rows * cols)] : [one];
+  });
+  return { places: rows * cols, occupied: c.cellsWithAircraft, positions: c.positions, sum: c.sum, overlapSum: overlap.sum, hits, mismatched, shortMismatched };
+}
