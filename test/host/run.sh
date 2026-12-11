@@ -2284,6 +2284,43 @@ fi
 )
 note_block $? "Config save: no toggle counted that the page never renders (the v20 'left unchanged' fix)"
 
+# v21: a setting the store refused is said, never "Saved". The shipping include/CheckedPrefs.h on a made-up store with a
+# limit; that /save, /location and /enroll-key use it and answer it first (check_saved_wired.py); and the plants
+# (test/host/sabotage_checked_prefs.py), each with its own red rows.
+echo
+echo "== Config save: a setting that was not stored is said (CheckedPrefs.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/test/host/nvs_shim" -I"$ROOT/test/host/arduino_shim" -I"$ROOT/include" "$ROOT/test/host/test_checked_prefs.cpp" -o "$OUT/test_checked_prefs.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the checked-prefs test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_checked_prefs.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the checked-prefs test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the save handlers' wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_saved_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_checked_prefs.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "Config save: a setting that was not stored is said"
+
 # WD5e's bench analysis (scripts/wx-fb-check.py; docs/wx-device.md, WD5 addendum 4) is graded here on synthetic
 # frames, one verdict each, so it is known to fail, refuse and go blind before it ever reads a real capture.
 echo
