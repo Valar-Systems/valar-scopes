@@ -2207,6 +2207,44 @@ fi
 )
 note_block $? "WX outline"
 
+# The ghosts rule (include/PictureAge.h): a picture older than the one on screen is never merged, and "Look up!" never
+# fires from a picture older than MAX_PICTURE_AGE_S on arrival or while the board is past its Aging point. The test
+# holds the arithmetic; check_picture_age_wired.py proves ConsumeFetchResult and IsOverhead ask it; the sabotages
+# (test/host/sabotage_picture_age.py) break each rule once and must see exactly the named cases go red.
+echo
+echo "== the ghosts rule: picture age (PictureAge.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_picture_age.cpp" -o "$OUT/test_picture_age.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the picture age tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_picture_age.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the picture age tests did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the ghosts rule's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_picture_age_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_picture_age.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the ghosts rule: picture age"
+
 echo
 echo "== WX wiring: the switch's default, and GetBytes' body (docs/wx-device.md, WD5b and WD5t4) =="
 (

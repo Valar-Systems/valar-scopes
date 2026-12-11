@@ -521,6 +521,7 @@ struct FetchRequest {
     String cloudBase;                // normalised proxy base URL (cloud + CloudConfig)
     String cloudKey;                 // X-Blip-Key value (cloud + CloudConfig)
     double rangeKm = 100.0;          // /api/v1/blipscope/blips r param
+    uint32_t place = 0;              // placeSeq when this was asked for (pictureage::MarkFor)
     String otaMem;                   // X-Blip-OTA-Mem value, "" when nothing to report.
                                      // Read (and cleared) on the LOOP task at request
                                      // build time -- TakeOtaMemReport touches NVS, and
@@ -554,6 +555,7 @@ struct FetchResult {
 #ifdef FEATURE_CLOUD_FEED
     bool cloudAuthRejected = false;  // the PROXY said 401/403: this board's key is refused
     long dataEpoch = 0;              // cloud blips snapshot time t (0 = not cloud)
+    uint32_t place = 0;              // the request's place, brought back (0 = not cloud)
     CloudFeed::Config config;        // CloudConfig kind only
     std::vector<CloudFeed::CloudAirport> airports; // Airports kind only
     int wxStatus = 0;                // Weather: HTTP status (<= 0 = network failure)
@@ -1645,6 +1647,7 @@ void AircraftManager::Initialise()
 #ifdef FEATURE_CLOUD_FEED
     // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
     mergedEpoch = 0;
+    ++placeSeq;   // and no picture of the old one, even one still on its way, sets a mark for it (PictureAge.h)
 #endif
 
     // seed the touch clock to now, so enrichment is paused for the first few seconds after
@@ -2079,7 +2082,8 @@ AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
     // it as live. 75 s is deliberately well past a few missed polls (which are
     // routine on every source) but well inside the span where someone would still
     // believe what they are looking at.
-    constexpr unsigned long AGING_MS = 75000UL;
+    // The number lives at class scope (STALE_AGING_MS) because the ghosts rule's alert gate reads it too.
+    constexpr unsigned long AGING_MS = STALE_AGING_MS;
     // Derived from the dead-reckoning cap itself, not copied from it: that is the
     // moment the sky freezes in place, so it is exactly the moment the display has
     // to stop implying the picture means anything. Bound to the source of truth so
@@ -3142,6 +3146,7 @@ void AircraftManager::RunFetchTask()
         res->kind = req->kind;
 
 #ifdef FEATURE_CLOUD_FEED
+        res->place = req->place;
         // Fleet-config fetch: a one-off GET on this same task (same TLS client,
         // same keep-alive connection as the feed), handed back like a feed result.
         if (req->kind == FetchKind::CloudConfig) {
@@ -3479,6 +3484,7 @@ void AircraftManager::RequestFetch()
         req->cloudBase = cloudUrl;
         req->cloudKey = cloudKey;
         req->rangeKm = rangeKmCfg;
+        req->place = placeSeq;
         req->otaMem = TakeOtaMemReport(); // "" unless an OTA happened; clears on read
         req->bootReason = TakeBootReasonReport(); // one-shot per boot
         req->usage  = usageStore.Take(millis()); // "" unless an hour has passed
@@ -4332,6 +4338,32 @@ void AircraftManager::ConsumeFetchResult()
         // either way, and treating it as a clear would let one lucky reconnect reset
         // a genuinely refused board back to silence.
     }
+
+    // The two marks belong to one place. An answer from another one (the settings were saved in between) finds none.
+    newestPictureT = pictureage::MarkFor(newestPictureT, mergedPlace, res->place);
+    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);
+    mergedPlace = res->place;
+
+    // THE GHOSTS RULE, rule 1 (include/PictureAge.h): snapshot time only moves forward. A picture older than the
+    // newest one already merged -- on 2026-12-07 one poll carried a 27-minute-old picture between two fresh ones, and
+    // its contacts sat beside the current ones until the grace hold let them go -- is refused onto the KEEP path, the
+    // same path as a 503: no merge, no eviction, lastGoodDataMs untouched, so the stale ladder keeps counting from the
+    // picture actually on screen. Placed AFTER the credential block on purpose: the proxy did answer, so it still
+    // proves the key works.
+    if (res->ok && pictureage::RefuseOlder(newestPictureT, res->dataEpoch)) {
+        Serial.printf("[feed] refused an older picture: %ld s older than the newest merged; keeping current picture\n",
+                      newestPictureT - res->dataEpoch);
+        res->ok = false;
+    }
+    // Rule 2: a picture older than the merge limit on arrival (120 s, the Worker's own limit) is refused the same way.
+    // It matters most for the first picture after a boot, which has no newer one to lose to. No clock: the lag is 0,
+    // and it merges as it always did.
+    if (res->ok && pictureage::RefuseTooOld(pictureage::LagMs((long)time(nullptr), res->dataEpoch))) {
+        Serial.printf("[feed] refused a picture %lu s old (limit %lu s); keeping current picture\n",
+                      (unsigned long)(pictureage::LagMs((long)time(nullptr), res->dataEpoch) / 1000UL),
+                      (unsigned long)pictureage::MAX_PICTURE_AGE_S);
+        res->ok = false;
+    }
 #endif
 
     if (res->ok) {
@@ -4353,10 +4385,13 @@ void AircraftManager::ConsumeFetchResult()
         lastGoodDataMs = now;
         dataLagAtMergeMs = 0;
 #ifdef FEATURE_CLOUD_FEED
-        if (res->dataEpoch > 0) {
-            const time_t nowEpoch = time(nullptr);
-            if (nowEpoch > 1600000000 && (long)nowEpoch > res->dataEpoch)
-                dataLagAtMergeMs = (unsigned long)((long)nowEpoch - res->dataEpoch) * 1000UL;
+        {
+            // LagMs keeps the old test (a set clock, a t in the past) but SATURATES where the old
+            // (unsigned long)(now - t) * 1000UL wrapped on a 32-bit long -- a wrapped lag can read as fresh. Then the
+            // newest-merged mark moves, only for a t the clock can vouch for (pictureage::Advance).
+            const long nowEpoch = (long)time(nullptr);
+            dataLagAtMergeMs = pictureage::LagMs(nowEpoch, res->dataEpoch);
+            newestPictureT = pictureage::Advance(newestPictureT, res->dataEpoch, nowEpoch);
         }
         // A REPEATED TILE IS NOT A REPORT (StaleLook.h, rule 6a). The fetch worked, so the poll clock above is stamped;
         // the picture is the one already drawn, so its age runs on.
@@ -4424,6 +4459,7 @@ void AircraftManager::ConsumeFetchResult()
             auto it = trackedAircraft.find(ac.icao24);
             if (it == trackedAircraft.end()) {
                 auto emplaced = trackedAircraft.emplace(ac.icao24, TrackedAircraft{ ac, now });
+                emplaced.first->second.pictureLagMs = dataLagAtMergeMs;   // the ghosts rule's alert gate reads it
                 // a fresh contact entered range: bump the odometer and log its
                 // origin country (now known on every feed -- see the fallback above).
                 if (logbookEnabled) {
@@ -4454,6 +4490,7 @@ void AircraftManager::ConsumeFetchResult()
                 }
             } else {
                 it->second.Update(ac, now);
+                it->second.pictureLagMs = dataLagAtMergeMs;               // the ghosts rule's alert gate reads it
             }
         }
 
@@ -11783,10 +11820,30 @@ bool AircraftManager::IsOverhead(const TrackedAircraft& tracked) const
 {
     if (tracked.state.onGround)
         return false;
+    // The ghosts rule: no overhead claim from a picture too old to be true. Every claim -- the LOOK UP ring, the tone,
+    // ntfy, MQTT's flag and its event -- comes through here, so the rule lives here once. (The auto card picks its own
+    // way, CentreDistanceKm + autocard::Pick, so it carries the same check itself.)
+    if (!PictureFreshForAlert(tracked))
+        return false;
     auto [aLat, aLon] = tracked.GetDisplayPosition();
     const float dLatKm = (aLat - (float)lat) * 111.0f;
     const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
     return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm) <= (float)overheadKm;
+}
+
+bool AircraftManager::PictureFreshForAlert(const TrackedAircraft& tracked) const
+{
+#ifdef FEATURE_CLOUD_FEED
+    // Cloud only: the one source whose pictures carry a snapshot time and pass through a cache. (a) the contact's
+    // picture was no older than the limit WHEN IT ARRIVED (its age now would tie the check to the 60 s night poll);
+    // (b) the board is not past its own Aging point, which is what covers an outage. DataAgeMs() >= STALE_AGING_MS is
+    // CurrentStaleStage() >= Aging without that function's poll-cadence arithmetic, which a per-contact, per-frame
+    // check does not need.
+    if (useCloudSource)
+        return pictureage::FreshForAlert(tracked.pictureLagMs, DataAgeMs() >= STALE_AGING_MS);
+#endif
+    (void)tracked;
+    return true;
 }
 
 void AircraftManager::ProcessAlerts()
