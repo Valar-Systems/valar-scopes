@@ -1923,6 +1923,14 @@ guard first so the window is covered, and say plainly in the PR that it is the w
 > test asserts it does — an invariant with no positive case is one nobody can
 > tell from a broken extractor.
 >
+> **THE PHONE ALERT'S OWN PATH IS HELD BY A HOST TEST SINCE 2026-12-10 (v21).** Two leaks had
+> passed the guard above, because the value travels as an alert's *title* and the guard looks for
+> the member's name: with the ntfy address cleared the follow alert still POSTed the flight to
+> `https://ntfy.sh/`, and the serial line printed the title of every alert.
+> `test/host/test_ntfy_alert.cpp` runs the real senders, cut out of `AircraftManager.cpp`, against
+> a recording network and serial port: a cleared address sends nothing, for all eight alert kinds,
+> and serial names the kind and the HTTP status only (`include/NtfyPost.h`).
+>
 > Serial output is in scope and is already respected: the `[follow]` health line
 > prints the state, the home code and the two knowledge flags, and deliberately
 > **not the target**.

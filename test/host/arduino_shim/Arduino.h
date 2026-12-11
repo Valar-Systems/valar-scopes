@@ -44,6 +44,11 @@ class String
     String() {}
     String(const char* s) : s_(s ? s : "") {}
     String(const std::string& s) : s_(s) {}
+    // Explicit, as Arduino declares them: a number never turns into a String by itself.
+    explicit String(int v) : s_(std::to_string(v)) {}
+    explicit String(unsigned int v) : s_(std::to_string(v)) {}
+    explicit String(long v) : s_(std::to_string(v)) {}
+    explicit String(unsigned long v) : s_(std::to_string(v)) {}
 
     void reserve(size_t n) { s_.reserve(n); }
     unsigned int length() const { return static_cast<unsigned int>(s_.length()); }
@@ -54,6 +59,7 @@ class String
 
     String& operator+=(char c) { s_ += c; return *this; }
     String& operator+=(const char* c) { if (c) s_ += c; return *this; }
+    String& operator+=(const String& o) { s_ += o.s_; return *this; }
 
     bool operator==(const char* o) const { return o && s_ == o; }
     bool operator!=(const char* o) const { return !(*this == o); }
@@ -92,6 +98,13 @@ class String
         s_ = s_.substr(b, e - b);
     }
 
+    void toUpperCase()
+    {
+        for (char& c : s_) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+
   private:
     std::string s_;
 };
+
+inline String operator+(const String& a, const String& b) { String r(a); r += b; return r; }

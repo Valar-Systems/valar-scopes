@@ -616,8 +616,10 @@ struct EnrichRequest {
     // return leg draws its card backwards. See routeCacheKey() in enrich.ts.
     float  acTrack = 0.0f;
     bool   hasTrack = false;
-    // Ntfy: the alert content, POSTed off-loop with the usual ntfy headers.
+    // Ntfy: the alert content, POSTed off-loop with the usual ntfy headers. The kind
+    // is what serial names; the title can be the followed flight and is never printed.
     String ntfyTitle, ntfyTags, ntfyBody;
+    ntfypost::Kind ntfyKind = ntfypost::Kind::COUNT;
     // Leaderboard: the JSON submission body, POSTed to cloudBase + /api/v1/blipscope/leaderboard.
     String lbBody;
 };
@@ -886,8 +888,9 @@ EnrichResult* postNtfy(HttpRequestManager& http, const EnrichRequest& req)
         req.url, req.ntfyBody,
         { { "Title", req.ntfyTitle }, { "Tags", req.ntfyTags } });
     res->definitive = result.success;
-    Serial.printf("[ntfy] %s -> %s\n", req.ntfyTitle.c_str(),
-                  result.success ? "sent" : result.errorMessage.c_str());
+    char line[80];
+    ntfypost::LogLine(req.ntfyKind, result.statusCode, line, sizeof(line));
+    Serial.println(line);
     return res;
 }
 
@@ -11839,13 +11842,22 @@ void AircraftManager::ProcessAlerts()
 // Queue an ntfy POST onto the enrichment task. The POST used to run right here on
 // the loop -- a slow ntfy.sh or a cold TLS handshake stalled rendering for seconds
 // and ate taps (the loop polls touch once per pass). False = queue busy, try later.
-bool AircraftManager::QueueNtfyPost(const String& title, const String& tags, const String& body)
+//
+// EVERY RADAR ALERT PASSES HERE, SO THE EMPTY-ADDRESS CHECK IS HERE. ProcessAlerts has
+// always returned on an empty address, but that only covers the alerts it raises: the
+// follow alert is raised by HandleFollowTransition and didn't look, so a board whose
+// owner had cleared the address still POSTed the followed flight to https://ntfy.sh/.
+// ntfy.sh answers that with a 400 and publishes nothing, but the name had left the house.
+bool AircraftManager::QueueNtfyPost(ntfypost::Kind kind, const String& title, const String& tags, const String& body)
 {
+    if (ntfyTopic.isEmpty())
+        return false; // no address = send nothing
     if (enrichInFlight)
         return false; // one outstanding request at a time, shared with enrichment
     EnrichRequest* req = new EnrichRequest{};
     req->kind = EnrichKind::Ntfy;
     req->url = "https://ntfy.sh/" + ntfyTopic;
+    req->ntfyKind = kind;
     req->ntfyTitle = title;
     req->ntfyTags = tags;
     req->ntfyBody = body;
@@ -11941,7 +11953,8 @@ bool AircraftManager::SendFlyoverNotification(const TrackedAircraft& tracked, bo
     if (!tracked.operatorName.isEmpty()) body += " " + tracked.operatorName;
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost(military ? "Blipscope military flyover" : "Blipscope flyover",
+    return QueueNtfyPost(military ? ntfypost::Kind::MilitaryFlyover : ntfypost::Kind::Flyover,
+                         military ? "Blipscope military flyover" : "Blipscope flyover",
                          military ? "rotating_light" : "airplane", body);
 }
 
@@ -11955,7 +11968,7 @@ bool AircraftManager::SendOverheadNotification(const TrackedAircraft& tracked)
     if (!tracked.typeCode.isEmpty()) body += " (" + tracked.typeCode + ")";
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost("Blipscope overhead - look up!", "eyes", body);
+    return QueueNtfyPost(ntfypost::Kind::Overhead, "Blipscope overhead - look up!", "eyes", body);
 }
 
 bool AircraftManager::SendEmergencyNotification(const TrackedAircraft& tracked)
@@ -11973,7 +11986,7 @@ bool AircraftManager::SendEmergencyNotification(const TrackedAircraft& tracked)
     if (!tracked.operatorName.isEmpty()) body += " " + tracked.operatorName;
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost("Blipscope EMERGENCY squawk", "sos", body);
+    return QueueNtfyPost(ntfypost::Kind::Emergency, "Blipscope EMERGENCY squawk", "sos", body);
 }
 
 // Follow Mode alerts (§14 toggles, §6 copy).
@@ -12081,7 +12094,11 @@ bool AircraftManager::SendFollowAlert(follow::State was, follow::State now)
     const char* tag = (now == follow::State::Airborne) ? "airplane"
                     : (now == follow::State::Landed)   ? "checkered_flag"
                                                        : "grey_question";
-    return QueueNtfyPost(String(title), tag, body);
+    const ntfypost::Kind kind = (now == follow::State::Airborne)     ? ntfypost::Kind::FollowTakeoff
+                              : (now == follow::State::Landed)       ? ntfypost::Kind::FollowLanding
+                              : (now == follow::State::ApproachLost) ? ntfypost::Kind::FollowApproachLost
+                                                                     : ntfypost::Kind::FollowSignalLost;
+    return QueueNtfyPost(kind, String(title), tag, body);
 }
 
 void AircraftManager::PublishMqttState()

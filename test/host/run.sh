@@ -1355,6 +1355,40 @@ fi
 note_block $? "forbidden symbols"
 
 echo
+echo "== phone alerts: a cleared ntfy address sends nothing, and serial names no aircraft (v21) =="
+(
+  fail=0
+# The REAL senders, cut out of AircraftManager.cpp by extract_ntfy_alert.py and run against a recording network and a
+# recording serial port. A piece it can't find exactly once is BLIND, never a pass.
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the phone-alert code cannot be cut out."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/extract_ntfy_alert.py" "$ROOT" "$OUT/ntfy_alert_real.inc"
+rc=$?
+if [ "$rc" -gt 1 ]; then
+  echo "FAIL: the phone-alert test could not see what it checks (exit $rc)"
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if ! "$CXX" $FLAGS -I"$ROOT/test/host/arduino_shim" -I"$ROOT/include" -I"$OUT" "$ROOT/test/host/test_ntfy_alert.cpp" \
+      -o "$OUT/test_ntfy_alert.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the phone-alert test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_ntfy_alert.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "phone alerts: a cleared ntfy address"
+
+echo
 echo "== usage report: the Follow flag (v15 item 2) =="
 (
   fail=0
