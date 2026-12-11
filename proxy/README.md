@@ -551,6 +551,28 @@ entry is written to production KV from the token file through `--path`, so it
 appears on no command line. Add a friendly type name the same way:
 `... put tn:A21N "Airbus A321neo"`.
 
+### Fewer aircraft for a few boards: `cfg:short-list` (until 31 January 2027)
+
+On firmware 20 a few 1.28" boards run short of fast memory, and every aircraft a
+board is sent costs it about 1,262 bytes. `src/shortlist.ts` sends the boards on
+this list at most the given number of aircraft, the nearest ones:
+
+```json
+{ "until": 1801439999, "boards": { "<label>": 25 } }
+```
+
+- `<label>` is the first 8 hex of SHA-256 over the device id (`src/devlabel.ts`),
+  **never the id**. 1 to 10 boards, 10 to 39 aircraft, `until` in Unix seconds.
+- It applies to model `s3-128` on firmware `20` only. A board that leaves firmware
+  20 is free again by itself, and the whole list ends at `until`.
+- A value that is not exactly this shape is ignored whole, and so is a read that
+  fails: nobody is cut by a mistake. The log says which, when it changes:
+  `{"evt":"shortlist","state":"none|on|ended|refused|unreadable","boards":<count>}`.
+- A change takes about 2 minutes (KV's edge cache and 60 s in the Worker).
+- **The way back is deleting the key.** No deploy is needed.
+- Remove the file, its call in `blips.ts`, its test and this section after
+  31 January 2027. The aircraft count on the rows stays.
+
 ## Deploy
 
 Prereqs: Node 20+, a Cloudflare account with Workers Paid (rate limiting +
@@ -889,7 +911,11 @@ Workers Logs for `"evt":"enrich_gap"` works for a live spot-check on one device.
 
 - **Analytics Engine** (`blipscope_proxy[_staging]`): blobs `[route, cache,
   upstream, model, dev, fw]`, doubles `[status, ms, upstreamMs, weight]`, index
-  `route`. Successful HIT/STALE points are sampled 1:10 with `weight = 10`
+  `route`. A radar answer's row (`/v1/blips`, status 200) also says **how many
+  aircraft it held**, from December 2026: `blob7 = 'n'` and `double5` = the
+  number, without Santa. Always filter on `blob7 = 'n'`: a missing double reads
+  as 0, and a refused answer is not an empty sky. The log line does not carry it.
+  Successful HIT/STALE points are sampled 1:10 with `weight = 10`
   (bill control); everything else is 1:1 with `weight = 1` — **always
   `SUM(double4)`, never `COUNT(*)`**. A failed request (5xx) also writes an
   `err5xx` point: blobs `["err5xx", route, upstream, colo]`, double `[status]`,
