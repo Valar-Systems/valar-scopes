@@ -7,15 +7,18 @@
 # revocation denylist: a silent rot there is an open admin surface or a fleet
 # that can't be cut off.
 #
-# Deliberately path-filtered. A firmware-only PR should not wait on Node.
+# Deliberately path-filtered. A firmware-only PR should not wait on Node, with one exception: the firmware files a server
+# test reads are in the lists below. Without that, a change to one of them starts no server test, and the next server PR
+# is red for it. proxy/scripts/keep-triggered-firmware.mjs holds the lists to it: the jobs that run server tests have no
+# other firmware file (src/, include/, platformio.ini) in their checkout. Keep the two lists the same, each on one line.
 name: workers
 
 on:
   push:
     branches: [main]
-    paths: ["proxy/**", "dashboard/**", "test/fixtures/wx/server/**", "test/fixtures/wx/opuk/**", "test/fixtures/wx/basemap/**", "tools/weatherscope/basemap/**", "tools/weatherscope/nws/**", "test/fixtures/wx/nws/**", ".github/workflows/workers.yml", ".github/workflows/photo-drift.yml", "scripts/reconcile-fleet*.py"]
+    paths: ["proxy/**", "dashboard/**", "test/fixtures/wx/server/**", "test/fixtures/wx/opuk/**", "test/fixtures/wx/basemap/**", "tools/weatherscope/basemap/**", "tools/weatherscope/nws/**", "test/fixtures/wx/nws/**", ".github/workflows/workers.yml", ".github/workflows/photo-drift.yml", "scripts/reconcile-fleet*.py", "platformio.ini", "include/Airports.h", "include/DeviceIdentity.h", "src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "src/IcaoCountry.cpp", "src/OtaUpdater.cpp", "src/SpecialAircraft.cpp"]
   pull_request:
-    paths: ["proxy/**", "dashboard/**", "test/fixtures/wx/server/**", "test/fixtures/wx/opuk/**", "test/fixtures/wx/basemap/**", "tools/weatherscope/basemap/**", "tools/weatherscope/nws/**", "test/fixtures/wx/nws/**", ".github/workflows/workers.yml", ".github/workflows/photo-drift.yml", "scripts/reconcile-fleet*.py"]
+    paths: ["proxy/**", "dashboard/**", "test/fixtures/wx/server/**", "test/fixtures/wx/opuk/**", "test/fixtures/wx/basemap/**", "tools/weatherscope/basemap/**", "tools/weatherscope/nws/**", "test/fixtures/wx/nws/**", ".github/workflows/workers.yml", ".github/workflows/photo-drift.yml", "scripts/reconcile-fleet*.py", "platformio.ini", "include/Airports.h", "include/DeviceIdentity.h", "src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "src/IcaoCountry.cpp", "src/OtaUpdater.cpp", "src/SpecialAircraft.cpp"]
 
 # A newer PR head cancels this workflow's run for its older head; nothing else is ever cancelled (docs/ci-concurrency.md).
 concurrency:
@@ -66,11 +69,20 @@ jobs:
   # 84aba707 the proxy leg ran 1,215 s and was cancelled at the limit, then passed at 1,193 s on a re-run of the same
   # code. Here they have a limit of their own, and a slow runner in them no longer cancels the rest of the Worker suite.
   #
+  # ONE LEG PER SUITE, 30 MINUTES EACH, since 2026-12-10. One after another, under 20 minutes, they took 624-1,155 s
+  # over 19 green runs on nearly the same code, and two more runs were cancelled at the limit with no row failing: the
+  # spread is the runner's speed. The slowest writer step seen is 900 s (119 rows, about 17 s for each added row), so a
+  # leg of its own at 20 minutes would still leave a slow runner and the next rows too little room.
+  #
   # NO env and NO secret in this job, ever: FK1 (proxy/scripts/routes-fk1.ts) allows the fake KV only where no real
   # credential is in reach. Same workflow, so GITHUB_WORKFLOW is still "workers".
   routes-fakekv:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # one suite failing should not hide the others' results
+      matrix:
+        suite: [writer, run, repair]
     defaults:
       run:
         working-directory: proxy
@@ -83,17 +95,21 @@ jobs:
           cache: npm
           cache-dependency-path: proxy/package-lock.json
 
+      # As in the `test` job: no firmware file here that this workflow's `paths` do not name.
+      - name: Keep only the firmware files that start this workflow
+        run: node scripts/keep-triggered-firmware.mjs
+
       - run: npm ci
 
-      - name: the key-level writer, verify, seal and replay (selftest, fake KV)
-        run: bash scripts/routes-writer.selftest.sh
-      - name: the routes-refresh run, end to end (selftest, fake KV)
-        run: bash scripts/routes-run.selftest.sh
-      # F1 (the TTL'd rt: puts decision, 2026-12-01): the attended --repair-missing mode and the verify's --out-missing.
-      # The mode refuses inside GitHub Actions (RM7), so the selftest runs every child with GITHUB_ACTIONS and
-      # GITHUB_EVENT_NAME unset, and only RM7's own calls set them.
-      - name: the attended route repair and the verify's --out-missing (selftest, fake KV)
-        run: bash scripts/routes-repair.selftest.sh
+      # writer: the key-level writer, verify, seal and replay. run: the routes-refresh run, end to end. repair: F1 (the
+      # TTL'd rt: puts decision, 2026-12-01), the attended --repair-missing mode and the verify's --out-missing. The mode
+      # refuses inside GitHub Actions (RM7), so its selftest runs every child with GITHUB_ACTIONS and GITHUB_EVENT_NAME
+      # unset, and only RM7's own calls set them.
+      #
+      # The file name comes from the suite's name on purpose: a misspelt suite has no script and fails, where an
+      # `if:` per step would match nothing and pass having run nothing.
+      - name: the ${{ matrix.suite }} selftest, on the fake KV
+        run: bash scripts/routes-${{ matrix.suite }}.selftest.sh
 
   test:
     runs-on: ubuntu-24.04
@@ -114,6 +130,11 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: ${{ matrix.worker }}/package-lock.json
+
+      # The firmware files this workflow's `paths` do not name leave the checkout before any test runs, so a test that reads
+      # one fails on the PR that adds it, and not on a later one (the gap is described in the script).
+      - name: Keep only the firmware files that start this workflow (selftest, then the real one)
+        run: node ../proxy/scripts/keep-triggered-firmware.mjs --selftest && node ../proxy/scripts/keep-triggered-firmware.mjs
 
       # npm ci, not npm install: the lockfile is the thing under test alongside
       # the source, and a resolution that drifts in CI tests something nobody has.

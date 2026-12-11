@@ -17,7 +17,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { USER_AGENT } from "../upstreams/types";
-import { B2_PLAN, B2_SPACING_MS } from "./b2plan";
+import { B2_PLAN, B2_SPACING_MS, PROOF_AFTER_STEP, PROOF_DIST_NM, PROOF_STEP_DEG } from "./b2plan";
 import { type EncodingVariant, SnapshotCore, effectiveIntervalMs } from "./core";
 
 export interface SnapshotEnv {
@@ -109,6 +109,7 @@ export class SnapshotHolderDO extends DurableObject<SnapshotEnv> {
       await this.core.anchor(step.url, tags);
     } else if (step.role === "eu") {
       await this.core.tick(this.cfg(effectiveIntervalMs(this.env.SNAP_INTERVAL_MS)), step.encoding, tags);
+      if (k === PROOF_AFTER_STEP) this.core.proof(PROOF_STEP_DEG, PROOF_DIST_NM, { run: "b2" });
     } else {
       const ctl = this.env.HOLDER.get(this.env.HOLDER.idFromName(CONTROL_NAME), { locationHint: CONTROL_HINT });
       await ctl.probeOnce(step.encoding, k);

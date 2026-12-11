@@ -43,9 +43,10 @@ import sys
 
 # Second-stage bootloader offset by chip (ESP-IDF CONFIG_BOOTLOADER_OFFSET_IN_FLASH).
 BOOTLOADER_OFFSET = {"esp32": 0x1000, "esp32s2": 0x1000, "esp32s3": 0x0, "esp32c2": 0x0,
-                     "esp32c3": 0x0, "esp32c6": 0x0, "esp32h2": 0x0}
+                     "esp32c3": 0x0, "esp32c6": 0x0, "esp32h2": 0x0, "esp32p4": 0x2000}
 # esp_image_header_t.chip_id (byte 12, little-endian u16) -> esptool's chip name.
-CHIP_ID = {0: "esp32", 2: "esp32s2", 9: "esp32s3", 5: "esp32c3", 12: "esp32c2", 13: "esp32c6", 16: "esp32h2"}
+CHIP_ID = {0: "esp32", 2: "esp32s2", 9: "esp32s3", 5: "esp32c3", 12: "esp32c2", 13: "esp32c6", 16: "esp32h2",
+           18: "esp32p4"}
 PARTITION_TABLE_OFFSET = 0x8000
 T_APP, T_DATA = 0x00, 0x01
 ST_FACTORY, ST_OTA0, ST_OTADATA, ST_NVS = 0x00, 0x10, 0x00, 0x02
@@ -221,6 +222,35 @@ def selftest() -> int:
         ok = (want is None and got is None) or (want is not None and got is not None and want in got)
         bad += not ok
         print(f"  {'PASS' if ok else 'FAIL'}  {name}: {got or 'accepted'}")
+
+    # The ESP32-P4 differs twice: its chip id, and a bootloader at 0x2000 with 0xFF
+    # before it. The header is the first 24 bytes of a real P4 bootloader.bin, so the id
+    # is the one the toolchain wrote, not a number typed here. The table is that build's.
+    p4_bl = bytes.fromhex("e903024fc0c2fa4fee0000001200000000ffff0000000001") + b"P" * 76
+    p4_pt = table([("nvs", T_DATA, ST_NVS, 0x9000, 0x5000), ("otadata", T_DATA, ST_OTADATA, 0xE000, 0x2000),
+                   ("app0", T_APP, ST_OTA0, 0x10000, 0x640000)])
+
+    def p4_plan(bl_at):
+        f = bytearray(b"\xff" * (0x10000 + len(app)))
+        for off, blob in ((bl_at, p4_bl), (0x8000, p4_pt), (0xE000, ba0), (0x10000, app)):
+            f[off:off + len(blob)] = blob
+        plan(bytes(f), p4_bl, p4_pt, app, ba0, "esp32p4")
+        return "accepted"
+
+    for name, run, want in [
+        ("a real P4 bootloader header reads as esp32p4", lambda: chip_of(p4_bl), "esp32p4"),
+        ("a P4 image with its bootloader at 0x2000 is accepted", lambda: p4_plan(0x2000), "accepted"),
+        ("a P4 image with its bootloader at 0x0 is refused", lambda: p4_plan(0x0),
+         "regions do not reproduce the factory image (first difference at 0x0)"),
+        ("an unknown chip id is refused", lambda: chip_of(p4_bl[:12] + b"\x63\x00" + p4_bl[14:]),
+         "unknown chip id 99 in the bootloader header"),
+    ]:
+        try:
+            got = run()
+        except Refused as e:
+            got = str(e)
+        bad += got != want
+        print(f"  {'PASS' if got == want else 'FAIL'}  {name}: {got}")
     print("SELFTEST " + ("PASSED" if not bad else f"FAILED ({bad})"))
     return 1 if bad else 0
 

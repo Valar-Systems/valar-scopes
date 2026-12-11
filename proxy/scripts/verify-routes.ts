@@ -38,7 +38,7 @@ import { isGenuineSelfLoop, routeEndpoints } from "./routerule";
 import { fk1Refusal } from "./routes-fk1";
 import { MIRROR_KEY } from "./routes-guards";
 import { bulkGet as readBulk } from "./routes-kvread";
-import { pollLine, pollUntil } from "./routes-poll";
+import { logPollReads, pollLine, pollUntil } from "./routes-poll";
 import { sweepAtStart, tmpDir } from "./routes-tmp";
 import { q, sh } from "./shquote";
 
@@ -379,8 +379,12 @@ async function main() {
       for (const k of left) got.set(k, g.get(k));
       left = left.filter((k) => !same(written[k] as string, got.get(k)));
       return left.length;
-    }, (n) => n === 0);
+    }, (n) => n === 0, { classify: () => {
+      const absent = left.filter((k) => typeof got.get(k) !== "string").length;
+      return { absent, older: left.length - absent };
+    } });
     console.log(pollLine("values", vp.ok ? "matched" : "timeout", vp));
+    logPollReads("values", "rounds", vp);
     if (!vp.ok && vp.error !== undefined) throw vp.error;
     let match = 0, absent = 0, mismatch = 0;
     for (const [k, v] of Object.entries(written)) {
@@ -403,8 +407,9 @@ async function main() {
       for (const k of left) got.set(k, g.get(k));
       left = left.filter((k) => { const v = got.get(k); return v !== null && v !== undefined; });
       return left.length;
-    }, (n) => n === 0);
+    }, (n) => n === 0, { classify: () => ({ older: left.length }) });   // what is left still answers its old value
     console.log(pollLine("absence", ap.ok ? "matched" : "timeout", ap));
+    logPollReads("absence", "rounds", ap);
     if (!ap.ok && ap.error !== undefined) throw ap.error;
     let absent = 0;
     for (const k of deleted) { const g = got.get(k); if (g === null || g === undefined) absent++; else { presentBad++; bad.push(k); } }

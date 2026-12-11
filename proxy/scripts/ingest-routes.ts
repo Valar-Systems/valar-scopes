@@ -97,7 +97,7 @@ import { RULE_REV, routeEndpoints } from "./routerule";
 import { type BackupPayload, backupPathRefusal, writeBackup } from "./routes-backup";
 import { fk1Refusal } from "./routes-fk1";
 import { bulkGet } from "./routes-kvread";
-import { POLL, POLL_LIMIT_S, pollLine, pollUntil } from "./routes-poll";
+import { POLL, POLL_LIMIT_S, logPollReads, pollLine, pollUntil } from "./routes-poll";
 import { sweepAtStart, tmpDir } from "./routes-tmp";
 import * as G from "./routes-guards";
 import { q, sh } from "./shquote";
@@ -825,8 +825,12 @@ function repairMain(args: Args) {
     for (const k of left) back.set(k, got.get(k));
     left = left.filter((k) => back.get(k) !== newVal.get(k));
     return left.length;
-  }, (n) => n === 0);
+  }, (n) => n === 0, { classify: () => {
+    const absent = left.filter((k) => typeof back.get(k) !== "string").length;
+    return { absent, older: left.length - absent };
+  } });
   console.log(pollLine("repair", rp.ok ? "matched" : "timeout", rp));
+  logPollReads("repair", "rounds", rp);
   if (!rp.ok && rp.error !== undefined) throw rp.error;
   const same = keys.filter((k) => back.get(k) === newVal.get(k)).length;
   if (args.outWritten) {
@@ -879,8 +883,10 @@ function sealOnlyMain(args: Args) {
     if (p.kind === "error") { lastReadErr = p.status; return undefined; }
     lastReadErr = "";
     return p.kind === "absent" ? null : journalSha(judgePending(p.raw, sealMetaRaw));
-  }, (sha) => sha !== undefined && sha === saw);
+  }, (sha) => sha !== undefined && sha === saw,
+    { classify: (sha) => (sha === undefined ? { error: 1 } : sha === null ? { absent: 1 } : { older: 1 }) });
   console.log(pollLine("seal journal", j7.ok ? "matched" : "timeout", j7));
+  logPollReads("seal journal", "reads", j7);
   if (!j7.ok && lastReadErr !== "") refuse(1, pendingReadRefusal(lastReadErr));
   if (!j7.ok) refuse(1, "REFUSING (J7): the journal changed since the verified run, so this receipt no longer describes the last writes. Nothing sealed.");
   const meta = {
@@ -1143,13 +1149,17 @@ async function keyLevelMain(args: Args) {
     // seal against a journal that never held its keys. Not-found, an older journal and a read error are waits; a corrupt
     // journal refuses at once (judgePending). N2 (2q) is kept: the receipt's hash is of the bytes AS READ BACK, through
     // the seal's own reader, so both sides of J7 hash the same bytes even if the store's output adds one.
+    let kind = "";   // of the last read: the poll's answer is null for a not-found and for an error alike
     const back = pollUntil((): string | null => {
       const r = getPendingRaw(env);
+      kind = r.kind;
       if (r.kind !== "raw") return null;
       judgePending(r.raw, metaRaw);
       return r.raw;
-    }, (raw) => raw !== null && JSON.stringify(JSON.parse(raw)) === put);
+    }, (raw) => raw !== null && JSON.stringify(JSON.parse(raw)) === put,
+      { classify: () => (kind === "absent" ? { absent: 1 } : kind === "error" ? { error: 1 } : { older: 1 }) });
     console.log(pollLine("journal", back.ok ? "read back as written" : "timeout", back));
+    logPollReads("journal", "reads", back);
     if (!back.ok) refuse(1, `REFUSING (JN2): the journal just put did not read back as written within ${POLL_LIMIT_S} s (${POLL.reads} reads). The route keys are untouched; nothing else written.`);
     journalRaw = back.value;
     console.log(`journal: ${journalKeys.length} key(s) recorded in ${META_PENDING_KEY} before the first write`);
@@ -1217,8 +1227,16 @@ async function keyLevelMain(args: Args) {
   const sp = pollUntil(() => {
     for (const s of sample) if (outcome.get(s.pos) !== "MATCH") outcome.set(s.pos, readOne(s.key, s.want));
     return sample.filter((s) => outcome.get(s.pos) !== "MATCH").length;
-  }, (n) => n === 0);
+  }, (n) => n === 0, { classify: () => {
+    const last = sample.map((s) => outcome.get(s.pos) as string);
+    return {
+      older: last.filter((o) => o === "MISMATCH").length,
+      absent: last.filter((o) => o === "ABSENT").length,
+      error: last.filter((o) => o.startsWith("READ-ERROR ")).length,
+    };
+  } });
   console.log(pollLine("sample", sp.ok ? "matched" : "timeout", sp));
+  logPollReads("sample", "rounds", sp);
   const sampleChecked = sample.length;
   const failing = sample.filter((s) => outcome.get(s.pos) !== "MATCH").map((s) => ({ pos: s.pos, key: s.key, outcome: outcome.get(s.pos) as string }));
   const sampleOk = sampleChecked - failing.length;
