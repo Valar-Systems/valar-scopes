@@ -33,6 +33,8 @@ import { PRODUCTS, ROUTED } from "./wx/products";
 import { handleWeatherscope, weatherscopeHealth } from "./weatherscope/handler";
 import { routesHealth } from "./routeshealth";
 import { sitefeedHealth } from "./sitefeed/bend";
+import { santaEnrich, santaHealth } from "./santa/santa";
+import { santaPhoto } from "./santa/picture";
 
 // Authenticate a request. Per-device keys are now the ONLY way in: an
 // HMAC-derived key that is only valid when presented with the X-Blip-Device id
@@ -106,7 +108,9 @@ async function handleHealth(env: Env): Promise<Response> {
   // two readers; never throws (a failed read is `read_error`). Printed by smoke-prod.sh (sitefeed-line.sh) and by
   // scripts/reconcile-fleet.py, which are where a person already looks.
   return jsonResponse({ ok: true, commit: BUILD_COMMIT, upstreams: feedHealth(env), wx: await wxHealth(env, PRODUCTS, ROUTED), basemap: basemapHealth(env),
-                        weatherscope: weatherscopeHealth(), routes: await routesHealth(env), sitefeed: await sitefeedHealth(env) });
+                        weatherscope: weatherscopeHealth(), routes: await routesHealth(env), sitefeed: await sitefeedHealth(env),
+                        // Santa (src/santa/santa.ts): {state, kill, offsetS}; read by smoke-prod.sh (santa-line.sh).
+                        santa: await santaHealth(env) });
 }
 
 // ---- edition-namespaced URLs (see docs/web-url-convention.md) ---------------
@@ -432,9 +436,11 @@ async function route(
   if (airportMatch) return handleAirportByCode(env, airportMatch[1] as string);
   if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env);
   const enrichMatch = api.suffix.match(/^enrich\/([^/]+)$/);
-  if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta);
+  // Santa may answer first, and only here (src/santa/santa.ts): the screen service calls handleEnrich without him.
+  if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta, santaEnrich);
   const photoMatch = api.suffix.match(/^photo\/([^/]+)$/);
-  if (photoMatch) return handlePhoto(env, photoMatch[1] as string);
+  // Santa's picture first, from the bundle (src/santa/picture.ts: his keys only, no KV read); every other key unchanged.
+  if (photoMatch) return santaPhoto(photoMatch[1] as string) ?? handlePhoto(env, photoMatch[1] as string);
   // Weather under the planes: one WXC1 crop of the newest frame of <product> (docs/wx-server.md).
   const wxMatch = api.suffix.match(/^wx\/([^/]+)$/);
   if (wxMatch) return handleWx(request, env, wxMatch[1] as string);
