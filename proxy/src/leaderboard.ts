@@ -199,7 +199,9 @@ async function claimName(env: Env, id: string, wanted: string): Promise<string> 
   return id.slice(0, 8);
 }
 
-export async function handleLeaderboardSubmit(request: Request, env: Env): Promise<Response> {
+// `deviceId` is the VERIFIED, lowercased identity from the auth gate (index.ts authenticate), never the raw header,
+// exactly as /config receives it.
+export async function handleLeaderboardSubmit(request: Request, env: Env, deviceId: string): Promise<Response> {
   let body: unknown;
   try {
     body = await request.json();
@@ -208,6 +210,15 @@ export async function handleLeaderboardSubmit(request: Request, env: Env): Promi
   }
   const sub = parseSubmission(body);
   if (!sub) return errorResponse(400, "bad_submission");
+
+  // A submit is accepted only for the device that sends it: the row it names must be the verified sender's. Checked
+  // BEFORE any read or write (the row, the name claim, the first-type claims). A mismatch is REFUSED, never
+  // re-attributed to the sender, so a client whose body and credentials disagree shows up as a 403 and a log line rather
+  // than as a quietly moved row. The line carries the sender's LABEL, never an id (the owner's "label too").
+  if (sub.id !== deviceId) {
+    console.log(JSON.stringify({ evt: "lb_id_mismatch", devl: await labelOf(deviceId) }));
+    return errorResponse(403, "id_mismatch");
+  }
 
   const now = Date.now();
   const nowMonth = monthOf(now);
