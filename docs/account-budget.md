@@ -290,23 +290,23 @@ registered before 12-01.
 <!-- account-budget:begin (rendered by scripts/account_budget.py --render; do not edit) -->
 **30-day figures** (a steady row as read; a one-off at 2026-12's events)
 
-| allowance | included | before shsr | today | OPERA running | OPERA running + shsr | 24 h rate (observation, not graded) |
-|---|---|---|---|---|---|---|
-| R2 Class A (writes) | 1.000 M | 0.888 M (89%) **FLAG** | 1.009 M (101%) **OVER**, $4.50 | 1.061 M (106%) **OVER**, $4.50 | 1.182 M (118%) **OVER**, $4.50 | 0.931 M (93%) |
-| R2 Class B (reads) | 10.000 M | 4.750 M (48%) | 5.182 M (52%) | 10.120 M (101%) **OVER**, $0.36 | 10.552 M (106%) **OVER**, $0.36 | 4.474 M (45%) |
-| R2 storage (GB-month) | 10.00 | 3.46 (35%) | 3.86 (39%) | 3.46 (35%) | 3.86 (39%) | not read |
-| KV reads | 10.000 M | 7.020 M (70%) | 7.020 M (70%) | 7.020 M (70%) | 7.020 M (70%) | 8.295 M (83%) |
-| KV writes | 1.000 M | 0.577 M (58%) | 0.577 M (58%) | 0.577 M (58%) | 0.577 M (58%) | 0.047 M (5%) |
-| KV lists | 1.000 M | 0.011 M (1%) | 0.011 M (1%) | 0.011 M (1%) | 0.011 M (1%) | 0.006 M (1%) |
-| KV deletes | 1.000 M | 0.000 M (0%) | 0.000 M (0%) | 0.000 M (0%) | 0.000 M (0%) | not read |
-| Workers CPU (ms) | 30.000 M | 37.996 M (127%) **OVER**, $0.16 | 60.388 M (201%) **OVER**, $0.61 | 69.030 M (230%) **OVER**, $0.78 | 91.423 M (305%) **OVER**, $1.23 | 32.797 M (109%) |
-| Workers requests | 10.000 M | 2.194 M (22%) | 2.237 M (22%) | 2.519 M (25%) | 2.562 M (26%) | 2.805 M (28%) |
-| Workers Logs events (November prices) | 20.000 M | n/a | n/a | n/a | n/a | not read |
-| Workers Logs ingested (GB, from 2026-12) | 50.00 | 11.70 (23%) | 11.81 (24%) | 12.55 (25%) | 12.66 (25%) | not read |
-| Workers Logs stored (GB-month, from 2026-12) | 10.00 | 2.73 (27%) | 2.76 (28%) | 2.93 (29%) | 2.95 (30%) | not read |
-| Durable Object requests | 1.000 M | 0.308 M (31%) | 0.308 M (31%) | 0.308 M (31%) | 0.308 M (31%) | not read |
-| Durable Object GB-s | 0.400 M | 0.001 M (0%) | 0.001 M (0%) | 0.001 M (0%) | 0.001 M (0%) | not read |
-| **overage a month (Read A)** | | **$0.16** | **$5.11** | **$5.64** | **$6.09** | |
+| allowance | included | before shsr | today | OPERA running | OPERA running + shsr | today + D4 before v20 | today + D4 with v20 | 24 h rate (observation, not graded) |
+|---|---|---|---|---|---|---|---|---|
+| R2 Class A (writes) | 1.000 M | 0.888 M (89%) **FLAG** | 1.009 M (101%) **OVER**, $4.50 | 1.061 M (106%) **OVER**, $4.50 | 1.182 M (118%) **OVER**, $4.50 | 1.009 M (101%) **OVER**, $4.50 | 1.009 M (101%) **OVER**, $4.50 | 0.931 M (93%) |
+| R2 Class B (reads) | 10.000 M | 4.750 M (48%) | 5.182 M (52%) | 10.120 M (101%) **OVER**, $0.36 | 10.552 M (106%) **OVER**, $0.36 | 5.187 M (52%) | 5.193 M (52%) | 4.474 M (45%) |
+| R2 storage (GB-month) | 10.00 | 3.46 (35%) | 3.86 (39%) | 3.46 (35%) | 3.86 (39%) | 3.87 (39%) | 3.88 (39%) | not read |
+| KV reads | 10.000 M | 7.020 M (70%) | 7.020 M (70%) | 7.020 M (70%) | 7.020 M (70%) | 7.021 M (70%) | 7.023 M (70%) | 8.295 M (83%) |
+| KV writes | 1.000 M | 0.577 M (58%) | 0.577 M (58%) | 0.577 M (58%) | 0.577 M (58%) | 0.577 M (58%) | 0.577 M (58%) | 0.047 M (5%) |
+| KV lists | 1.000 M | 0.011 M (1%) | 0.011 M (1%) | 0.011 M (1%) | 0.011 M (1%) | 0.011 M (1%) | 0.011 M (1%) | 0.006 M (1%) |
+| KV deletes | 1.000 M | 0.000 M (0%) | 0.000 M (0%) | 0.000 M (0%) | 0.000 M (0%) | 0.000 M (0%) | 0.000 M (0%) | not read |
+| Workers CPU (ms) | 30.000 M | 37.996 M (127%) **OVER**, $0.16 | 60.388 M (201%) **OVER**, $0.61 | 69.030 M (230%) **OVER**, $0.78 | 91.423 M (305%) **OVER**, $1.23 | 60.763 M (203%) **OVER**, $0.62 | 61.116 M (204%) **OVER**, $0.62 | 32.797 M (109%) |
+| Workers requests | 10.000 M | 2.194 M (22%) | 2.237 M (22%) | 2.519 M (25%) | 2.562 M (26%) | 2.237 M (22%) | 2.240 M (22%) | 2.805 M (28%) |
+| Workers Logs events (November prices) | 20.000 M | n/a | n/a | n/a | n/a | n/a | n/a | not read |
+| Workers Logs ingested (GB, from 2026-12) | 50.00 | 11.70 (23%) | 11.81 (24%) | 12.55 (25%) | 12.66 (25%) | 11.82 (24%) | 11.83 (24%) | not read |
+| Workers Logs stored (GB-month, from 2026-12) | 10.00 | 2.73 (27%) | 2.76 (28%) | 2.93 (29%) | 2.95 (30%) | 2.76 (28%) | 2.76 (28%) | not read |
+| Durable Object requests | 1.000 M | 0.308 M (31%) | 0.308 M (31%) | 0.308 M (31%) | 0.308 M (31%) | 0.308 M (31%) | 0.308 M (31%) | not read |
+| Durable Object GB-s | 0.400 M | 0.001 M (0%) | 0.001 M (0%) | 0.001 M (0%) | 0.001 M (0%) | 0.001 M (0%) | 0.001 M (0%) | not read |
+| **overage a month (Read A)** | | **$0.16** | **$5.11** | **$5.64** | **$6.09** | **$5.12** | **$5.12** | |
 
 **2026-11, calendar month (30 days)**
 
@@ -1113,6 +1113,65 @@ come in a later commit of this PR, graded against what is frozen here.
 workflows that run on every PR run, with `account-budget` and without `workers`. **Predicted: 37 check runs, 35 success, 2
 skipped (`promote`, `version`), 0 failed,** tested on the merge into main as of the push, read twice at least 65 s apart.
 Anything else: stop and read which job.
+
+### 12.1 Readings and the rows (2026-12-06; the text above is unchanged)
+
+**What moved since the registration.** D4 put the map on in production on 2026-12-02. The rows were held on 2026-11-25
+until the worst build was measured, so they land only now. Two things changed in the meantime. v20 caps the device's map
+at 100 mi (r at most 162 km), so for a v20 device the 100-mi P99 is the ceiling; the server still allows 222 km, and only an
+uncapped client (the test identity, the smoke, the bench) asks above it, before v20. And the orchestrator ruled
+(2026-12-06) that `on, before v20` is **measured in production**, no longer a band.
+
+**The inputs** (`tools/budget/d4_line.json`, each with its source there):
+
+| input | value | from |
+|---|---|---|
+| R2 Class A a build | 2 (the lock + the package) | `handler.ts`; projected |
+| store `GetObject` a build | 2,732 / 22 | staging's 22 builds, 2026-11-23; not provably unsampled |
+| CPU a build, on v20 | P99 11,365.1 ms (P50 3,250.1) | the same 22 builds; ESTIMATES (a sampled dataset) |
+| package size | 211,408 B at most (median 211,396.5) | the 22 packages |
+| D, the fleet's devices | 32 (29 on 2026-11-25) | the 30 days to 2026-12-06 03:05:32Z; the bench and test identities excluded |
+| before v20: builds, fetches | 4 and 34 in 85.9 h, x 8.383 = 33.5 and 285.0 a month | production, 2026-12-02 13:12:13Z to 2026-12-06 03:05:32Z |
+| before v20: CPU a build | 11,175.385 ms (HIGH) | the max of D4's 25 unsampled production builds; the window's own 4 peaked at 2,316.5 ms |
+
+**Production's read** (read-only, 2026-12-06 03:05:32Z), each against a band frozen before it ran:
+- **Builds:** 25 in D4's own slot (band 22 to 30); 4 since (band 0 to 30). Every row unsampled. As predicted.
+- **CPU:** D4's slot max 11,175 ms (band 3,000 to 14,530), P50 of the row maxima 2,420 ms; since, max 2,317 ms. None over
+  14,530 ms; no `exceededCpu`. As predicted.
+- **`/basemap` fetches since D4:** 34 (band 1 to 500). **D:** 32 (band 20 to 60). As predicted.
+- **R2 on `blipscope-basemap-pkg` since D4:** Class A 10 (band 8 to 13), Class B 33 (at most 42). As predicted.
+- **R2 in D4's slot: OUTSIDE.** Class A 45, below its band [50, 55]; Class B 162, above its bound 101 (Put 45, Get 103,
+  Head 59, Delete 37). So the R2 rows stay **projected**, and cite this. Three explanations, none excluded:
+  (a) the model: `handler.ts` reads three times on a known-store cache miss (the package, its `.err`, the guard's marker),
+  and a build when the store is unknown puts once, with no lock; (b) R2's operation counts are not provably unsampled;
+  (c) the window's edge (an invocation is stamped at its start, and its puts land later). The data was not re-graded
+  against a band drawn after seeing it. A measured R2 row needs a band derived from the code first, graded on a fresh
+  window, after v20.
+
+**The rows** (`build_budget.py`'s `d4_rows`; `--check-d4` requires the file to equal them, and runs in CI):
+
+| state | Class A | Class B | CPU (ms) | requests | KV reads | storage (GB) |
+|---|---|---|---|---|---|---|
+| on, before v20 (measured) | 67 | 4,449 | 374,731 | 285 | 285 | 0.007089 |
+| on, v20 (projected, D = 32) | 128 | 10,828 | 727,366 | 2,880 | 2,880 | 0.01353 |
+
+Before v20, the requests and CPU rows are basis `measured` (read `d4-before-v20`); every other D4 row is `projected`
+(read `d4-line`). Their logs rows follow section 11: 905 and 9,144 events, priced by the gigabyte from 2026-12.
+
+**The grade of section 12's frozen predictions:**
+- **Before v20, "no allowance moves by more than 1% of its included amount": FAILED**, at every band and at the measured
+  level. CPU is the allowance: 3.79% at 100 builds, 37.88% at 1,000, 113.65% at 3,000, and 1.25% measured (374,731 ms of
+  30 M). **"The overage changes by less than $0.05": FAILED at the bands from 1,000 builds** (+$0.2273 at 1,000, +$0.6819
+  at 3,000; +$0.0227 at 100), and **HOLDS measured** (+$0.0075, CPU alone).
+- **With v20, at the high band (D = 32): all three HOLD.** CPU is D4's largest line (the only one with dollars, +$0.0145);
+  the overage changes by +$0.0145, under $1; Class A rises by 128, under 1% of its million.
+
+**The cost line** (section 6's table): today $5.11; today + D4 before v20 $5.12; today + D4 with v20 $5.12. CPU and Class
+A are over in each, as they are today; D4 adds no new flag.
+
+**Named limits.** The builder's CPU is from an adaptive dataset; this read's production rows were all unsampled, and
+staging's were not. The fetches are sample-weighted. R2's counts are not provably unsampled. The v20 rows are projections
+until v20 ships. The 100-mi CPU was measured for the 22 places, not for the six newer metros.
 
 ## 13. Durable Object duration and the shared KV namespace: what the reader can attribute (2026-11-25)
 
