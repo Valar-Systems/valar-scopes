@@ -88,6 +88,9 @@ static_assert(joinfail::R_HANDSHAKE_TIMEOUT      == WIFI_REASON_HANDSHAKE_TIMEOU
 
 LGFX tft;
 LGFX_Sprite backbuffer(&tft);
+#if defined(BLIPSCOPE_PUSH_TASK) && defined(BLIPSCOPE_VARIANT_S3_21)
+#error "the push task owns two sprites and the 2.1's canvas is the panel's own buffers: one or the other (Board.h)"
+#endif
 #if defined(BLIPSCOPE_PUSH_TASK)
 LGFX_Sprite backbuffer2(&tft);   // M3: the second backbuffer (docs/m3-push-task.md, section 3)
 #endif
@@ -567,6 +570,8 @@ void setup()
 #if defined(BLIPSCOPE_PUSH_TASK)
   // M3: both backbuffers, 64-byte aligned in PSRAM, plus the push task; allocated here, once, before Wi-Fi.
   void* spriteBuf = pushtask::CreateBuffers();
+#elif defined(BLIPSCOPE_VARIANT_S3_21)
+  void* spriteBuf = board::AdoptCanvas(tft, backbuffer);   // the panel's own buffers, so a frame needs no copy (Board.h)
 #else
   void* spriteBuf = backbuffer.createSprite(SCREEN_SIZE, BAND_H);
 #endif
@@ -1165,6 +1170,7 @@ void loop()
     const bool firstPass = (bandY == 0);
 
     framebuf::SetPhase(framebuf::kPhaseClearing);  // /diag/fb copies only between Drawn and this (A9.26)
+    if (firstPass) board::BeginFrame(tft, backbuffer);   // after it: on the 2.1 the canvas moves to the panel's other buffer here
 #if defined(FEATURE_CLOUD_FEED) && !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
     // Weather under the planes (docs/wx-device.md, WD5): on the radar scope, with a crop WxPolicy allows, the cached
     // layer replaces the clear, then the sweep and the planes draw over it. Everywhere else: cleared as before.

@@ -38,10 +38,23 @@ namespace board {
     inline bool ImuRead(Imu&) { return false; }
     inline void DisplayFlush(LGFX&) {}
 #endif
-#if defined(BLIPSCOPE_VARIANT_P4_40)
+    // A FRAME IS BEGUN, DRAWN, AND SHOWN: BeginFrame before the first pixel, Present after the last (scripts/check_canvas_frames.py).
+    // On the 2.1 the canvas is one of the panel's two buffers, so BeginFrame waits for the free one and points the canvas at it, and
+    // Present puts it on the glass without a copy. The canvas then holds the frame before last: fill it first. Everywhere else the
+    // canvas has its own memory, and BeginFrame is nothing.
+#if defined(BLIPSCOPE_VARIANT_S3_21)
+    void* AdoptCanvas(LGFX& tft, LGFX_Sprite& canvas);   // in place of createSprite; nullptr when the panel has no buffers
+    void BeginFrame(LGFX& tft, LGFX_Sprite& canvas);
+    void Present(LGFX& tft, LGFX_Sprite& frame, int bandY);
+    // The picture on the glass, whole, for the screenshot page, which runs on another task. false: `out` holds no picture. There was no
+    // canvas or no frame yet, the wait was longer than waitMs, or something drew straight on the panel meanwhile.
+    bool CopyGlass(uint8_t* out, size_t bytes, uint32_t waitMs);
+#elif defined(BLIPSCOPE_VARIANT_P4_40)
     // REG-U U2: the UI frame shown UI_SCALE times larger on the panel (src/board/board_p4_40.cpp).
+    inline void BeginFrame(LGFX&, LGFX_Sprite&) {}
     void Present(LGFX& tft, LGFX_Sprite& frame, int bandY);
 #else
+    inline void BeginFrame(LGFX&, LGFX_Sprite&) {}
     inline void Present(LGFX&, LGFX_Sprite& frame, int bandY) { frame.pushSprite(0, bandY); }
 #endif
 

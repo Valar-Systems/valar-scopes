@@ -21,9 +21,11 @@
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp> // lgfx::i2c
+#include <atomic>
 
 #include "Board.h"
 #include "LGFX.h"
+#include "Layout.h"   // SCREEN_SIZE
 #include "variants/Variant.h"
 
 namespace {
@@ -157,6 +159,65 @@ void board::DisplayFlush(LGFX& tft)
     // The custom esp_lcd panel's display() writes the framebuffer back from cache so the LCD DMA
     // scans the freshly-drawn frame; tft.display() routes straight to it.
     tft.display();
+}
+
+// The canvas is one of the panel's two buffers (REG-DRAW-21, include/Board.h). LGFX.h gives this variant that panel and no other.
+static Panel_ST7701_esplcd& Rgb(LGFX& tft) { return *static_cast<Panel_ST7701_esplcd*>(tft.getPanel()); }
+static Panel_ST7701_esplcd* s_glass = nullptr;   // for CopyGlass, which has no tft
+// THE LOCK SITS WHERE A BUFFER IS MADE WRITABLE, not where one is shown. While the glass is copied the loop may finish its frame and
+// show it, which frees the very buffer being copied; that buffer stays whole because only the next BeginFrame hands it out, and
+// BeginFrame takes this first. Inside it there is one memcpy and never another lock, or a screenshot could stop the radar.
+static SemaphoreHandle_t    s_swing = nullptr;
+static constexpr uint32_t   SWING_MS = 250;      // several times a copy; past it the loop goes on and that copy is refused
+
+void* board::AdoptCanvas(LGFX& tft, LGFX_Sprite& canvas)
+{
+    uint8_t* const b = Rgb(tft).FreeBuffer();
+    if (b == nullptr) {   // the panel did not start: no canvas, and every screen draws on the panel as with a failed sprite
+        Serial.println("[disp] the panel gave no buffers; no canvas");
+        return nullptr;
+    }
+    s_glass = &Rgb(tft);
+    s_swing = xSemaphoreCreateMutex();
+    canvas.setBuffer(b, SCREEN_SIZE, SCREEN_SIZE, 16);
+    return b;
+}
+
+void board::BeginFrame(LGFX& tft, LGFX_Sprite& canvas)
+{
+    if (canvas.getBuffer() == nullptr) return;
+    Rgb(tft).WaitFree();
+    const bool held = s_swing != nullptr && xSemaphoreTake(s_swing, pdMS_TO_TICKS(SWING_MS)) == pdTRUE;
+    canvas.setBuffer(Rgb(tft).FreeBuffer(), SCREEN_SIZE, SCREEN_SIZE, 16);
+    if (held) {
+        Rgb(tft).ClearDirect();
+        xSemaphoreGive(s_swing);
+    } else {
+        Rgb(tft).MarkDirect();   // the copy under way is drawn over from here: CopyGlass must not call it a picture
+        static bool said = false;
+        if (!said) Serial.printf("[disp] a frame waited %lu ms for a screenshot and went on without it\n", (unsigned long)SWING_MS);
+        said = true;
+    }
+}
+
+void board::Present(LGFX& tft, LGFX_Sprite& frame, int)
+{
+    if (frame.getBuffer() == nullptr) return;   // no canvas: whatever was drawn on the panel itself stays, not flipped away
+    Rgb(tft).Show();
+}
+
+bool board::CopyGlass(uint8_t* out, size_t bytes, uint32_t waitMs)
+{
+    if (s_swing == nullptr || bytes != (size_t)SCREEN_SIZE * SCREEN_SIZE * 2) return false;
+    if (xSemaphoreTake(s_swing, pdMS_TO_TICKS(waitMs)) != pdTRUE) return false;
+    bool whole = !s_glass->DirectDrawn();
+    if (whole) {
+        memcpy(out, s_glass->ShownBuffer(), bytes);
+        std::atomic_thread_fence(std::memory_order_seq_cst);   // a pixel copied after a mark: the look below must see the mark
+        whole = !s_glass->DirectDrawn();
+    }
+    xSemaphoreGive(s_swing);
+    return whole;
 }
 
 #endif // BLIPSCOPE_VARIANT_S3_21

@@ -21,6 +21,7 @@
 #include "OtaUpdater.h"
 #include "SaveLock.h"         // a save and a touch-wedge reboot never overlap; a refused save says so
 #include "BuildIdentity.h"
+#include "Board.h"            // CopyGlass: the 2.1's screenshot
 #include "CoordParse.h"       // forgiving lat/lon parsing for /save (see the header)
 #include "DispSpeed.h"        // the screen-speed switch (v20): its key, values and save rule
 #ifdef FEATURE_CLOUD_FEED
@@ -4494,6 +4495,21 @@ void ConfigurationWebServer::Initialise() {
                 framebuf::ReleaseComplete(held);
                 finished = true;
             }
+        }
+#elif defined(BLIPSCOPE_VARIANT_S3_21)
+        // The 2.1 draws in the panel's own two buffers (Board.h), so the next frame begins as soon as one is shown: the
+        // window below would close long before a copy this size is done. Copy the picture on the glass instead; the loop
+        // cannot draw into it meanwhile.
+        ++attempts;
+        phaseBefore = phaseAfter = framebuf::kPhasePushed;
+        tagBefore = tagAfter = framebuf::Tag();
+        seqBefore = seqAfter = framebuf::Sequence();
+        clearsBefore = clearsAfter = framebuf::Clears();
+        finished = board::CopyGlass(snap, total, kWaitBoundUs / 1000);
+        if (!finished) {
+            heap_caps_free(snap);
+            request->send(503, "text/plain", "no finished frame to copy");
+            return;
         }
 #else
         for (;;) {

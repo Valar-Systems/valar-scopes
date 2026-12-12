@@ -1213,6 +1213,20 @@ fi
 )
 note_block $? "radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h)"
 
+# Every frame is begun before it is drawn, and nothing draws past the canvas unseen (REG-DRAW-21 D4): on the 2.1 the canvas is one of the
+# panel's two buffers. Its seven plants run here, each turning its own row red.
+echo
+echo "== every frame begun before it is drawn (board::BeginFrame, board::Present) =="
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no working python, so the frame check cannot run. This is the RIG, not the code."
+  exit 2
+fi
+rm -rf "$OUT/canvas-plants"   # this block's own copies, from the last run
+"$PY" "$ROOT/scripts/check_canvas_frames.py" --root "$ROOT" --plants "$OUT/canvas-plants"
+)
+note_block $? "every frame begun before it is drawn (board::BeginFrame, board::Present)"
+
 echo
 echo "== touch reads: every edition through ReadTouch; the Reset row at x1/x2/x3 (REG-P4-TOUCHSCALE) =="
 # The radar read the touch driver directly while every other edition went through ReadTouch (include/TouchPoll.h),

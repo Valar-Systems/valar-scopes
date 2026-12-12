@@ -42,6 +42,7 @@ inline void DrawCenteredScreen([[maybe_unused]] LGFX& tft, [[maybe_unused]] LGFX
   // the "Update failed" message. Silence is the worst possible rendering of either.
   if constexpr (!variant::BANDED_RENDER) {
     if (fb.getBuffer() != nullptr) {
+      board::BeginFrame(tft, fb);
       paint(fb);                    // compose off-screen...
       board::Present(tft, fb, 0);   // ...and land it in one blit: no flash (REG-F5 S2: 3x on the 4-inch)
     } else {
@@ -76,6 +77,7 @@ inline void ComposeFullScreen([[maybe_unused]] LGFX& tft, [[maybe_unused]] LGFX_
 {
   if constexpr (!variant::BANDED_RENDER) {
     if (fb.getBuffer() != nullptr) {
+      board::BeginFrame(tft, fb);
       paint(fb);
       board::Present(tft, fb, 0);   // REG-F5 S3: the setup/QR screens, 3x on the 4-inch
     } else {
