@@ -9,7 +9,7 @@
 //     it. CONTROL: the same test refuses a line that carries one coordinate.
 // X4  with no picture held, the line says so and claims nothing.
 // X5  the check runs after the last EU fetch, so the picture it reads is the one just taken.
-// X6  type codes and type names are counted over the positions; blank ones are not counted; neither is kept.
+// X6  type codes and type names are counted over the positions; blank ones are not counted; both kept.
 
 import { describe, expect, it } from "vitest";
 import { B2_PLAN, PROOF_AFTER_STEP, PROOF_DIST_NM, PROOF_STEP_DEG } from "../src/snapshot/b2plan";
@@ -120,7 +120,7 @@ describe("B3 every-place check", () => {
     expect(B2_PLAN.slice(PROOF_AFTER_STEP + 1).map((s) => s.role)).toEqual(["anchor", "anchor"]);
   });
 
-  it("X6: type codes and names are counted over the positions, blanks excluded, neither kept", () => {
+  it("X6: type codes and names are counted over the positions, blanks excluded, both kept", () => {
     const at = { lat: 1, lon: 2 };
     const got = parseSnapshot({
       now: 1765000000000,
@@ -128,6 +128,6 @@ describe("B3 every-place check", () => {
     });
     if ("refused" in got) throw new Error(got.refused);
     expect([got.aircraftTotal, got.positions.length, got.withType, got.withTypeName]).toEqual([5, 4, 2, 1]);
-    expect(got.positions.some((p) => "t" in p || "desc" in p)).toBe(false);
+    expect(got.positions.slice(0, 1).every((p) => "t" in p && "desc" in p)).toBe(true);
   });
 });

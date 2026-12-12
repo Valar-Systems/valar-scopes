@@ -8,11 +8,12 @@
 // P2  `now` passes through exactly as sent, in ms and in seconds; nowMs is the ms instant.
 // P3  a body without a usable `now`, or without an aircraft array, is REFUSED (never coerced): the holder then keeps
 //     its last good picture.
+// P5  the website's fields ride along on every held aircraft that has them, and a device's answer does not change by it.
 // P4  positions are the entries with a numeric lat/lon; aircraftTotal counts every entry; `ac` is accepted as well.
 
 import { describe, expect, it } from "vitest";
 import { normalizeReadsbAc } from "../src/schema";
-import { KEEP_FIELDS, parseSnapshot, slim } from "../src/snapshot/parse";
+import { KEEP_FIELDS, SITE_FIELDS, parseSnapshot, slim } from "../src/snapshot/parse";
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -113,6 +114,15 @@ describe("the held snapshot's shape", () => {
     }
     console.log(`P1c fields ${KEEP_FIELDS.length}, not load-bearing: ${blind.length ? blind.join(",") : "none"}`);
     expect(blind).toEqual([]);
+  });
+
+  it("P5: the website's fields are kept, and normalizing ignores them", () => {
+    expect([...SITE_FIELDS]).toEqual(["t", "desc"]);
+    for (const a of POP) {
+      for (const f of SITE_FIELDS) expect(slim(a)[f]).toBe(a[f]);
+      expect(normalizeReadsbAc(slim(a))).toEqual(normalizeReadsbAc(slim(a, KEEP_FIELDS)));
+    }
+    for (const f of SITE_FIELDS) expect(f in slim({ hex: "a1", lat: 1, lon: 2 })).toBe(false); // absent stays absent
   });
 
   it("P2: `now` passes through exactly as sent; nowMs is the ms instant", () => {
