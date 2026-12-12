@@ -121,11 +121,13 @@ def mint(base: str, token: str, mac: str, urlopen=None) -> tuple:
     raise MintError(f"mint failed (HTTP {status} {err or 'no error field'}) -- nothing written")
 
 
-def verify(base: str, key: str, dev_id: str) -> int:
-    """HTTP status from presenting this key to the proxy. 200 = accepted."""
+def verify(base: str, key: str, dev_id: str, model: str) -> int:
+    """HTTP status from presenting this key to the proxy. 200 = accepted.
+    `model` is the board's (pd.model_for_env). No X-Blip-FW: the proxy records any
+    version once the key passes, and a change in it reads as an OTA (fleet.ts)."""
     req = urllib.request.Request(
         base.rstrip("/") + "/v1/config",
-        headers={"X-Blip-Key": key, "X-Blip-Device": dev_id, "X-Blip-Model": "s3-128", "User-Agent": USER_AGENT})
+        headers={"X-Blip-Key": key, "X-Blip-Device": dev_id, "X-Blip-Model": model, "User-Agent": USER_AGENT})
     try:
         return urllib.request.urlopen(req, timeout=30).status
     except Exception as e:
@@ -150,17 +152,21 @@ def _run_logged(cmd: list, log_file) -> tuple:
 def provision(port: str, mac: str, *, esptool_cmd: list, dashed: bool, baud: int, salt: str,
               mint_fn, nvs_offset: str, nvs_size: int, cloud_url: str | None = None,
               verify_url: str | None = None, build_nvs=None, verify_fn=None, on_step=None,
-              log_file=None) -> tuple:
+              log_file=None, model: str | None = None) -> tuple:
     """(status, dev_id, detail) with status "OK" or "FAIL". Never raises: a board
     that fails must not take a batch down with it. `mint_fn(mac) -> (deviceId, key)`
     is the Worker call; `build_nvs` and `verify_fn` are injectable so the pipeline
-    can be tested without PlatformIO or the network."""
+    can be tested without PlatformIO or the network. `model` is what the key check
+    names the board as (pd.model_for_env); it has no default."""
     build_nvs = build_nvs or pd.build_nvs
-    verify_fn = verify_fn or verify
+    needs_model = verify_url and verify_fn is None
+    verify_fn = verify_fn or (lambda base, key, dev_id: verify(base, key, dev_id, model))
     on_step = on_step or (lambda step: None)
     mac = (mac or "").strip().lower().replace("-", ":")
     if not MAC_RE.match(mac):
         return "FAIL", "", "not a MAC address"
+    if needs_model and not model:
+        return "FAIL", "", f"{mac}: no board model for the key check -- nothing minted, nothing written"
     try:
         local_id = pd.device_id(mac, salt)
         try:
@@ -238,6 +244,7 @@ def main(argv=None) -> int:
         pd.log_preflight(log)
         salt = pd.salt_from_sources(a.env)
         nvs_offset, nvs_size = pd.nvs_geometry(a.env)
+        model = pd.model_for_env(a.env)
         esptool_cmd, dashed = pd.find_esptool()
     except SystemExit:
         return result(False, "setup failed (see the line above)")
@@ -250,7 +257,7 @@ def main(argv=None) -> int:
                                       nvs_offset=nvs_offset, nvs_size=nvs_size,
                                       cloud_url=a.cloud_url, verify_url=a.verify_url,
                                       on_step=lambda step: print(f"STEP {step}", flush=True),
-                                      log_file=esptool_log)
+                                      log_file=esptool_log, model=model)
     if status != "OK":
         return result(False, detail)
     try:

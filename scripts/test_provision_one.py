@@ -12,10 +12,12 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
 import urllib.error
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -257,7 +259,8 @@ class Cli(Rig):
         pd.find_esptool = lambda: (FAKE, True)
         pd.build_nvs = fake_nvs
         self.code = 200
-        po.verify = lambda url, key, dev_id: self.code
+        self.checked = []
+        po.verify = lambda url, key, dev_id, model: (self.checked.append(model), self.code)[1]
         self.minted = []
         po.mint = lambda base, token, mac: (self.minted.append(token), fake_mint(mac))[1]
 
@@ -307,8 +310,23 @@ class Cli(Rig):
         self.code = 401
         rc, out = self.main()
         self.assertEqual(rc, 1)
+        self.assertEqual(len(self.checked), 1, "the key check ran: the 401 is why it failed")
         self.assertIn("RESULT FAIL", out)
         self.assertFalse(self.log.exists() and self.log.stat().st_size > 0)
+
+    def test_the_cli_names_its_envs_model(self):
+        # The REAL verify, the network recorded: what the key check would have sent. Not the s3-128 env,
+        # which matches the old hard-coded model and so passed before the fix.
+        po.verify = self.saved[4]
+        seen = []
+        with mock.patch("urllib.request.urlopen", urlopen_returning(200, {}, seen)):
+            rc, out = self.main("--env", "blipscope-p4-40-r3")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(seen), 1)
+        h = headers_of(seen[0])
+        self.assertIn("x-blip-key", h, "CONTROL: the request carries its headers at all")
+        self.assertEqual(h.get("x-blip-model"), "p4-40")
+        self.assertEqual([k for k in h if k.startswith("x-blip-fw")], [])
 
     def test_verify_url_is_required(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -360,6 +378,141 @@ class BatchUsesTheSameFunction(Rig):
         subs = [(c["sub"], c["args"][0] if c["args"] else "") for c in self.calls()]
         self.assertEqual(subs, [("read-mac", ""), ("write-flash", "0x0"),
                                 ("write-flash", NVS_OFF), ("read-mac", "")])
+
+
+REPO = HERE.parent
+pd = po.pd
+
+
+def refused(fn, *a, **k):
+    """die()'s message, asserting it died."""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            fn(*a, **k)
+        except SystemExit:
+            return err.getvalue()
+    raise AssertionError(f"{fn.__name__}{a} was not refused")
+
+
+class ModelForEnv(unittest.TestCase):
+    """The key check names the board's model the way the firmware does: the env's variant flag, through
+    Variant.h's own map, to that header's SLUG. Never a default: a default is how a 4-inch's mint was
+    checked as an "s3-128"."""
+
+    def test_shipping_envs_resolve_to_their_slug(self):
+        self.assertEqual(pd.model_for_env("blipscope-s3-128"), "s3-128")      # via ${s3128_hw.build_flags}
+        self.assertEqual(pd.model_for_env("blipscope-pro-s3-21"), "s3-21")
+        self.assertEqual(pd.model_for_env("blipscope-p4-40-r3"), "p4-40")     # via extends = env:blipscope-p4-40
+
+    def test_an_env_without_a_variant_is_refused(self):
+        self.assertIn("probe-s3-128", refused(pd.model_for_env, "probe-s3-128"))
+
+    def test_an_env_that_does_not_exist_is_refused(self):
+        self.assertIn("blipscope-no-such-env", refused(pd.model_for_env, "blipscope-no-such-env"))
+
+    def test_control_the_map_is_read_from_variant_h(self):
+        # A wrong map planted in a copy must change the answer, or the answer came from somewhere else.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shutil.copy(REPO / "platformio.ini", root / "platformio.ini")
+            shutil.copytree(REPO / "include" / "variants", root / "include" / "variants")
+            vh = root / "include" / "variants" / "Variant.h"
+            before = vh.read_text(encoding="utf-8")
+            needle = '#include "variants/p4_40.h"'
+            self.assertEqual(before.count(needle), 1)
+            vh.write_text(before.replace(needle, '#include "variants/s3_128.h"'), encoding="utf-8")
+            self.assertNotEqual(vh.read_text(encoding="utf-8"), before, "the plant applied")
+            self.assertEqual(pd.model_for_env("blipscope-p4-40-r3", repo=root), "s3-128")
+
+    def test_a_commented_undefined_or_doubled_flag_is_not_a_variant(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shutil.copytree(REPO / "include" / "variants", root / "include" / "variants")
+            (root / "platformio.ini").write_text(
+                "[env:commented]\nbuild_flags =\n    ; -DBLIPSCOPE_VARIANT_P4_40\n    -DFOO=1\n"
+                "[env:undefined]\nbuild_flags =\n    -DBLIPSCOPE_VARIANT_P4_40\n    -UBLIPSCOPE_VARIANT_P4_40\n"
+                "[env:two]\nbuild_flags =\n    -DBLIPSCOPE_VARIANT_P4_40\n    -DBLIPSCOPE_VARIANT_S3_21\n"
+                "[env:plain]\nbuild_flags =\n    -DBLIPSCOPE_VARIANT_S3_21\n", encoding="utf-8")
+            for env in ("commented", "undefined", "two"):
+                with self.subTest(env=env):
+                    self.assertIn(env, refused(pd.model_for_env, env, repo=root))
+            self.assertEqual(pd.model_for_env("plain", repo=root), "s3-21", "CONTROL: the fake ini resolves")
+
+
+def headers_of(req):
+    return {k.lower(): v for k, v in req.header_items()}
+
+
+class KeyCheckNamesTheModel(Rig):
+    """What the key check sends: the board's model and NO firmware version. The proxy records any
+    X-Blip-FW once the key passes (proxy/src/metrics.ts) and reads a change in it as an OTA (fleet.ts),
+    so a version the provisioner made up would put a false firmware row on the board."""
+
+    def assertModelAndNoVersion(self, req, model):
+        h = headers_of(req)
+        self.assertIn("x-blip-key", h, "CONTROL: the request carries its headers at all")
+        self.assertEqual(h.get("x-blip-model"), model)
+        self.assertEqual([k for k in h if k.startswith("x-blip-fw")], [])
+
+    def test_verify_sends_the_model_it_is_given_and_no_version(self):
+        seen = []
+        with mock.patch("urllib.request.urlopen", urlopen_returning(200, {}, seen)):
+            self.assertEqual(po.verify("https://proxy.example/", "ab" * 32, "1111222233334444", "p4-40"), 200)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].full_url, "https://proxy.example/v1/config")
+        self.assertModelAndNoVersion(seen[0], "p4-40")
+
+    def test_provision_device_builds_the_same_request(self):
+        req = pd.verify_request("https://proxy.example/", "ab" * 32, "1111222233334444", "s3-21")
+        self.assertEqual(req.full_url, "https://proxy.example/v1/config")
+        self.assertModelAndNoVersion(req, "s3-21")
+
+    def test_provision_hands_the_model_to_the_real_verify(self):
+        seen = []
+        with mock.patch("urllib.request.urlopen", urlopen_returning(200, {}, seen)):
+            status, _, detail = po.provision("COMX", MAC, esptool_cmd=FAKE, dashed=True, baud=921600, salt=SALT,
+                                             mint_fn=fake_mint, nvs_offset=NVS_OFF, nvs_size=NVS_SIZE,
+                                             verify_url="https://proxy.example", build_nvs=fake_nvs, model="p4-40")
+        self.assertEqual(status, "OK", detail)
+        self.assertEqual(len(seen), 1)
+        self.assertModelAndNoVersion(seen[0], "p4-40")
+
+    def test_no_model_refuses_before_the_mint(self):
+        minted, sent = [], []
+        with mock.patch("urllib.request.urlopen", urlopen_returning(200, {}, sent)):
+            status, _, detail = po.provision("COMX", MAC, esptool_cmd=FAKE, dashed=True, baud=921600, salt=SALT,
+                                             mint_fn=lambda m: minted.append(m) or fake_mint(m), nvs_offset=NVS_OFF,
+                                             nvs_size=NVS_SIZE, verify_url="https://proxy.example", build_nvs=fake_nvs)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("model", detail)
+        self.assertEqual(minted, [], "nothing minted")
+        self.assertEqual(self.calls(), [], "nothing touched the board")
+        self.assertEqual(sent, [], "nothing sent")
+
+    def test_the_batch_sends_its_envs_model(self):
+        # Not the s3-128 env: the old hard-coded model was "s3-128", so that env passed before the fix.
+        image = Path(self.dir) / "factory.bin"
+        image.write_bytes(b"\xe9" + b"F" * 0x20)
+
+        class Cfg: pass
+        cfg = Cfg()
+        cfg.esptool_cmd, cfg.dashed, cfg.baud = FAKE, True, 921600
+        cfg.salt, cfg.mint_fn, cfg.nvs_offset, cfg.nvs_size = SALT, fake_mint, NVS_OFF, NVS_SIZE
+        cfg.image, cfg.cloud_url, cfg.verify_url = image, None, "https://proxy.example"
+        cfg.dry_run, cfg.force, cfg.count, cfg.env = False, False, 0, "blipscope-p4-40-r3"
+        cfg.log = Path(self.dir) / "provisioned.csv"
+        seen, saved_nvs = [], batch.po.pd.build_nvs
+        batch.po.pd.build_nvs = fake_nvs
+        os.environ["FAKE_MAC"] = MAC
+        try:
+            with mock.patch("urllib.request.urlopen", urlopen_returning(200, {}, seen)):
+                port, status, detail = batch.provision_one("COMX", cfg, batch.State(set()))
+        finally:
+            batch.po.pd.build_nvs = saved_nvs
+        self.assertEqual(status, "OK", detail)
+        self.assertEqual(len(seen), 1)
+        self.assertModelAndNoVersion(seen[0], "p4-40")
 
 
 if __name__ == "__main__":
