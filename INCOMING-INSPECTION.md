@@ -336,6 +336,41 @@ writes it into NVS, proves it's on the board, and verifies it against the Worker
 | `nvs write failed its on-chip hash` / `NOT verified on-chip` | the NVS write didn't take, or esptool couldn't check it | reseat and re-run that board. The full esptool output is in `provision-logs/` |
 | `a DIFFERENT board answered` | the board was swapped mid-run | stop and check the hub |
 
+### 6c. One-minute look at the screen speed (100%)
+
+The production image drives the screen's data clock at 80 MHz (twice the old 40 MHz) unless its **Screen speed**
+setting says otherwise. A screen that can't keep up shows it in the picture, and only your eyes can see it. So every
+board gets one timed minute of looking.
+
+1. **Power-up.** Unplug the USB-C cable, wait 3 seconds, plug it back in, and watch the screen come up. On the
+   serial monitor, **read** its boot line (don't assume it). It must say `[display] clock=80000000 Hz` with
+   `disp-speed=absent` (never saved) or `disp-speed=auto` (saved once, still on the default). If it prints any other
+   clock or value, or `(no switch)`, stop: this board is not on the production image at its default, so flash it
+   (section 6) before going on.
+2. **One minute of the radar.** Start a 60-second timer when the radar screen appears, and watch the whole screen
+   from about arm's length until it ends. Don't touch the screen.
+
+**It FAILS if you see any of these, even once:**
+- at power-up: garbage, a screen that stays all white or all black, or wrong colours;
+- during the minute: **sparkle or speckle**, a **wrong-coloured row or block**, a **torn or shifted line**, or
+  **flicker**. Label text, range rings and thin lines must stay steady and clean.
+
+**What counts as ONE batch.** One batch is every board that arrived in **one delivery under one purchase order**:
+the PO number on the packing slip, and the day the parcel was received. If one order arrives in several parcels on
+different days, each parcel is its own batch. If you can't tell which order a board came from, everything in that
+parcel is one batch. (This is the same unit the batch record below keeps: supplier + PO, date, quantity.)
+
+**What happens to a board that fails (decided before any board is looked at):**
+- Before you set it aside, open its settings page, set **Screen speed** to **Standard (40 MHz)**, and save. The
+  board restarts once; read its boot line, which must now say `clock=40000000 Hz (disp-speed=standard)`, then watch
+  one more minute the same way. Write down whether the fault is still there. A fault that also shows at Standard is
+  the board's own fault (reject it as usual); one that goes away is the speed's. Either way, the board doesn't ship.
+- It **does not ship**. Label it `SCREEN-SPEED FAIL`, put it in the quarantine tray, and record its label and
+  batch on the batch record.
+- **The batch is held.** One screen failing at the faster speed means the margin may not be there across that
+  batch. Don't ship any more boards from it, and tell the owner the same day. Whether the batch ships, ships at the old
+  speed, or goes back is **the owner's** decision, not the bench's.
+
 ## 7. First-run acceptance — the path every board takes exactly once (100%)
 
 Sections 1–6 all inspect a board that is **already provisioned**. The customer's first five
@@ -576,6 +611,9 @@ A batch is **accepted** only when, across the sampled boards:
 7. **Board #1 only** — §8: one OTA from a virgin `app1` completes, the slot switches, and the
    new image is still `running=app1 state=VALID` after a power cycle. Board #1 does not rejoin
    the batch until this passes; the other 49 do not repeat it
+8. §6c: every board's boot line reads `[display] clock=80000000 Hz` at its default, and its
+   one-minute look shows no fault (100%). **One 6c fail ⇒ hold the batch** and tell the owner
+   the same day (§6c says what counts as one batch)
 
 Any quad mismatch, any unwritable/zero 0xFE, or any reason-204 storm ⇒ **quarantine the batch and
 open a supplier conversation**, quoting the measured values. Do not ship a partial batch on the
@@ -585,7 +623,8 @@ assumption the rest are fine — these are per-batch factory-config properties, 
 
 Keep with the batch: supplier + PO, date, quantity, the measured identity quad, 0xFE pre/write/
 readback, `0xF9`/`0xFA`/`0xFB`/`0xFC` values, RSSI + reason-204 count, the §7.5 detail-card
-result per unit (type shown / `[source]` line), and the pass/fail call.
+result per unit (type shown / `[source]` line), the §6c result per unit (its boot line, pass or
+what was seen, and for a fail the extra minute at Standard), and the pass/fail call.
 This is the evidence trail for the next supplier conversation — the antenna requirement was won
 with exactly this kind of measured A/B.
 
