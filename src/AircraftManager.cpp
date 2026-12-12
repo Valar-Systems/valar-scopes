@@ -11956,19 +11956,32 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
     }
 
     // One candidate per tracked contact, in map order, and every one of them: MAX_AIRCRAFT bounds one answer, not the map,
-    // which also holds contacts that have left the feed and are kept for a while (75 at once, 2026-12-07). A vector kept
+    // which also holds contacts that have left the feed and are kept for a while (75 at once, 2026-12-07). A list kept
     // between checks, as the radar's own records are; only the loop task comes here. 8 B each.
-    static std::vector<autocard::Candidate> cand;
-    cand.reserve(2 * MAX_AIRCRAFT);   // once; after that it does nothing
-    cand.clear();
+    // IN PSRAM, NEVER IN FAST MEMORY (the owner's 1.28 running sum, 2026-12-12): as a std::vector reserved at 2 x MAX_AIRCRAFT
+    // it was 960 B, under ALWAYSINTERNAL's 4,096 B, so internal, and held for good: ~980 B off the 1.28's lowest free fast
+    // memory. The block grows only when the map outgrows it; with no PSRAM block to be had, this check picks nothing.
+    static autocard::Candidate* cand = nullptr;
+    static size_t candCap = 0;
+    if (trackedAircraft.size() > candCap) {
+        const size_t cap = std::max(trackedAircraft.size(), (size_t)(2 * MAX_AIRCRAFT));
+        void* grown = heap_caps_malloc(cap * sizeof(autocard::Candidate), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (grown == nullptr)
+            return;
+        if (cand != nullptr)
+            heap_caps_free(cand);
+        cand = (autocard::Candidate*)grown;
+        candCap = cap;
+    }
+    int n = 0;
     int loading = -1;
     for (const auto& kv : trackedAircraft) {
         if (kv.first == autoCardLoading)
-            loading = (int)cand.size();
-        cand.push_back({CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired,
-                        !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)});
+            loading = n;
+        cand[n++] = {CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired,
+                     !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)};
     }
-    const autocard::Choice choice = autocard::Pick(g, cand.data(), (int)cand.size(), (float)overheadKm, loading);
+    const autocard::Choice choice = autocard::Pick(g, cand, n, (float)overheadKm, loading);
     if (choice.index < 0) {
         autoCardLoading = "";
         return;

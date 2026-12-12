@@ -45,7 +45,12 @@ feed sets it only for pk "type". So Santa's picture, sent with no type code, is 
 take their words from include/PhotoCaption.h: the details page draws photocaption::PLAIN, and the card's code holds neither
 phrase as text of its own. CONTROL: the details page's caption row (cardlayout::DATA_CAPTION_Y) is drawn.
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S17 off; 2 the rig (a
+THE OWNER, THE 1.28's FAST MEMORY (2026-12-12, the running sum). S18: the candidate list is one PSRAM block
+(heap_caps_malloc with MALLOC_CAP_SPIRAM), never a std::vector of candidates: a vector reserved at 2 x MAX_AIRCRAFT was
+960 B, under ALWAYSINTERNAL's 4,096 B, so internal, held for good. S12 now also asks that the block is grown to hold every
+contact the map holds (trackedAircraft.size() > candCap -> std::max(trackedAircraft.size(), ...)).
+
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S18 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -128,7 +133,7 @@ def main():
     uac = strip_comments(uac) if uac else ""
     row = re.search(r"cand(?:\[n\+\+\] = |\.push_back\()\{[^;]*\}\)?;", uac)
     if row is None:
-        print("RIG: CONTROL blind: UpdateAutoCard's candidate row (cand.push_back({...});) was not found")
+        print("RIG: CONTROL blind: UpdateAutoCard's candidate row (cand[n++] = {...};) was not found")
         return 2
     asks = uac.count("PictureFreshForAlert") == 1 and "!PictureFreshForAlert(kv.second)" in row.group(0)
     print(f"S4 UpdateAutoCard's candidate row: found: True; it asks the Look up! age rule: {asks}")
@@ -184,11 +189,15 @@ def main():
         print("RIG: CONTROL blind: UpdateAutoCard's one loop over trackedAircraft, with the candidate row in it, was not found")
         return 2
     out = re.findall(r"\b(?:break|continue|return|goto|MAX_AIRCRAFT)\b", inside)
-    given = (re.search(r"cand\.clear\(\);\s*(?:int loading = -1;\s*)?$", uac[:loops[0].start()]) is not None
-             and uac.count("autocard::Pick(g, cand.data(), (int)cand.size(), ") == 1)
-    every = not out and given
+    given = (re.search(r"[;{}]\s*int n = 0;\s*(?:int loading = -1;\s*)?$", uac[:loops[0].start()]) is not None
+             and uac.count("autocard::Pick(g, cand, n, ") == 1)
+    holds = (uac.count("if (trackedAircraft.size() > candCap) {") == 1
+             and uac.count("const size_t cap = std::max(trackedAircraft.size(), (size_t)(2 * MAX_AIRCRAFT));") == 1
+             and uac.count("candCap = cap;") == 1)
+    every = not out and given and holds
     print(f"S12 every tracked contact is a candidate (a way out or a count in the loop: {', '.join(out) or 'none'}; "
-          f"emptied first, and all of it given: {'yes' if given else 'no'}): {every}")
+          f"counted from 0, and all of it given: {'yes' if given else 'no'}; the block grown to hold the map: "
+          f"{'yes' if holds else 'no'}): {every}")
     caption = (draw.count("photocaption::Write(") == 1
                and re.search(r"photocaption::Write\(stock, tracked\.photoUrl\.c_str\(\)\);\s*"
                              r"centered\(stockPhoto \? CaptionForDisc\(backbuffer, stock, photocaption::PLAIN\) : "
@@ -215,8 +224,12 @@ def main():
     one = (re.search(r"if \(stockPhoto\) \{[^{}]*centered\(photocaption::PLAIN, cardlayout::DATA_CAPTION_Y\);", draw) is not None
            and not re.search(r'"[^"\n]*(?:stock|representative) photo', strip_comments(src)))
     print(f"S17 both pages take the words from include/PhotoCaption.h: {one}")
+    psram = (uac.count("heap_caps_malloc(cap * sizeof(autocard::Candidate), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)") == 1
+             and uac.count("heap_caps_malloc(") == 1 and "std::vector<autocard::Candidate>" not in uac
+             and uac.count("static autocard::Candidate* cand = nullptr;") == 1)
+    print(f"S18 the candidate list is one PSRAM block, never a vector in fast memory: {psram}")
     ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts and every
-          and caption and not old and served and decided and one)
+          and caption and not old and served and decided and one and psram)
     return 0 if ok else 1
 
 
