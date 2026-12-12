@@ -18,9 +18,15 @@ const BARE_MAC = /^(?:[0-9a-f]{2}[:-]?){5}[0-9a-f]{2}$/i;
 export interface ParsedImport {
   /** Unique, in first-seen order, lowercase and colon-separated. */
   macs: string[];
-  /** 1-based line numbers of lines that are not a MAC (list mode only). */
+  /** 1-based line numbers of lines that are not a MAC (list mode), or not a well-formed row (csv mode). */
   badLines: number[];
-  mode: "list" | "log";
+  mode: "list" | "log" | "csv";
+  /**
+   * csv mode only, and ABSENT in the other modes, so every input they accept parses to exactly
+   * the object it always did: 1-based numbers of the rows whose MAC cell is empty (a flash
+   * attempt that never read a MAC). They are skipped, and they do not refuse the file.
+   */
+  noMacLines?: number[];
 }
 
 function canonical(raw: string): string {
@@ -28,14 +34,84 @@ function canonical(raw: string): string {
   return h.match(/../g)!.join(":");
 }
 
+/* ===========================================================================
+ * THE FLASHER'S LOG (1a, 2026-11-29): a CSV whose header names a MAC column, one row per
+ * flash attempt. Tried only where the list mode would refuse the whole file.
+ * ======================================================================== */
+
+/** Header names taken as the MAC column outright (lower case, letters only). */
+const MAC_COLUMN_NAMES = new Set(["mac", "macaddress", "macaddr", "stamac", "wifimac", "basemac"]);
+
+/** One CSV line's cells, a "quoted, cell" kept whole; null for an unbalanced quote. */
+function csvCells(line: string): string[] | null {
+  const cells: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i] as string;
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") { cells.push(cell); cell = ""; }
+    else cell += c;
+  }
+  if (quoted) return null;
+  cells.push(cell);
+  return cells;
+}
+
+/** The MAC column: exactly one exact name; failing that, exactly one name containing "mac"; else -1. */
+function macColumn(header: readonly string[]): number {
+  const exact = header.flatMap((h, j) => (MAC_COLUMN_NAMES.has(h.toLowerCase().replace(/[^a-z]/g, "")) ? [j] : []));
+  if (exact.length === 1) return exact[0] as number;
+  const containing = header.flatMap((h, j) => (h.toLowerCase().includes("mac") ? [j] : []));
+  return containing.length === 1 ? (containing[0] as number) : -1;
+}
+
+/** The flasher's log, or null when the first content line is not a header with one MAC column. */
+function parseFlasherLog(lines: readonly string[]): ParsedImport | null {
+  const first = lines.findIndex((l) => l.trim() !== "" && !l.trim().startsWith("#"));
+  if (first < 0) return null;
+  const head = (lines[first] as string).trim();
+  if (BARE_MAC.test(head)) return null;
+  const header = csvCells(head);
+  if (!header || header.length < 2) return null;
+  const col = macColumn(header);
+  if (col < 0) return null;
+  const seen = new Set<string>();
+  const macs: string[] = [];
+  const badLines: number[] = [];
+  const noMacLines: number[] = [];
+  for (let i = first + 1; i < lines.length; i++) {
+    const t = (lines[i] as string).trim();
+    if (t === "" || t.startsWith("#")) continue;
+    const cells = csvCells(t);
+    if (!cells || cells.length !== header.length) { badLines.push(i + 1); continue; }
+    const cell = (cells[col] as string).trim();
+    if (cell === "") { noMacLines.push(i + 1); continue; }
+    if (!BARE_MAC.test(cell)) { badLines.push(i + 1); continue; }
+    const mac = canonical(cell);
+    if (!seen.has(mac)) { seen.add(mac); macs.push(mac); }
+  }
+  return { macs, badLines, mode: "csv", noMacLines };
+}
+
 /**
  * LOG MODE when any line carries esptool's "MAC:" label: only those lines count, and every
- * other line is ordinary log text. LIST MODE otherwise: every line that is not blank or a
- * # comment must be a MAC, and one that is not is reported by number.
+ * other line is ordinary log text. Otherwise CSV MODE when the first content line is a header
+ * with one MAC column (the flasher's log, above). LIST MODE otherwise: every line that is not
+ * blank or a # comment must be a MAC, and one that is not is reported by number.
  */
 export function parseImport(text: string): ParsedImport {
   const lines = text.split(/\r?\n/);
-  const mode: ParsedImport["mode"] = lines.some((l) => LOG_MAC.test(l)) ? "log" : "list";
+  const isLog = lines.some((l) => LOG_MAC.test(l));
+  if (!isLog) {
+    const csv = parseFlasherLog(lines);
+    if (csv) return csv;
+  }
+  const mode: ParsedImport["mode"] = isLog ? "log" : "list";
   const seen = new Set<string>();
   const macs: string[] = [];
   const badLines: number[] = [];
@@ -118,11 +194,14 @@ export interface ParsedRecords {
   macs: string[];
   /** 1-based numbers of the lines that are not what the mode expects. Never their content. */
   badLines: number[];
+  /** macs mode from a flasher's log only (parseImport's csv mode): the rows with an empty MAC cell. */
+  noMacLines?: number[];
 }
 
 /**
  * CSV mode when the first non-blank line is a header naming a `device_id` column (provisioned.csv's
- * shape); ids mode when every content line is 16 hex; otherwise MAC/log mode (parseImport).
+ * shape); ids mode when every content line is 16 hex; otherwise MAC/log mode (parseImport, which
+ * also reads the flasher's log).
  */
 export function parseRecords(text: string): ParsedRecords {
   const lines = text.split(/\r?\n/);
@@ -150,7 +229,7 @@ export function parseRecords(text: string): ParsedRecords {
     return { mode: "ids", ids, macs: [], badLines: [] };
   }
   const p = parseImport(text);
-  return { mode: "macs", ids: [], macs: p.macs, badLines: p.badLines };
+  return { mode: "macs", ids: [], macs: p.macs, badLines: p.badLines, ...(p.noMacLines ? { noMacLines: p.noMacLines } : {}) };
 }
 
 /** The ids that get a new row: every intended id that has none. A seed NEVER rewrites an existing row. */
@@ -242,6 +321,50 @@ export function coverage(
     missingWithoutLedgerRow: missing.length - withLedger,
     testIdentityMissing: testDevice === null ? null : missing.includes(testDevice),
   };
+}
+
+/* ===========================================================================
+ * VERIFY (1a, 2026-11-29): what the list holds for a file's ids, counted by something other
+ * than the writer (CLAUDE.md, a KV bulk put drops keys silently). ONE function returns the
+ * counts, the line and the verdict, so the CLI's exit and the line's word cannot disagree.
+ * ======================================================================== */
+
+export interface VerifyCounts {
+  ids: number;
+  listed: number;
+  activated: number;
+  other: number;
+  none: number;
+}
+
+export interface VerifyReport {
+  counts: VerifyCounts;
+  /** One line of counts. It never carries an id. */
+  line: string;
+  /** Every id has a row and no line was bad. Rows with no MAC are flash attempts and do not count against it. */
+  complete: boolean;
+}
+
+export function verifyReport(
+  ids: readonly string[],
+  states: ReadonlyMap<string, string>,
+  noMacLines: readonly number[],
+  badLines: readonly number[],
+  env: string,
+): VerifyReport {
+  const unique = [...new Set(ids)];
+  const c: VerifyCounts = { ids: unique.length, listed: 0, activated: 0, other: 0, none: 0 };
+  for (const id of unique) {
+    const s = states.get(id);
+    if (s === undefined) c.none++;
+    else if (s === "listed") c.listed++;
+    else if (s === "activated") c.activated++;
+    else c.other++;
+  }
+  const complete = c.none === 0 && badLines.length === 0;
+  const line = `verify (${env}): ids ${c.ids}, listed ${c.listed}, activated ${c.activated}, other ${c.other}, none ${c.none}; `
+    + `no-MAC lines ${noMacLines.length}, bad lines ${badLines.length}: ${complete ? "COMPLETE" : "INCOMPLETE"}`;
+  return { counts: c, line, complete };
 }
 
 /* ===========================================================================

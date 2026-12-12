@@ -1384,3 +1384,27 @@ browser then has to post it to the board's `/enroll-key`. So, under enforce:
 - **a re-opened enrolment page on a working board also meets 409**, and so does a board erased and set up again.
 
 Recorded, not designed: no change is proposed here. Daniel decides after the data.
+
+## The flasher's log, and `verify` (2026-11-29)
+
+**What changed:** the activation tool reads the flasher's own log, and a new read-only `verify` counts what the list
+holds for a file's ids. Nothing in the Worker changes, and nothing is written by `verify`.
+
+- **The flasher's log** (`flash-log.csv`) is a CSV with one row per flash attempt and a MAC column. Before this,
+  `import` and `seed` refused it, because no line of it is a bare MAC, so the boards it records could not reach the
+  list.
+  - **Its MAC column** is chosen by name: exactly one header named like `mac` (`mac`, `mac_address`, `sta_mac` and
+    so on). Failing that, exactly one header containing `mac`. A header that names neither, or names two, is not read
+    as a log, and the file is refused as before.
+  - **A row whose MAC cell is empty** is a flash attempt that never read a MAC. It is skipped, and named by its line
+    number. It does not refuse the file.
+  - **A row that is not well formed** (a malformed MAC, or the wrong number of cells) is a bad line, and refuses the
+    file, as a bad line always has. Quoted cells are read whole.
+  - **Every file the tool read before parses exactly as it did.** `test/activation-flasherlog.test.ts` (FL4) pins that.
+- **`npx tsx scripts/activation.ts verify <file> [--staging]`:**
+  - It reads any file `seed` reads and lists `act:` with the `kv-read` token. It asks only for keys that listing
+    returned.
+  - It prints one line of counts: ids, listed, activated, other, none, no-MAC lines, bad lines. Then `COMPLETE` (exit
+    0) or `INCOMPLETE` (exit 1). It never prints an id.
+  - It is how a batch is shown to be on the list after an `import`. The writer's own count is not enough: a KV bulk
+    write can drop keys silently.
