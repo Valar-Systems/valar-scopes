@@ -317,6 +317,11 @@ holds `DEVICE_KEY_SECRET`, and nothing asks for it ([docs/provisioning-mint.md](
 Bench mode writes the CI factory image, gets the board's key from `POST /blipscope/provision`,
 writes it into NVS, proves it's on the board, and verifies it against the Worker.
 
+> **A mint can fail with `activation_write_failed` (503), since 2026-11-29.** The mint now records the board as
+> activated before it hands out the key. If that write fails, it returns no key, and nothing is written to the board.
+> **Re-run that board.** If it fails the same way twice, stop the batch: the Worker's KV is failing
+> ([docs/provisioning-mint.md](docs/provisioning-mint.md), check 8).
+
 - **Once per bench machine:** put the provisioning token (from the password manager) in
   `%USERPROFILE%\.config\valar-flasher\provision-token`. Check it's there **as a boolean,
   never by printing it**:
