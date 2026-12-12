@@ -40,7 +40,15 @@ export interface ActivationRow {
   resets: number;
   /** The key generation the activation was made under (keyGeneration), so a rotation re-opens it once. */
   gen?: string;
+  /**
+   * A RESET'S WINDOW (ISO). A row re-opened by `reset` is listed only until then; unused past it, it reads activated
+   * again (readRow). A listed row with no window -- stock imported onto the list -- never lapses.
+   */
+  reopenUntil?: string;
 }
+
+/** The window a reset re-opens an id for when the owner names none, in minutes. 1 to 1440 may be asked for. */
+export const RESET_WINDOW_DEFAULT_MIN = 30;
 
 export type ActivationState = "not_listed" | "listed" | "activated";
 
@@ -83,7 +91,15 @@ async function readRow(env: Env, id: string): Promise<ActivationRow | null> {
     return null;
   }
   if (!isObject(raw) || (raw.state !== "listed" && raw.state !== "activated")) return null;
-  return raw as unknown as ActivationRow;
+  const row = raw as unknown as ActivationRow;
+  // THE RESET'S WINDOW HAS PASSED: the id reads activated again, here, in the one reader every path goes through. A
+  // reset writes no `gen`, so readStamped's first read writes this activated row back under the current generation.
+  if (row.state === "listed" && typeof row.reopenUntil === "string" && Date.parse(row.reopenUntil) <= Date.now()) {
+    const lapsed: ActivationRow = { ...row, state: "activated" };
+    delete lapsed.reopenUntil;
+    return lapsed;
+  }
+  return row;
 }
 
 /**
@@ -118,6 +134,7 @@ export async function claimActivation(env: Env, id: string, nowIso: string, gen:
   if (row === null) return "not_listed";
   if (effectiveState(row, gen) === "activated") return "activated";
   const next: ActivationRow = { ...row, state: "activated", activatedAt: nowIso, gen };
+  delete next.reopenUntil; // the window was used
   await env.ENRICH_KV.put(actKey(id), JSON.stringify(next));
   return "listed";
 }
@@ -138,11 +155,11 @@ function record(f: Record<string, string | number>): void {
  * POST /blipscope/activation — Daniel's list edits (scripts/activation.ts).
  *
  * Header: X-Provision-Token: <PROVISION_TOKEN>   the bench mint's credential (src/provision.ts)
- * Body:   { op: "add" | "reset" | "status", ids?: string[], macs?: string[] }
+ * Body:   { op: "add" | "reset" | "status", ids?: string[], macs?: string[], forMinutes?: number }
  * 200:    add    { op, listed, already_listed, already_activated }
- *         reset  { op, reopened, already_open, not_listed }
+ *         reset  { op, reopened, already_open, not_listed, window_minutes }   re-opened until now + the window
  *         status { op, state }                    exactly one entry
- * 400:    { error: "bad_request" | "bad_op" | "empty" | "bad_entry" | "status_takes_one" }
+ * 400:    { error: "bad_request" | "bad_op" | "empty" | "bad_entry" | "status_takes_one" | "bad_window" }
  *         { error: "too_many", max }
  * 403:    { error: "forbidden" }                   missing/wrong token, or PROVISION_TOKEN unset
  * 503:    { error: "not_configured" }              status with no DEVICE_KEY_SECRET (no generation to read under)
@@ -169,6 +186,13 @@ export async function handleActivationAdmin(request: Request, env: Env): Promise
   if (!isObject(body)) return json({ error: "bad_request" }, 400);
   const op = body.op;
   if (op !== "add" && op !== "reset" && op !== "status") return json({ error: "bad_op" }, 400);
+  // A RESET'S WINDOW: forMinutes, a whole number from 1 to 1440, or the default. Checked before anything is written.
+  let windowMinutes = RESET_WINDOW_DEFAULT_MIN;
+  if (op === "reset" && body.forMinutes !== undefined) {
+    const w = body.forMinutes;
+    if (typeof w !== "number" || !Number.isInteger(w) || w < 1 || w > 1440) return json({ error: "bad_window" }, 400);
+    windowMinutes = w;
+  }
 
   const asList = (x: unknown): unknown[] | null => (x === undefined ? [] : Array.isArray(x) ? x : null);
   const rawIds = asList(body.ids);
@@ -235,13 +259,14 @@ export async function handleActivationAdmin(request: Request, env: Env): Promise
       // listed would turn a typo into an activatable id.
       notListed++;
     } else if (row.state === "activated") {
-      const next: ActivationRow = { v: 1, state: "listed", listedAt: row.listedAt, resets: (row.resets ?? 0) + 1 };
+      const next: ActivationRow = { v: 1, state: "listed", listedAt: row.listedAt, resets: (row.resets ?? 0) + 1,
+        reopenUntil: new Date(Date.now() + windowMinutes * 60_000).toISOString() };
       await env.ENRICH_KV.put(actKey(id), JSON.stringify(next));
       reopened++;
     } else {
       alreadyOpen++;
     }
   }
-  record({ result: "ok", op, reopened, already_open: alreadyOpen, not_listed: notListed });
-  return json({ op, reopened, already_open: alreadyOpen, not_listed: notListed });
+  record({ result: "ok", op, reopened, already_open: alreadyOpen, not_listed: notListed, window_minutes: windowMinutes });
+  return json({ op, reopened, already_open: alreadyOpen, not_listed: notListed, window_minutes: windowMinutes });
 }
