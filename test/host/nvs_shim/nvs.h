@@ -7,11 +7,16 @@
  *   - the new value is written BEFORE the old one is given up, so a full store refuses even a shorter one;
  *   - a value that has not changed is not written, so it needs no room;
  *   - a key over 15 characters and a value over 3,999 characters are refused for their own reasons.
+ * And, so every way a latitude/longitude pair can end is reachable (putPair), a row can name the writes of a key the store
+ * refuses for room (refuseAt: 1 = that key's first write that would change it), as a store whose page fills between two
+ * writes would.
  *
- * What it cannot show: that the real store behaves so. That is read on a board. */
+ * What it cannot show: that the real store behaves so. That is read on a board. In particular a removal here gives its
+ * room back at once; whether the real store reclaims it in time for the put-back is not shown. */
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 
 typedef int esp_err_t;
@@ -34,6 +39,8 @@ struct Store {
     bool opens = true;         // what begin() gets
     bool eraseFails = false;   // a failing flash
     unsigned writes = 0;       // values really written
+    std::map<std::string, std::set<unsigned> > refuseAt;   // a key's writes refused for room, counted per key from 1
+    std::map<std::string, unsigned> tries;                  // a key's writes that would change it, so far
 };
 inline Store& The() { static Store s; return s; }
 inline unsigned Cost(const std::string& v) { return 1 + static_cast<unsigned>((v.size() + 1 + 31) / 32); }
@@ -57,6 +64,8 @@ inline esp_err_t nvs_set_str(nvs_handle_t h, const char* key, const char* value)
     if (v.size() > 3999) return ESP_ERR_NVS_VALUE_TOO_LONG;
     const std::map<std::string, std::string>::const_iterator was = s.kv.find(key);
     if (was != s.kv.end() && was->second == v) return ESP_OK;
+    const unsigned nth = ++s.tries[key];
+    if (s.refuseAt.count(key) && s.refuseAt[key].count(nth)) return ESP_ERR_NVS_NOT_ENOUGH_SPACE;
     if (fakenvs::Used() + fakenvs::Cost(v) > s.limit) return ESP_ERR_NVS_NOT_ENOUGH_SPACE;
     s.kv[key] = v;
     ++s.writes;
