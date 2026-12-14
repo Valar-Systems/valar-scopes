@@ -28,6 +28,13 @@ except ImportError:          # the rig, never a row: a missing Pillow is not a f
     print("rig: Pillow is not installed for this Python")
     sys.exit(2)
 
+def rig_fail(msg):
+    """The rig, never a row: exit 2. A bare raise SystemExit("rig: ...") exits 1, the code of a row off (map-client,
+    2026-12-14: an empty --libdeps and a CLI that did not start both read as 1)."""
+    print(msg)
+    sys.exit(2)
+
+
 CC = os.environ.get("CC") or "gcc"
 CXX = os.environ.get("CXX") or "g++"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -76,9 +83,10 @@ def reference(data):
     im.draft("YCbCr", im.size)
     im.load()
     if im.mode != "YCbCr":
-        raise SystemExit(f"rig: Pillow did not decode to YCbCr (mode {im.mode})")
+        rig_fail(f"rig: Pillow did not decode to YCbCr (mode {im.mode})")
     w, h = im.size
-    ys, cbs, crs = (list(c.getdata()) for c in im.split())
+    # Each band is mode L, so tobytes() is getdata()'s sequence; getdata goes in Pillow 14 (2027-10-15).
+    ys, cbs, crs = (list(c.tobytes()) for c in im.split())
     out = []
     for y in range(h):
         for x in range(w):
@@ -113,7 +121,7 @@ class Rig:
         self.tmp = tmp
         tj = os.path.join(libdeps, "LovyanGFX", "src", "lgfx", "utility")
         if not os.path.isfile(os.path.join(tj, "lgfx_tjpgd.c")):
-            raise SystemExit(f"rig: no lgfx_tjpgd.c under {tj}")
+            rig_fail(f"rig: no lgfx_tjpgd.c under {tj}")
         self.exe = os.path.join(tmp, "web_jpg_cli")
         o = os.path.join(tmp, "lgfx_tjpgd.o")
         for cmd in ([CC, "-O2", "-c", os.path.join(tj, "lgfx_tjpgd.c"), "-I", tj, "-o", o],
@@ -121,7 +129,7 @@ class Rig:
                      os.path.join(WEB, "web_jpg.cpp"), o, "-o", self.exe]):
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode != 0:
-                raise SystemExit(f"rig: build failed: {' '.join(cmd[:3])}...\n{r.stderr[-2000:]}")
+                rig_fail(f"rig: build failed: {' '.join(cmd[:3])}...\n{r.stderr[-2000:]}")
 
     def draw(self, data, x, y, mw, mh, w, h, seed=0):
         src, out = os.path.join(self.tmp, "in.jpg"), os.path.join(self.tmp, "out.raw")
@@ -129,7 +137,7 @@ class Rig:
         r = subprocess.run([self.exe, src, str(x), str(y), str(mw), str(mh), str(w), str(h), str(seed), out],
                            capture_output=True, text=True)
         if r.returncode != 0 or not r.stdout.startswith("drawJpg "):
-            raise SystemExit(f"rig: the CLI did not run (exit {r.returncode}): {r.stderr[-500:]}")
+            rig_fail(f"rig: the CLI did not run (exit {r.returncode}): {r.stderr[-500:]}")
         raw = open(out, "rb").read()
         px = [raw[i] | (raw[i + 1] << 8) for i in range(0, len(raw), 2)]
         return r.stdout.strip() == "drawJpg 1", px
@@ -147,7 +155,7 @@ def emit_fixtures(rig, out):
         data = jpeg(pattern(n, seed), quality=82, subsampling=2, progressive=False)
         ok, px = rig.draw(data, 0, 0, n, n, n, n)
         if not ok:
-            raise SystemExit(f"rig: the host decoder refused its own fixture photo-{n}.jpg")
+            rig_fail(f"rig: the host decoder refused its own fixture photo-{n}.jpg")
         raw = b"".join(bytes((v & 0xFF, v >> 8)) for v in px)
         name = f"photo-{n}.jpg"
         open(os.path.join(out, name), "wb").write(data)
