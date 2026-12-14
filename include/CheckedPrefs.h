@@ -131,7 +131,8 @@ public:
     /// (Cleared): a board with a longitude and no latitude boots asking for a location (AircraftManager's hasLocation needs
     /// both), which is honest; a new latitude beside an old longitude is a place that is neither, and says nothing.
     /// A first value saved as it was needs no put-back and is not counted: the store still holds the old pair, and only
-    /// the second was refused (a count of 2 there would be a plausible wrong number on the page).
+    /// the second was refused (a count of 2 there would be a plausible wrong number on the page). The mirror: when the
+    /// first is refused, a second value as stored is not counted either.
     Pair putPair(const char* k1, const String* v1, const char* k2, const String* v2)
     {
         if (v1 == nullptr || v2 == nullptr) {
@@ -142,6 +143,8 @@ public:
         const bool had = _started && isKey(k1);
         const String old = had ? getString(k1, "") : String();
         if (!putString(k1, *v1)) {
+            // A second value as stored lost nothing by not being tried, so it is not a refusal (P10's mirror).
+            if (_started && isKey(k2) && getString(k2, "") == v2->c_str()) return Pair::Unchanged;
             tally_.tried += 1;   // the second is not tried, and its new value is not in the store either
             tally_.refused += 1;
             Serial.printf("[POST] NOT stored: %s (not tried: %s was refused)\n", k2, k1);
