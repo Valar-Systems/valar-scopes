@@ -4,14 +4,14 @@
 # a production one would double it. So this config has no [env.staging] and no [env.production]: the proxies bind to
 # this one Worker by script name, and neither proxy ever fetches the snapshot itself.
 #
-# NOT DEPLOYED BY B0. B0 is code and host tests on a branch. The first deploy is B1, on the owner's go and fe's GO and
-# lock, and it is inert: SNAP_RUN is "0" and there is no key, so the holder fetches nothing (B1's check: a 2-minute
-# tail shows no snap_fetch line). deploy.sh / deploy-inputs.mjs gain a target for this file at B1, not here.
+# WHAT SNAP_RUN SAYS IN THIS FILE IS WHAT IS RUNNING. It is never set on the command line for a steady run: the repo would
+# then say "off" while the holder fetches, and the next plain deploy would switch it off without anyone meaning to.
+# Deployed with wrangler directly, under the deploy claim (snapshot:top-level); deploy.sh has no target for this file.
 #
-# Two values are deliberately NOT in this file:
-#   ADSBFI_SNAPSHOT_KEY  a secret the owner enters himself in the dashboard (plan section 4). Never here, never logged.
-#   SNAP_URL             the snapshot endpoint, from the owner's format document, which is never copied into a repo.
-#                        Set at B1, as a secret, on fe's GO.
+# Two values are deliberately NOT in this file. Both were entered by the owner in the dashboard, as type SECRET, on
+# 2026-12-10. A plain-text value there would be removed by the next deploy, because this file does not list it.
+#   ADSBFI_SNAPSHOT_KEY  his key. Never here, never logged.
+#   SNAP_URL             the snapshot endpoint, from his format document, which is never copied into a repo.
 
 name = "blipscope-snapshot"
 main = "src/snapshot/worker.ts"
@@ -30,9 +30,10 @@ enabled = false
 crons = ["* * * * *"]
 
 [vars]
-# "1" opens the steady run; "b2" the scripted first staging fetch (src/snapshot/b2plan.ts, 28 steps, once). Anything
-# else: the holder fetches nothing and its alarm is not re-armed (plan section 1).
-SNAP_RUN = "0"
+# "1" the steady run, day and night: one fetch per 5 s. "b2" the scripted first run (src/snapshot/b2plan.ts, 28 steps, once).
+# Anything else: the holder fetches nothing and its alarm is not re-armed (plan section 1). TO STOP IT: "0", and deploy.
+# On since Monday 14 December 2026, on the owner's yes of 9 December: "if Friday's results read as predicted".
+SNAP_RUN = "1"
 # Never below 5000: a smaller value is raised to 5000 in code (core.ts, effectiveIntervalMs), never obeyed.
 SNAP_INTERVAL_MS = "5000"
 

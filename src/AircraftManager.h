@@ -26,6 +26,7 @@
 #include "FollowArc.h" // Follow Mode arc-face arithmetic (spec 8)
 #include "FollowRouting.h" // which face, and whether a swipe can produce one
 #include "FollowLog.h" // Follow Mode post-flight record (spec 11)
+#include "NtfyPost.h"  // a phone alert's kind, and the one line serial may say about it (pure)
 #include "CloudFeed.h" // no-op unless FEATURE_CLOUD_FEED
 #include "WxPolicy.h" // weather under the planes: when to fetch, what to keep (pure; WD3)
 #include "WxS2.h"     // weather under the planes: its colours, looks A and B (pure; WD4)
@@ -65,6 +66,7 @@
 #endif
 // THE MAP DRAW END
 #include "OverlapCount.h" // what collides with what on the radar (pure)
+#include "PollCadence.h" // when the next feed request is due: the pace, and the board's own share of a slower one (pure)
 #include "RadarZoom.h" // swipe-to-zoom: the ladder, one step, the idle test (pure)
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
@@ -580,6 +582,8 @@ private:
 
     unsigned long fetchInterval = 0;
     unsigned long lastFetch = 999999;
+    pollcadence::Pace pollPace;   // when the next feed request is due (PollCadence.h)
+    uint32_t pollOwn = 0;         // this board's own number, for its share of a slower pace; never printed
 
     // True once the first feed fetch has populated trackedAircraft. Lets the new-contact
     // buzzer chirp (HAS_AUDIO boards) stay silent through the initial bulk population and
@@ -1459,8 +1463,9 @@ private:
     // The Send* builders queue the POST onto the enrichment task (the loop must
     // never block on ntfy.sh -- it used to cost taps). They return false when the
     // depth-1 queue is busy, so the caller leaves the aircraft un-marked and the
-    // alert retries on a later tick instead of being lost.
-    bool QueueNtfyPost(const String& title, const String& tags, const String& body);
+    // alert retries on a later tick instead of being lost. They also return false when
+    // the ntfy address is empty: the customer has said "send nothing".
+    bool QueueNtfyPost(ntfypost::Kind kind, const String& title, const String& tags, const String& body);
     bool SendFlyoverNotification(const TrackedAircraft& tracked, bool military = false);
     bool SendOverheadNotification(const TrackedAircraft& tracked);
     bool SendEmergencyNotification(const TrackedAircraft& tracked);

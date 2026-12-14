@@ -22,6 +22,7 @@
 #include "OtaUpdater.h"
 #include "SaveLock.h"         // a save and a touch-wedge reboot never overlap; a refused save says so
 #include "BuildIdentity.h"
+#include "CheckedPrefs.h"     // /save, /location, /enroll-key: a refused write is said, never "Saved"
 #include "CoordParse.h"       // forgiving lat/lon parsing for /save (see the header)
 #include "DispSpeed.h"        // the screen-speed switch (v20): its key, values and save rule
 #ifdef FEATURE_CLOUD_FEED
@@ -1085,7 +1086,7 @@ R"(
 
                 <details class="auto">
                     <summary>Spotting logbook <input name="logbook" type="checkbox" %LOGBOOK%></summary>
-                    <span class="hint">A lifelist of every aircraft type, airline, country and route airport seen overhead, on the Stats screen. Unclaimed ones show a gold &ldquo;NEW&rdquo; &mdash; tap to claim. Adds a little network traffic. Download: <a href="/logbook.json?download=1" target="_blank" rel="noopener">logbook.json</a>.</span>
+                    <span class="hint">A lifelist of every aircraft type, airline, country and route airport seen overhead, on the Stats screen. A gold NEW marks the three nearest aircraft whose type you haven&rsquo;t claimed. Tap to claim. Adds a little network traffic. Download: <a href="/logbook.json?download=1" target="_blank" rel="noopener">logbook.json</a>.</span>
                 </details>
 
                 <details class="auto">
@@ -3710,13 +3711,14 @@ void ConfigurationWebServer::Initialise() {
             return;
         }
         const String sLa = CoordParse::Format(la), sLo = CoordParse::Format(lo);
-        Preferences prefs;
-        bool ok = prefs.begin("config", false);
-        if (ok) ok = prefs.putString("latitude", sLa) > 0 && prefs.putString("longitude", sLo) > 0;
+        checkedprefs::CheckedPrefs prefs;
+        prefs.begin("config", false);
+        if (prefs.putString("latitude", sLa)) prefs.putString("longitude", sLo);
         prefs.end();
-        if (!ok) {
-            Serial.println("[location] NVS write failed");
-            request->send(500, "application/json", "{\"ok\":false}");
+        char why[96];
+        if (checkedprefs::RefusalOf(prefs.Writes(), "location", why, sizeof why)) {
+            request->send(checkedprefs::REFUSED_STATUS, "application/json",
+                          String("{\"ok\":false,\"error\":\"") + why + "\"}");
             return;
         }
         configChanged = true;   // the loop re-reads settings, exactly as after /save
@@ -3733,11 +3735,11 @@ void ConfigurationWebServer::Initialise() {
         if (!save.Admitted()) return;
         Serial.println("[POST] Handling form submission to config web server...");
 
-        Preferences prefs;
+        checkedprefs::CheckedPrefs prefs;   // counts every write the store refuses; answered below, before "Saved"
 
         // Form field names double as NVS keys, and NVS caps key names at 15 chars
-        // (NVS_KEY_NAME_MAX_SIZE - 1). Longer keys make putString/isKey fail
-        // SILENTLY (the toggle just never sticks), so keep every name <= 15.
+        // (NVS_KEY_NAME_MAX_SIZE - 1). A longer name is never stored, and every save
+        // would then answer NOT SAVED, so keep every name <= 15 (check_saved_wired.py).
 
         // safe parameter retrieval helper lambda
         auto TrySaveParam = [request, &prefs](const char* paramName) {
@@ -3866,8 +3868,8 @@ void ConfigurationWebServer::Initialise() {
         // ordering. On the device with esp_random(), not in the browser, so it
         // is the same generator that produced the first one (14.1).
         if (request->hasParam("ntfy-regen", true)) {
-            prefs.putString("ntfy-topic", ntfytopic::Generate());
-            Serial.println("[ntfy] topic regenerated on request -- re-subscribe your phone");
+            if (prefs.putString("ntfy-topic", ntfytopic::Generate()))
+                Serial.println("[ntfy] topic regenerated on request -- re-subscribe your phone");
         }
         TrySaveParam("follow");
         TrySaveParam("opensky-id");
@@ -3947,12 +3949,12 @@ void ConfigurationWebServer::Initialise() {
             const bool had = prefs.isKey(dispspeed::kKey);
             const String was = had ? prefs.getString(dispspeed::kKey, "") : String();
             const dispspeed::Save d = dispspeed::Decide(p ? p->value().c_str() : nullptr, had, was.c_str());
-            if (dispspeed::Writes(d)) prefs.putString(dispspeed::kKey, p->value());
+            const bool stored = dispspeed::Writes(d) && prefs.putString(dispspeed::kKey, p->value());
             if (d == dispspeed::Save::Refused) {
                 badSpeed = true;
                 Serial.println("[POST] rejected disp-speed: not auto, standard or fast");
             }
-            if (dispspeed::Reboots(d)) {
+            if (stored && dispspeed::Reboots(d)) {
                 dispSpeedRestart = true;
                 Serial.printf("[POST] disp-speed %s -> %s: restarting once after the reply\n",
                               dispspeed::Name(dispspeed::Classify(had, was.c_str())), p->value().c_str());
@@ -4218,6 +4220,16 @@ void ConfigurationWebServer::Initialise() {
         if (dispSpeedRestart) displayRestartRequested = true;
 #endif
 
+        // BEFORE EVERY OTHER ANSWER: a setting the store refused. Each answer below begins with "Saved", which a full
+        // store made untrue until v21. What was stored still applies (configChanged, above).
+        {
+            char why[176];
+            if (checkedprefs::Refusal(prefs.Writes(), why, sizeof why)) {
+                request->send(checkedprefs::REFUSED_STATUS, "text/plain", why);
+                return;
+            }
+        }
+
         // A coordinate we could not read is reported rather than swallowed. The
         // page's JS normally catches this first and never submits; reaching here
         // means a JS-less client, so the reply has to carry the whole message
@@ -4360,16 +4372,23 @@ void ConfigurationWebServer::Initialise() {
             return;
         }
 
-        Preferences prefs;
+        checkedprefs::CheckedPrefs prefs;
         prefs.begin("config", false);
-        prefs.putString("cloud-key-fac", key);
+        const bool keyStored = prefs.putString("cloud-key-fac", key);
         // Clear any stale override so the freshly enrolled identity is what the
         // device actually uses. Without this a board carrying an old pasted key
         // in "cloud-key" would enrol successfully and keep authenticating with
         // the wrong credential -- which is the exact confusion this whole
-        // feature exists to end, reproduced one layer down.
-        prefs.putString("cloud-key", "");
+        // feature exists to end, reproduced one layer down. Only once the new key is
+        // in the store: a refused key must not take the working one with it. Removed, not
+        // written empty: a removal needs no room, and every reader takes absent as empty.
+        if (keyStored) prefs.remove("cloud-key");
         prefs.end();
+        char why[96];
+        if (checkedprefs::RefusalOf(prefs.Writes(), "key", why, sizeof why)) {
+            request->send(checkedprefs::REFUSED_STATUS, "text/plain", why);
+            return;
+        }
         // Same mechanism as /save: raise the flag and let loop() re-read on the
         // main task. No reboot -- AircraftManager re-reads the key when it
         // re-initialises, and rebooting from an async callback to pick up a
