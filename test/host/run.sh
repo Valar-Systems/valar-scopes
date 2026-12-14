@@ -1355,6 +1355,40 @@ fi
 note_block $? "forbidden symbols"
 
 echo
+echo "== phone alerts: a cleared ntfy address sends nothing, and serial names no aircraft (v21) =="
+(
+  fail=0
+# The REAL senders, cut out of AircraftManager.cpp by extract_ntfy_alert.py and run against a recording network and a
+# recording serial port. A piece it can't find exactly once is BLIND, never a pass.
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the phone-alert code cannot be cut out."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/extract_ntfy_alert.py" "$ROOT" "$OUT/ntfy_alert_real.inc"
+rc=$?
+if [ "$rc" -gt 1 ]; then
+  echo "FAIL: the phone-alert test could not see what it checks (exit $rc)"
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if ! "$CXX" $FLAGS -I"$ROOT/test/host/arduino_shim" -I"$ROOT/include" -I"$OUT" "$ROOT/test/host/test_ntfy_alert.cpp" \
+      -o "$OUT/test_ntfy_alert.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the phone-alert test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_ntfy_alert.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "phone alerts: a cleared ntfy address"
+
+echo
 echo "== usage report: the Follow flag (v15 item 2) =="
 (
   fail=0
@@ -2177,6 +2211,44 @@ fi
 )
 note_block $? "Web kiosk and airfield"
 
+# The board's own share of a slower pace (docs/poll-share.md): the rule as a device and as the web build; that Update()
+# asks it (check_poll_share_wired.py); and the plants (test/host/sabotage_poll_share.py), each with its own red rows.
+echo
+echo "== The board's own share of a slower pace (PollCadence.h) =="
+(
+  fail=0
+for name in test_poll_share test_poll_share_web; do
+  if ! "$CXX" $FLAGS "$ROOT/test/host/$name.cpp" -o "$OUT/$name.exe" 2>"$OUT/build.log"; then
+    echo "FAIL: $name did not compile"
+    cat "$OUT/build.log"
+    exit 2
+  fi
+  "$OUT/$name.exe"
+  rc=$?
+  if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+    echo "FAIL: $name did not run (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+done
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the share's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_poll_share_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_poll_share.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the board's own share of a slower pace"
+
 # WD5o, the dot marker's black outline (docs/wx-device.md, WD5 addendum 3): the construction is read from
 # src/AircraftManager.cpp and rasterised with LovyanGFX's fillCircle, ported. The bench cannot grade it, since
 # markers are triangles by default. Its sabotages: test/host/sabotage_wx_outline.py, run below.
@@ -2244,6 +2316,43 @@ fi
   exit "$fail"
 )
 note_block $? "the ghosts rule: picture age"
+
+# The gold NEW (include/NewFlags.h): only the three nearest aircraft that qualify carry it. The test holds the rule;
+# check_new_flags_wired.py proves DrawRadar asks it, and that NEAR measures with the same distance; the sabotages
+# (test/host/sabotage_new_flags.py) break each part once and must see exactly the named cases go red.
+echo
+echo "== NEW on the three nearest (NewFlags.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_new_flags.cpp" -o "$OUT/test_new_flags.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the NEW flag tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_new_flags.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the NEW flag tests did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the NEW flag's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_new_flags_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_new_flags.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "NEW on the three nearest"
 
 echo
 echo "== WX wiring: the switch's default, and GetBytes' body (docs/wx-device.md, WD5b and WD5t4) =="

@@ -58,7 +58,7 @@ describe("the website's reader", () => {
       ok: true,
       ac: [
         { hex: "AAA001", lat: 0, lon: 10.1, gs: 100, dst: 6.004 },
-        { hex: "AAA002", lat: 0, lon: 10.3, gs: 100, dst: 18.012 },
+        { hex: "AAA002", lat: 0, lon: 10.3, gs: 100, t: "B738", dst: 18.012 },
         { hex: "AAA003", lat: 0, lon: 9.552, gs: 100, dst: 26.898 },
       ],
       now: NOW,
