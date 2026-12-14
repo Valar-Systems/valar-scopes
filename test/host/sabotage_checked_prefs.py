@@ -1,7 +1,7 @@
 """The settings page's "not stored" answer: its sabotages (include/CheckedPrefs.h). Each plants ONE break into a copy of
 include/CheckedPrefs.h, src/ConfigurationWebServer.cpp, src/AircraftManager.cpp or src/ConfigMigration.cpp and requires
 the checks to turn red in exactly the cases named, no fewer and no more. The tree itself is never touched. Every row's
-cases were written down before the code (X18-X32 and the P rows: REG_LOCATION_PAIR, 2026-12-14).
+cases were written down before the code (X18-X34 and the P rows: REG_LOCATION_PAIR, 2026-12-14).
 
     python -I sabotage_checked_prefs.py [<repo-root> <c++ compiler>]   exit 0 every sabotage as predicted, 1 otherwise, 2 rig
 
@@ -56,6 +56,8 @@ T_KEPT = '        snprintf(out, n, "NOT SAVED: %sThe %s could not be stored. The
 NOTE = "    if (t.cleared + t.mixed > 0) {"
 MIXED_LOG = '            Serial.printf("[POST] MIXED: %s new, %s old\\n", k1, k2);\n'
 LOC_PAIR = '        prefs.putPair("latitude", &sLa, "longitude", &sLo);\n'
+AS_IT_WAS = "        if (had && old == v1->c_str()) {"
+AS_IT_WAS_KEPT = "            tally_.kept += 1;\n"
 SEISMIC_PAIR = '        TrySaveParam("se-base-url");\n        TrySaveCoordPair("latitude", "longitude");\n'
 READ_WRITE = "            out = CoordParse::Format(v);\n"
 PROFILE = 'TrySaveParam("loc0-name"); TrySaveCoordPair("loc0-lat", "loc0-lon");'
@@ -69,7 +71,7 @@ SPEED = "            if (stored && dispspeed::Reboots(d)) {\n"
 # (label, file, old, new, the cases that must go red: test rows for the header, W rows for the source)
 PLANTS = [
     ("X1 refused writes are not counted", HEADER, COUNT, "",
-     {"S3", "S4", "S5", "S6", "S7", "S8", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"}),
+     {"S3", "S4", "S5", "S6", "S7", "S8", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10"}),
     ("X2 an empty value counts as refused (the core's own rule)", HEADER, STORES,
      STORES.replace("        return Note(key, err);\n",
                     "        if (err == ESP_OK && value.length() == 0) err = ESP_FAIL;\n        return Note(key, err);\n"),
@@ -102,12 +104,16 @@ PLANTS = [
     ("X20 a put-back first value still counts as stored", HEADER, BACK_COUNT, "", {"P3", "P4", "P5", "P6", "P9"}),
     ("X21 the second value is still tried after the first was refused", HEADER, FIRST_REFUSED,
      "            putString(k2, *v2);\n", {"P2"}),
-    ("X22 a kept location is answered with the not-stored text", HEADER, KEPT_IF, "    else if (false)\n", {"P3", "P4", "P5"}),
+    ("X22 a kept location is answered with the not-stored text", HEADER, KEPT_IF, "    else if (false)\n", {"P3", "P4", "P5", "P10"}),
     ("X23 a mixed location is answered with the kept text", HEADER, T_MIXED, T_KEPT, {"P7"}),
     ("X24 /save's answer without the note", HEADER, NOTE, "    if (false) {", {"P9"}),
     ("X25 the MIXED log line carries the latitude's value", HEADER, MIXED_LOG,
      '            Serial.printf("[POST] MIXED: %s new (%s), %s old\\n", k1, v1->c_str(), k2);\n', {"P7"}),
     ("X26 a cleared location is answered with the kept text", HEADER, T_CLEARED, T_KEPT, {"P6"}),
+    ("X33 the count put back: a first value saved as it was counts as refused", HEADER, AS_IT_WAS_KEPT,
+     AS_IT_WAS_KEPT + "            tally_.refused += 1;\n", {"P10"}),
+    ("X34 the put-back back: a first value saved as it was is put back and counted", HEADER, AS_IT_WAS,
+     "        if (false) {", {"P10"}),
     # ...and its callers, against the W rows.
     ("X27 /location writes the latitude with putString again (the old shape)", SOURCE, LOC_PAIR,
      '        if (prefs.putString("latitude", sLa)) prefs.putString("longitude", sLo);\n', {"W6", "W8"}),
@@ -125,14 +131,14 @@ PLANTS = [
 ]
 
 TEST = "test_checked_prefs"
-CHECKS = 58
+CHECKS = 63
 WIRED = os.path.join("test", "host", "check_saved_wired.py")
 ALSO_READ = [SOURCE, MANAGER, MIGRATION, os.path.join("src", "AircraftInfoFields.cpp"), os.path.join("include", "DispSpeed.h"),
              os.path.join("include", "ConfigMigration.h")]
 
 
 def red(output):
-    return ({m.group(1) for m in re.finditer(r"^FAIL  ([SP]\d)[a-z]?\s", output, re.M)}
+    return ({m.group(1) for m in re.finditer(r"^FAIL  ([SP]\d+)[a-z]?\s", output, re.M)}
             | {m.group(1) for m in re.finditer(r"^(W\d) .*: False$", output, re.M)})
 
 

@@ -130,6 +130,8 @@ public:
     /// A power cut between that remove and that put leaves no first value at all, and so does a put that is still refused
     /// (Cleared): a board with a longitude and no latitude boots asking for a location (AircraftManager's hasLocation needs
     /// both), which is honest; a new latitude beside an old longitude is a place that is neither, and says nothing.
+    /// A first value saved as it was needs no put-back and is not counted: the store still holds the old pair, and only
+    /// the second was refused (a count of 2 there would be a plausible wrong number on the page).
     Pair putPair(const char* k1, const String* v1, const char* k2, const String* v2)
     {
         if (v1 == nullptr || v2 == nullptr) {
@@ -146,6 +148,10 @@ public:
             return Pair::Unchanged;
         }
         if (putString(k2, *v2)) return Pair::Stored;
+        if (had && old == v1->c_str()) {   // the first is as it was: the old pair stands, and the second's refusal is the only one
+            tally_.kept += 1;
+            return Pair::Kept;
+        }
         Pair got = Pair::Kept;
         if (!Quiet(k1, had ? &old : nullptr)) {
             if (!had || !Quiet(k1, nullptr)) got = Pair::Mixed;   // the new first value could not be removed

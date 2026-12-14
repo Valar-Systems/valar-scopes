@@ -1,5 +1,5 @@
 // The settings page says when a setting was not stored (v21). The SHIPPING include/CheckedPrefs.h, on a made-up store with
-// a limit (test/host/nvs_shim/nvs.h). Rows S1 to S8, and P1 to P9 for a latitude/longitude pair (putPair). Every text and
+// a limit (test/host/nvs_shim/nvs.h). Rows S1 to S8, and P1 to P10 for a latitude/longitude pair (putPair). Every text and
 // every store is compared whole, never by a fragment of it.
 //
 // That the real store takes an unchanged value when it is full is NOT shown here: it is read on a board. Nor is what a
@@ -180,7 +180,7 @@ int main()
         same(Says(p), "NOT SAVED: memory full. 2 settings could not be stored and keep their old values. The rest is saved. "
                       "Reload the page to see what was kept.", "S8 ... the memory is named");
     }
-    // P1-P9: a latitude/longitude pair (putPair). The old pair is 10.0001 / -20.0002; the new one 30.0003 / -40.0004.
+    // P1-P10: a latitude/longitude pair (putPair). The old pair is 10.0001 / -20.0002; the new one 30.0003 / -40.0004.
     const String LA("30.0003"), LO("-40.0004");
     {   // P1
         fakenvs::Store& s = OldPair();
@@ -343,6 +343,22 @@ int main()
             same(Says(p), "NOT SAVED: memory full. 2 settings could not be stored and keep their old values. The rest is saved. "
                           "Reload the page to see what was kept.", "P9 after a kept pair, no note: nothing is wrong");
         }
+    }
+    {   // P10: the latitude saved as it was, the longitude refused. Nothing to put back, and only the longitude was refused
+        fakenvs::Store& s = OldPair();
+        s.refuseAt["longitude"].insert(1);
+        const String asItWas("10.0001");
+        CheckedPrefs p;
+        p.begin("config", false);
+        const Pair got = p.putPair("latitude", &asItWas, "longitude", &LO);
+        p.end();
+        check(got == Pair::Kept && s.writes == 0 && p.Writes().tried == 2 && p.Writes().refused == 1 && p.Writes().kept == 1,
+              "P10 an unchanged latitude beside a refused longitude: one refusal, nothing put back");
+        same(Kv(), OLD, "P10 ... the store holds the old pair");
+        same(SaysPair(p), T_KEPT, "P10 ... the page says the old location is kept");
+        same(Says(p), "NOT SAVED: memory full. 1 setting could not be stored and keeps its old value. The rest is saved. "
+                      "Reload the page to see what was kept.", "P10 ... /save's answer counts 1 setting, not 2");
+        same(TheSerial().said, "[POST] NOT stored: longitude (0x1105)\n", "P10 ... and the log has no put-back line");
     }
     printf("checked prefs: %d failures\n", failures);
     return failures ? 1 : 0;
