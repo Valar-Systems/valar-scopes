@@ -2386,6 +2386,24 @@ CXX="$CXX" "$PY" -I -B "$ROOT/test/host/sabotage_marker_shape.py"
 )
 note_block $? "Marker shapes"
 
+# The same scratch through the REAL LovyanGFX (REG_REAL_LGFX.txt, the K stop of 2026-12-13): the port above could not show
+# that setBuffer(..., 8) leaves the library writing two bytes a pixel. markershape::AttachScratch sets the depth first;
+# check_setbuffer_depth.py makes every setBuffer below 16 bits go through it, and the test holds it to the library with guard
+# bytes. The library is .pio/libdeps' copy, its version checked against the pin; none or another version is BLIND (exit 2).
+# Unlike the Marker shapes block above, this block does NOT call its sabotage driver (sabotage_marker_scratch_lgfx.py):
+# the glob loops (sabotage controls, sabotage drivers in full) already run it twice, and each run builds the library
+# again. A third call adds that time and no coverage (fe's ruling, 2026-12-13). The asymmetry is deliberate.
+echo
+echo "== Marker scratch through the real LovyanGFX =="
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the wiring check and the marker cut cannot run."
+  exit 2
+fi
+bash "$ROOT/test/host/run_marker_scratch_lgfx.sh" "$CXX" "$PY" "$OUT"
+)
+note_block $? "Marker scratch (real LovyanGFX)"
+
 echo
 echo "== WX wiring: the switch's default, and GetBytes' body (docs/wx-device.md, WD5b and WD5t4) =="
 (

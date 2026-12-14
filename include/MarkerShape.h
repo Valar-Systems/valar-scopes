@@ -64,6 +64,22 @@ static_assert(sizeof(Shape) == 96, "a shape is three 32-byte cache lines");
 constexpr unsigned kTableBytes = (unsigned)(kSets * kWays * sizeof(Shape));
 constexpr unsigned kScratchBytes = kSide * kSide;   // one byte a pixel
 
+/** Wraps `px` (kScratchBytes, one byte a pixel) as the scratch sprite the marker is drawn into. EVERY scratch goes through
+ *  here: test/host/check_setbuffer_depth.py fails any setBuffer below 16 bits anywhere else.
+ *  The order is the fix for the K stop of 2026-12-13 (REG_REAL_LGFX.txt). LovyanGFX 1.2.21's setBuffer(..., 8) sets only the
+ *  colour converter's depth, and a sprite's panel starts at 16 bits. Without setColorDepth(8) first, the library writes two
+ *  bytes a pixel: Make reads a scrambled picture, and every draw writes up to kScratchBytes past the end of `px`.
+ *  setColorDepth must come BEFORE setBuffer, because on a sprite that holds a buffer it deletes it and allocates a new one.
+ *  deleteSprite first keeps that true if this is ever called twice; the library never frees a buffer it was given.
+ *  test/host/test_marker_scratch_lgfx.cpp holds this to the real library, with guard bytes around the scratch. */
+template <typename Sprite>
+void AttachScratch(Sprite& s, uint8_t* px)
+{
+    s.deleteSprite();
+    s.setColorDepth(8);
+    s.setBuffer(px, kSide, kSide, 8);
+}
+
 /** The dart's corners, as offsets from the aircraft: tip, left, right, and a heavy's two wing ends. Used to see how near
  *  each lies to a whole pixel, and to draw the scratch picture. Its sizes are DrawAircraftTriangle's; the host test
  *  compares the two pictures, so a size changed in one place only is red there. */

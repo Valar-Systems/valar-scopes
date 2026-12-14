@@ -713,7 +713,7 @@ private:
     // as 8 copies of the marker, as before (no PSRAM for the table, and always on the website).
     markershape::Shape* markerShapes = nullptr;
     uint8_t* markerScratchPx = nullptr;   // a new shape is drawn once into this 32 x 32 picture
-    LGFX_Sprite markerScratch;            // wraps markerScratchPx (setBuffer)
+    LGFX_Sprite markerScratch;            // wraps markerScratchPx (markershape::AttachScratch, never setBuffer directly)
     uint32_t markerFrame = 0;             // moves once a frame: a shape drawn in this frame is never replaced in it
     bool wxNeedsRebuild = false;     // a new crop (or view) has not been built into the layer yet
     wxs2::Look wxLook = wxs2::Look::A;   // the user's look ("wx-look", K1); A by default, Daniel's choice

@@ -3643,7 +3643,7 @@ bool AircraftManager::AllocateWeatherBuffers()
     if (kept) {
         memset(kept, 0, markershape::kTableBytes);   // every shape empty
         markerScratchPx = kept + markershape::kTableBytes;
-        markerScratch.setBuffer(markerScratchPx, markershape::kSide, markershape::kSide, 8);
+        markershape::AttachScratch(markerScratch, markerScratchPx);   // the depth first: see MarkerShape.h
         markerShapes = (markershape::Shape*)kept;
     }
 #endif
