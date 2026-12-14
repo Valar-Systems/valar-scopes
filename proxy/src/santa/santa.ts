@@ -2,6 +2,8 @@
 // (3760f9c914ae, with corrections 1-2), accepted by the reviewer. The owner's decisions: D1 shuttle, D2 one pass in
 // four alerts, D3 no type code, D4 a kill setting only he flips, D5 overhead on the alert passes and offset on the
 // rest, D6 boards only, D7 his picture, D8 the public baked list and NPOL, D9 sent only while in range.
+// QUIET NIGHTS (the owner, 14 Dec; registration correction 17): a pass that touches 21:00-08:00 by the sun at the
+// board's longitude is never an alert pass, and passes 0.9 r to the side.
 //
 // ONE PURE FUNCTION, sleigh(), decides where he is. /blips evaluates it at its own body's `t`; /enrich never needs a
 // position, because the hex carries the stop and the direction. Nothing stores or invents a position, so the radar
@@ -30,6 +32,11 @@ export const SANTA = {
   ENV_HI: 1798286400, // 2026-12-26T12:00Z
   WIN_LO: 1798070400, // 2026-12-24T00:00, in each board's mean solar time
   WIN_HI: 1798243200, // 2026-12-26T00:00, likewise
+  // Correction 17: the owner's 22:00-07:00, an hour's margin each side, in the same mean solar time as the window.
+  // The sun is not the clock: Kashgar's clock runs 2 h 56 ahead of it, Madrid's 1 h 15 (the table is in correction 17.2).
+  QLO: 75600, // 21:00
+  QHI: 28800, // 08:00
+  NIGHT_X: 0.9, // a quiet pass passes this fraction of r to the side: never overhead, never an alert
 } as const;
 
 export interface Stop {
@@ -57,6 +64,7 @@ export interface SleighRow {
   k: number;
   d: 0 | 1;
   alert: boolean;
+  quiet: boolean;
 }
 
 export type KillState = "run" | "killed" | "error";
@@ -126,6 +134,20 @@ export function passCentre(plan: Plan, k: number): number {
   return SANTA.WIN_LO + plan.phaseS + k * plan.periodS;
 }
 
+/** True when tEff is 21:00-08:00 by the sun at this longitude (the window's own mean solar time). */
+function quietAt(tEff: number, lon: number): boolean {
+  const s = (((tEff + Math.round(lon * 240)) % 86400) + 86400) % 86400;
+  return s >= SANTA.QLO || s < SANTA.QHI;
+}
+/**
+ * A pass is quiet AS A WHOLE when any part of its time on the radar (centre +- tPass/2) touches the quiet hours, so no
+ * pass changes its route halfway. The span is under 13 h, shorter than the day, so its two ends decide it exactly.
+ */
+export function quietPass(plan: Plan, k: number, lon: number): boolean {
+  const c = passCentre(plan, k);
+  return quietAt(c - plan.tPassS / 2, lon) || quietAt(c + plan.tPassS / 2, lon);
+}
+
 /** Where this board's sleigh is at tSec (+ the staging offset), or null when he is not on its radar. */
 export function sleigh(lat: number, lon: number, rReq: number, tSec: number, offsetS = 0): SleighRow | null {
   const tEff = tSec + offsetS;
@@ -134,9 +156,10 @@ export function sleigh(lat: number, lon: number, rReq: number, tSec: number, off
   if (!plan) return null;
   const k = Math.round((tEff - SANTA.WIN_LO - plan.phaseS) / plan.periodS) + 0; // + 0: never -0
   const d: 0 | 1 = ((k % 2) + 2) % 2 === 0 ? 0 : 1;
-  const alert = ((k % 4) + 4) % 4 === 0; // D2: one pass in four
+  const quiet = quietPass(plan, k, lon);
+  const alert = !quiet && ((k % 4) + 4) % 4 === 0; // D2: one pass in four, never in the quiet hours
   // D5: the alert pass crosses the request position; the rest pass east (to the stop) or west (to the Pole) of it.
-  const offKm = clamp(plan.rKm / 2, 6.5, 20);
+  const offKm = quiet ? SANTA.NIGHT_X * plan.rKm : clamp(plan.rKm / 2, 6.5, 20);
   const x = alert ? 0 : d === 0 ? offKm : -offKm;
   const s = (tEff - passCentre(plan, k)) * plan.vKmps;
   const y = d === 0 ? -s : s; // to the stop: north to south along the board's meridian
@@ -150,6 +173,7 @@ export function sleigh(lat: number, lon: number, rReq: number, tSec: number, off
     k,
     d,
     alert,
+    quiet,
   };
 }
 

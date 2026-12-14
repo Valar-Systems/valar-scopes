@@ -101,6 +101,22 @@ const localOpen = (tEff: number, lon: number) => {
   return tl >= WIN_LO && tl < WIN_HI && tEff >= ENV_LO && tEff < ENV_HI;
 };
 
+// ---- quiet nights, typed from correction 17 (not from the module) --------------------------------------------------------
+const QLO = 75600; // 21:00 by the sun at the board's longitude
+const QHI = 28800; // 08:00
+const NIGHT_X = 0.9; // a quiet pass passes 0.9 r to the side
+const NIGHT_DEV = 0.8984; // 0.9 x 111.0 / 111.195, rounded down: the same distance on the device's formula
+function handQuietAt(t: number, lon: number): boolean {
+  const s = (((t + Math.round(lon * 240)) % 86400) + 86400) % 86400; // WIN_LO is a whole day, so this is the time of day
+  return s >= QLO || s < QHI;
+}
+/** A pass is quiet as a whole when either end of its time on the radar (centre +- T/2, T by hand) is in the quiet hours. */
+function handQuiet(plan: Plan, k: number, r: number, lon: number): boolean {
+  const c = passCentre(plan, k);
+  const T = handPlan(r).T;
+  return handQuietAt(c - T / 2, lon) || handQuietAt(c + T / 2, lon);
+}
+
 // ---- the grid (section 7) --------------------------------------------------------------------------------------------
 const LATS = [...Array.from({ length: 15 }, (_, i) => -60 + 10 * i), -46.4, 89.4];
 const LONS = [...Array.from({ length: 12 }, (_, i) => -180 + 30 * i), 179.99, -179.99];
@@ -118,6 +134,12 @@ function centresInWindow(plan: Plan, lon: number): number[] {
   const kHi = Math.ceil((ENV_HI - WIN_LO - plan.phaseS) / plan.periodS) + 1;
   for (let k = kLo; k <= kHi; k++) if (localOpen(passCentre(plan, k), lon)) ks.push(k);
   return ks;
+}
+// The window's first 8 passes are all at night (00:00-02:40 by the sun), so the sampled tests take the first 8 DAY
+// passes too (correction 17): both placements are sampled, and the day keeps the coverage it had before.
+function firstPasses(plan: Plan, lon: number, r: number): number[] {
+  const ks = centresInWindow(plan, lon);
+  return [...ks.slice(0, 8), ...ks.filter((k) => !handQuiet(plan, k, r, lon)).slice(0, 8)];
 }
 const SLOW = 180_000;
 // The sweeps run for seconds inside workerd. A long synchronous stretch starves its event loop, and the runner's own
@@ -276,16 +298,17 @@ describe("Santa: the pure function (registration section 7)", () => {
       await breathe();
       const plan = passPlan(c.lat, c.lon, c.r) as Plan;
       expect(plan.tPassS).toBeLessThan(plan.periodS);
-      for (const k of centresInWindow(plan, c.lon).slice(0, 8)) {
+      for (const k of firstPasses(plan, c.lon, c.r)) {
         expect(sleigh(c.lat, c.lon, c.r, passCentre(plan, k) + plan.periodS / 2)).toBeNull();
       }
     }
   }, SLOW);
 
-  // Rows sampled at 9 times across each of the first 8 passes, plus their +-1 s neighbours for the derivative.
+  // Rows sampled at 9 times across each of the first 8 passes and the first 8 day passes, plus their +-1 s neighbours
+  // for the derivative.
   function samples(c: Combo, plan: Plan): Array<{ t: number; k: number; row: SleighRow | null }> {
     const out: Array<{ t: number; k: number; row: SleighRow | null }> = [];
-    for (const k of centresInWindow(plan, c.lon).slice(0, 8)) {
+    for (const k of firstPasses(plan, c.lon, c.r)) {
       const ck = passCentre(plan, k);
       for (let f = -1; f <= 1.0001; f += 0.25) {
         const t = Math.round(ck + (f * plan.tPassS) / 2);
@@ -365,18 +388,22 @@ describe("Santa: the pure function (registration section 7)", () => {
       for (const k of centresInWindow(plan, c.lon)) {
         const row = sleigh(c.lat, c.lon, c.r, passCentre(plan, k)) as SleighRow;
         const dist = flatKm(row, c.lat, c.lon, DEV_KM_PER_DEG);
-        const alert = ((k % 4) + 4) % 4 === 0;
+        const quiet = handQuiet(plan, k, c.r, c.lon);
+        const alert = !quiet && ((k % 4) + 4) % 4 === 0; // correction 17: never an alert pass in the quiet hours
         expect(row.alert).toBe(alert);
         if (alert) {
           expect(dist).toBeLessThan(0.01);
           alerts++;
+        } else if (quiet) {
+          expect(dist).toBeGreaterThanOrEqual(NIGHT_DEV * handPlan(c.r).rKm - 0.001);
+          others++;
         } else {
           expect(dist).toBeGreaterThanOrEqual(6.48);
           others++;
         }
       }
     }
-    expect(others).toBeGreaterThan(2.5 * alerts); // three offset passes for each alert pass, less the window's edges
+    expect(others).toBeGreaterThan(2.5 * alerts); // three offset passes for each alert pass, and every quiet pass
   }, SLOW);
 
   it("S14 no row outside the board's 24-25 Dec, outside the envelope, or in 2027", async () => {
@@ -423,11 +450,11 @@ describe("Santa: the pure function (registration section 7)", () => {
     expect(probed).toBeGreaterThan(50000);
   }, SLOW);
 
-  it("S15 CONTROL: every grid board has a row at its first alert pass's centre", async () => {
+  it("S15 CONTROL: every grid board has a row at its first DAY alert pass's centre", async () => {
     for (const c of COMBOS) {
       await breathe();
       const plan = passPlan(c.lat, c.lon, c.r) as Plan;
-      const k = centresInWindow(plan, c.lon).find((x) => ((x % 4) + 4) % 4 === 0) as number;
+      const k = centresInWindow(plan, c.lon).find((x) => ((x % 4) + 4) % 4 === 0 && !handQuiet(plan, x, c.r, c.lon)) as number;
       const row = sleigh(c.lat, c.lon, c.r, passCentre(plan, k));
       expect(row).not.toBeNull();
       expect(row?.alert).toBe(true);
@@ -455,7 +482,7 @@ describe("Santa: the pure function (registration section 7)", () => {
         for (const r of RS) {
           await breathe();
           const plan = passPlan(lat, lon, r) as Plan;
-          for (const k of centresInWindow(plan, lon).slice(0, 8)) {
+          for (const k of firstPasses(plan, lon, r)) {
             const ck = passCentre(plan, k);
             for (let f = -1; f <= 1.0001; f += 0.25) {
               const t = Math.round(ck + (f * plan.tPassS) / 2);
@@ -482,5 +509,166 @@ describe("Santa: the pure function (registration section 7)", () => {
         }
       }
     }
+  }, SLOW);
+
+  // ---- quiet nights (registration correction 17) -----------------------------------------------------------------------
+  it("N01 a pass is quiet exactly when it touches 21:00-08:00 by the sun at the board's longitude", async () => {
+    let dayCentred = 0;
+    let quietCentred = 0;
+    for (const c of COMBOS) {
+      await breathe();
+      const plan = passPlan(c.lat, c.lon, c.r) as Plan;
+      const T = handPlan(c.r).T;
+      let q = 0;
+      let d = 0;
+      for (const k of centresInWindow(plan, c.lon)) {
+        const ck = passCentre(plan, k);
+        const want = handQuiet(plan, k, c.r, c.lon);
+        expect((sleigh(c.lat, c.lon, c.r, ck) as SleighRow).quiet).toBe(want);
+        if (want) q++;
+        else d++;
+        if (handQuietAt(ck - T / 2, c.lon) !== handQuietAt(ck + T / 2, c.lon)) {
+          if (handQuietAt(ck, c.lon)) quietCentred++;
+          else dayCentred++;
+        }
+      }
+      expect([q > 0, d > 0]).toEqual([true, true]); // CONTROL: every board has both
+    }
+    // CONTROL: passes that cross 21:00 or 08:00 exist with the centre on either side, so the whole-pass rule is exercised.
+    expect([dayCentred > 0, quietCentred > 0]).toEqual([true, true]);
+  }, SLOW);
+
+  it("N02 the planted night hour: at 00:00-06:00 by the sun no pass alerts, and none comes nearer than 0.9 r", async () => {
+    let night = 0;
+    let nightAlerts = 0;
+    for (const c of COMBOS) {
+      await breathe();
+      const plan = passPlan(c.lat, c.lon, c.r) as Plan;
+      const dayAlerts = [0, 0];
+      for (const k of centresInWindow(plan, c.lon)) {
+        const ck = passCentre(plan, k);
+        const local = ck + Math.round(c.lon * 240) - WIN_LO; // seconds since 24 Dec 00:00 by the sun
+        const day = Math.floor(local / 86400);
+        const sod = local - day * 86400;
+        const row = sleigh(c.lat, c.lon, c.r, ck);
+        if (sod < 6 * 3600) {
+          night++;
+          expect(row).not.toBeNull();
+          if ((row as SleighRow).alert) nightAlerts++;
+          expect(flatKm(row as SleighRow, c.lat, c.lon, DEV_KM_PER_DEG)).toBeGreaterThanOrEqual(NIGHT_DEV * handPlan(c.r).rKm - 0.001);
+        } else if (sod >= 10 * 3600 && sod < 16 * 3600 && row?.alert) dayAlerts[day] = (dayAlerts[day] as number) + 1;
+      }
+      expect(dayAlerts.map((n) => n >= 1)).toEqual([true, true]); // CONTROL: the same board alerts by day, both days
+    }
+    expect(nightAlerts).toBe(0);
+    expect(night).toBeGreaterThan(COMBOS.length * 24);
+  }, SLOW);
+
+  // H's sleigh() (6f24a1b3), copied here on the module's own plan, centre and hex, with the module's own arithmetic.
+  const RAD = Math.PI / 180;
+  function hSleigh(lat: number, lon: number, rReq: number, tEff: number): Omit<SleighRow, "quiet"> | null {
+    if (!(tEff >= SANTA.ENV_LO && tEff < SANTA.ENV_HI)) return null;
+    const local = tEff + Math.round(lon * 240);
+    if (!(local >= SANTA.WIN_LO && local < SANTA.WIN_HI)) return null;
+    const plan = passPlan(lat, lon, rReq);
+    if (!plan) return null;
+    const k = Math.round((tEff - SANTA.WIN_LO - plan.phaseS) / plan.periodS) + 0;
+    const d: 0 | 1 = ((k % 2) + 2) % 2 === 0 ? 0 : 1;
+    const alert = ((k % 4) + 4) % 4 === 0;
+    const offKm = clamp(plan.rKm / 2, 6.5, 20);
+    const x = alert ? 0 : d === 0 ? offKm : -offKm;
+    const s = (tEff - passCentre(plan, k)) * plan.vKmps;
+    const y = d === 0 ? -s : s;
+    if (x * x + y * y > plan.rKm * plan.rKm) return null;
+    return {
+      hex: hexFor(plan.stop, d),
+      lat: lat + y / KM_PER_DEG,
+      lon: wrap(lon + x / (KM_PER_DEG * Math.cos(lat * RAD))),
+      gsKt: Math.round(plan.vKmps / KT),
+      trackDeg: d === 0 ? 180 : 0,
+      k,
+      d,
+      alert,
+    };
+  }
+
+  it("N03 the day is H's, byte for byte: every day pass, 5 samples, on every 7th grid board", async () => {
+    let compared = 0;
+    let boards = 0;
+    for (const c of COMBOS.filter((_, i) => i % 7 === 0)) {
+      await breathe();
+      boards++;
+      const plan = passPlan(c.lat, c.lon, c.r) as Plan;
+      const T = handPlan(c.r).T;
+      for (const k of centresInWindow(plan, c.lon)) {
+        if (handQuiet(plan, k, c.r, c.lon)) continue;
+        const ck = passCentre(plan, k);
+        for (const f of [-1, -0.5, 0, 0.5, 1]) {
+          const t = Math.round(ck + (f * T) / 2);
+          const h = hSleigh(c.lat, c.lon, c.r, t);
+          expect(sleigh(c.lat, c.lon, c.r, t)).toEqual(h === null ? null : { ...h, quiet: false });
+          compared++;
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(boards * 200);
+  }, SLOW);
+
+  it("N04 the hour is the board's own: one instant is night at LA and day in Paris, and later the other way round", () => {
+    const quietNear = (lat: number, lon: number, tUtc: number) => {
+      const plan = passPlan(lat, lon, 40) as Plan;
+      const k = Math.round((tUtc - WIN_LO - plan.phaseS) / plan.periodS);
+      return (sleigh(lat, lon, 40, passCentre(plan, k)) as SleighRow).quiet;
+    };
+    const t1 = Date.UTC(2026, 11, 24, 13, 0, 0) / 1000; // LA 05:07 by the sun, Paris 13:09
+    const t2 = Date.UTC(2026, 11, 25, 1, 0, 0) / 1000; // LA 17:07, Paris 01:09
+    expect([quietNear(34.05, -118.24, t1), quietNear(48.86, 2.35, t1)]).toEqual([true, false]);
+    expect([quietNear(34.05, -118.24, t2), quietNear(48.86, 2.35, t2)]).toEqual([false, true]);
+  });
+
+  it("N05 Tuesday's staging board, read here first: two quiet passes at 72 km, then the run-through and his sitting as built", () => {
+    const OFF = 777600; // staging's offset (correction 13)
+    const [lat, lon, r] = [33.94, -118.4, 80]; // the board's question: the airport it is set to, 2 decimals
+    const z = (h: number, m: number) => Date.UTC(2026, 11, 15, h, m, 0) / 1000;
+    const dev = (row: SleighRow) => flatKm(row, lat, lon, DEV_KM_PER_DEG);
+    for (const c of [z(13, 6), z(13, 26)]) {
+      const row = sleigh(lat, lon, r, c, OFF) as SleighRow;
+      expect([row.quiet, row.alert]).toEqual([true, false]);
+      expect(Math.abs(dev(row) - 71.8737)).toBeLessThanOrEqual(0.001);
+      for (const s of [-150, 150]) expect(sleigh(lat, lon, r, c + s, OFF)).not.toBeNull();
+      for (const s of [-151, 151]) expect(sleigh(lat, lon, r, c + s, OFF)).toBeNull();
+    }
+    const run = sleigh(lat, lon, r, z(16, 46), OFF) as SleighRow;
+    expect([run.quiet, run.alert]).toEqual([false, false]);
+    expect(Math.abs(dev(run) - 19.965)).toBeLessThanOrEqual(0.001);
+    const sitting = sleigh(lat, lon, r, z(18, 46), OFF) as SleighRow;
+    expect([sitting.quiet, sitting.alert]).toEqual([false, true]);
+    expect(dev(sitting)).toBeLessThan(0.01);
+  });
+
+  it("N06 a pass that touches the quiet hours is quiet for its whole length: one route, no alert", async () => {
+    let straddlers = 0;
+    let dayCentred = 0;
+    let rows = 0;
+    for (const c of COMBOS.filter((_, i) => i % 7 === 0)) {
+      await breathe();
+      const plan = passPlan(c.lat, c.lon, c.r) as Plan;
+      const h = handPlan(c.r);
+      for (const k of centresInWindow(plan, c.lon)) {
+        const ck = passCentre(plan, k);
+        if (handQuietAt(ck - h.T / 2, c.lon) === handQuietAt(ck + h.T / 2, c.lon)) continue;
+        straddlers++;
+        if (!handQuietAt(ck, c.lon)) dayCentred++;
+        for (let f = -1; f <= 1.0001; f += 0.25) {
+          const row = sleigh(c.lat, c.lon, c.r, Math.round(ck + (f * h.T) / 2));
+          if (!row) continue;
+          rows++;
+          expect([row.quiet, row.alert]).toEqual([true, false]);
+          const dx = wrap(row.lon - c.lon) * KM_PER_DEG * Math.cos((c.lat * Math.PI) / 180);
+          expect(Math.abs(Math.abs(dx) - NIGHT_X * h.rKm)).toBeLessThanOrEqual(0.001);
+        }
+      }
+    }
+    expect([straddlers > 100, dayCentred > 0, rows > straddlers]).toEqual([true, true, true]); // CONTROLS
   }, SLOW);
 });

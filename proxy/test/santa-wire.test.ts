@@ -69,12 +69,18 @@ const offsetTo = (tEff: number, tNow: number) => String(tEff - tNow);
 const nowS = () => Math.floor(Date.now() / 1000);
 /** The override that puts a request two weeks before his window, whatever the day. */
 const outside = () => ({ SANTA_CLOCK_OFFSET_S: offsetTo(BEFORE, nowS()) });
+/** The first alert pass by DAY (correction 17): k mod 4 = 0, and both ends of its span in 08:00-21:00 by the sun. */
 function firstAlertCentre(lat: number, lon: number, r: number): number {
   const plan = passPlan(lat, lon, r) as Plan;
+  const quietAt = (t: number) => {
+    const s = (((t + Math.round(lon * 240)) % 86400) + 86400) % 86400;
+    return s >= 75600 || s < 28800;
+  };
   for (let k = 0; ; k++) {
     const t = passCentre(plan, k);
     const local = t + Math.round(lon * 240);
-    if (k % 4 === 0 && local >= 1798070400 && t >= ENV_LO) return t;
+    const day = !quietAt(t - plan.tPassS / 2) && !quietAt(t + plan.tPassS / 2);
+    if (k % 4 === 0 && day && local >= 1798070400 && t >= ENV_LO) return t;
   }
 }
 async function blips(lat: string, lon: string, r: number, limit: number, overrides: Record<string, unknown> = {}) {
@@ -112,13 +118,15 @@ describe("Santa on the wire (registration section 7)", () => {
     expect(text).toBe(JSON.stringify({ v: 1, t: Math.floor(nowMs / 1000), n: 1, a: [row] }));
   });
 
-  it("W02 one SANTA row at the hand-computed alert pass (47.40, 8.55, r 40: MXP, k 72)", async () => {
+  it("W02 one SANTA row at the hand-computed alert pass (47.40, 8.55, r 40: MXP, k 28)", async () => {
     __resetSantaForTests();
     // By hand from section 2, not from the module: stop 183 (MXP) is the nearest with a lower latitude; v = 450 kt,
-    // T = 345.6 s, P = 1200, phase = 183 * 420 mod 1200 = 60, c_72 = 1798070400 + 60 + 72 * 1200 = 1798156860.
+    // T = 345.6 s, P = 1200, phase = 183 * 420 mod 1200 = 60, c_28 = 1798070400 + 60 + 28 * 1200 = 1798104060.
+    // 09:55:12 by the sun at 8.55 E, a day pass by the board's hour and by UTC's alike (correction 17's note: k 72 is
+    // now a quiet pass, and k 24 starts at 07:58Z).
     const nowMs = Date.now();
     fetchMock.get(LOL).intercept({ path: "/v2/lat/47.40/lon/8.55/dist/24" }).reply(200, pointBody([makeAc()], nowMs));
-    const { text } = await blips("47.40", "8.55", 40, 40, { SANTA_CLOCK_OFFSET_S: offsetTo(1798156860, Math.floor(nowMs / 1000)) });
+    const { text } = await blips("47.40", "8.55", 40, 40, { SANTA_CLOCK_OFFSET_S: offsetTo(1798104060, Math.floor(nowMs / 1000)) });
     const body = JSON.parse(text);
     expect(body.n).toBe(2);
     expect(santaRows(body)).toEqual([["b1216e", "SANTA", 474000, 85500, 2500, 450, 180, 0, 0, 0]]);

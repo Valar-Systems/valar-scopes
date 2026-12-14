@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Santa's sabotage drivers X1-X12, X14-X16 and Y1-Y4 (registration section 7 with corrections 1, 2, 5, 8, 13 and 14:
+// Santa's sabotage drivers X1-X12, X14-X16, Y1-Y4 and Z1-Z5 (registration section 7 with corrections 1, 2, 5, 8, 13, 14 and 17:
 // _handoffs/map-server/santa/santa-registration-20261207.md). X13 is not used. Each plant must turn EXACTLY its
 // frozen red set red, and nothing else.
 //
@@ -15,7 +15,7 @@
 //
 // Verdicts per plant: AS PREDICTED (red set equals the frozen one) | OUTSIDE (a different set: stop and report the
 // driver; never adjust the prediction) | VOID (a case unread, a file not loaded, or the plant could not be applied).
-// C0/C1: all 41 green, else the run is VOID. C1 also proves every touched file is back to its starting bytes.
+// C0/C1: all 47 green, else the run is VOID. C1 also proves every touched file is back to its starting bytes.
 //
 // Results are written to <out>/results.jsonl as they arrive (first), then the summary; exit status via process.exitCode.
 import { createHash } from "node:crypto";
@@ -30,6 +30,7 @@ const TSX = join(PROXY, "node_modules", "tsx", "dist", "cli.mjs");
 const TESTS = ["test/santa-sleigh.test.ts", "test/santa-wire.test.ts", "test/santa-picture.test.ts"];
 const ALL = [
   ...Array.from({ length: 18 }, (_, i) => `S${String(i + 1).padStart(2, "0")}`),
+  ...Array.from({ length: 6 }, (_, i) => `N${String(i + 1).padStart(2, "0")}`),
   ...Array.from({ length: 17 }, (_, i) => `W${String(i + 1).padStart(2, "0")}`),
   ...Array.from({ length: 6 }, (_, i) => `P${String(i).padStart(2, "0")}`),
 ];
@@ -55,11 +56,13 @@ const PLANTS = {
     edits: [["\n[env.production.vars]\n", '\n[env.production.vars]\nSANTA_CLOCK_OFFSET_S = "0"\n']] },
   X9: { file: "src/screen/answer.ts", red: ["W13"], why: "import src/santa/ from src/screen/answer.ts",
     edits: [['import type { Outcome } from "./metrics";\n', 'import type { Outcome } from "./metrics";\nimport "../santa/santa"; // X9 plant\n']] },
-  X10: { file: "src/santa/santa.ts", red: ["S07", "W02"], why: "P = 1199 s instead of 1200",
+  // Correction 17: N05 too -- it types Tuesday's staging instants, and P 1199 moves them.
+  X10: { file: "src/santa/santa.ts", red: ["S07", "W02", "N05"], why: "P = 1199 s instead of 1200",
     edits: [["const periodS = tPassS <= 900 ? 1200 : 1800;", "const periodS = tPassS <= 900 ? 1199 : 1800;"]] },
   // Correction 5: S17 too -- with no offset pass nothing crosses the antimeridian, so its exercise check cannot be met.
-  X11: { file: "src/santa/santa.ts", red: ["S13", "S17"], why: "every pass is an alert pass",
-    edits: [["const alert = ((k % 4) + 4) % 4 === 0;", "const alert = true;"]] },
+  // Correction 17: the anchor is the quiet-aware line, and the night tests see it too.
+  X11: { file: "src/santa/santa.ts", red: ["S13", "S17", "N02", "N03", "N05", "N06"], why: "every pass is an alert pass",
+    edits: [["const alert = !quiet && ((k % 4) + 4) % 4 === 0;", "const alert = true;"]] },
   X12: { file: "src/enrich.ts", red: ["W13", "W15"], why: "enrich.ts reaches for santaEnrich itself when its caller passes nothing",
     edits: [['import { errorResponse, intEnv, jsonResponse } from "./util";\n', 'import { errorResponse, intEnv, jsonResponse } from "./util";\nimport { santaEnrich } from "./santa/santa"; // X12 plant\n'],
       ["const first = answerFirst ? await answerFirst(env, hex, cs, meta, request) : null;", "const first = await (answerFirst ?? santaEnrich)(env, hex, cs, meta, request);"]] },
@@ -70,6 +73,17 @@ const PLANTS = {
     edits: [["    parsed.n = parsed.a.length;\n", "    parsed.n = parsed.a.length;\n    parsed.t = Math.floor(Date.now() / 1000);\n"]] },
   X16: { file: "test/santa-sleigh.test.ts", red: ["S13"], why: "S13's reader looks for the bare word and keeps the comments",
     edits: [['const MOVED = "CentreDistanceKm(tracked)";', 'const MOVED = "CentreDistanceKm";'], ["  return stripComments(rest.slice(0, end));\n", "  return rest.slice(0, end);\n"]] },
+  // Correction 17, quiet nights.
+  Z1: { file: "src/santa/santa.ts", red: ["S13", "N01", "N02", "N04", "N05", "N06"], why: "no quiet hours",
+    edits: [["const quiet = quietPass(plan, k, lon);", "const quiet = false;"]] },
+  Z2: { file: "src/santa/santa.ts", red: ["S13", "S15", "N01", "N02", "N03", "N04", "N05", "N06"], why: "the hour from UTC, not the board's longitude",
+    edits: [["const s = (((tEff + Math.round(lon * 240)) % 86400) + 86400) % 86400;", "const s = ((tEff % 86400) + 86400) % 86400;"]] },
+  Z3: { file: "src/santa/santa.ts", red: ["S13", "N01", "N06"], why: "the centre decides, not the whole pass",
+    edits: [["return quietAt(c - plan.tPassS / 2, lon) || quietAt(c + plan.tPassS / 2, lon);", "return quietAt(c, lon);"]] },
+  Z4: { file: "src/santa/santa.ts", red: ["S13", "N02", "N05", "N06"], why: "a quiet pass placed like a day pass",
+    edits: [["const offKm = quiet ? SANTA.NIGHT_X * plan.rKm : clamp(plan.rKm / 2, 6.5, 20);", "const offKm = clamp(plan.rKm / 2, 6.5, 20);"]] },
+  Z5: { file: "src/santa/santa.ts", red: ["S13", "N01", "N06"], why: "the owner's hours with no margin, 22:00/07:00",
+    edits: [["  QLO: 75600, // 21:00", "  QLO: 79200, // 21:00"], ["  QHI: 28800, // 08:00", "  QHI: 25200, // 08:00"]] },
   Y1: { swap: ["santa-picture/240.jpg", "santa-picture/412.jpg"], red: ["P00", "P01", "P02"], why: "two sizes trade places on disk after the embed",
     embedSays: "240.jpg is 412x412, not 240x240" },
   Y2: { file: "src/santa/santa.ts", red: ["P01", "P02"], why: "every board gets the rectangle",
