@@ -1,6 +1,7 @@
 """The settings page's "not stored" answer: its sabotages (include/CheckedPrefs.h). Each plants ONE break into a copy of
-include/CheckedPrefs.h, src/ConfigurationWebServer.cpp or src/AircraftManager.cpp and requires the checks to turn red in exactly the cases named,
-no fewer and no more. The tree itself is never touched. Every row's cases were written down before the code.
+include/CheckedPrefs.h, src/ConfigurationWebServer.cpp, src/AircraftManager.cpp or src/ConfigMigration.cpp and requires
+the checks to turn red in exactly the cases named, no fewer and no more. The tree itself is never touched. Every row's
+cases were written down before the code (X18-X35 and the P rows: REG_LOCATION_PAIR, 2026-12-14).
 
     python -I sabotage_checked_prefs.py [<repo-root> <c++ compiler>]   exit 0 every sabotage as predicted, 1 otherwise, 2 rig
 
@@ -27,6 +28,7 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 HEADER = os.path.join("include", "CheckedPrefs.h")
 SOURCE = os.path.join("src", "ConfigurationWebServer.cpp")
 MANAGER = os.path.join("src", "AircraftManager.cpp")
+MIGRATION = os.path.join("src", "ConfigMigration.cpp")
 COUNT = "        ++tally_.refused;\n"
 STORES = ("        esp_err_t err = _started ? nvs_set_str(_handle, key, value.c_str()) : ESP_ERR_NVS_INVALID_HANDLE;\n"
           "        if (err == ESP_OK) err = nvs_commit(_handle);\n        return Note(key, err);\n")
@@ -36,8 +38,32 @@ SAVE_PREFS = '        checkedprefs::CheckedPrefs prefs;   // counts every write 
 SAVE_SAYS = ("            if (checkedprefs::Refusal(prefs.Writes(), why, sizeof why)) {\n"
              '                request->send(checkedprefs::REFUSED_STATUS, "text/plain", why);\n')
 KEY_SAYS = '        if (checkedprefs::RefusalOf(prefs.Writes(), "key", why, sizeof why)) {\n'
-LOC_PREFS = "        checkedprefs::CheckedPrefs prefs;\n        prefs.begin(\"config\", false);\n        if (prefs.putString(\"latitude\""
-LOC_SAYS = '        if (checkedprefs::RefusalOf(prefs.Writes(), "location", why, sizeof why)) {\n'
+LOC_PREFS = "        checkedprefs::CheckedPrefs prefs;\n        prefs.begin(\"config\", false);\n        // As a pair:"
+LOC_SAYS = '        if (checkedprefs::RefusalOfPair(prefs.Writes(), "location", why, sizeof why)) {\n'
+# The pair (putPair, RefusalOfPair, Refusal's note) and its callers.
+PUT_BACK = "        Pair got = Pair::Kept;\n        if (!Quiet(k1, had ? &old : nullptr)) {\n"
+MAKE_ROOM = ("            if (!had || !Quiet(k1, nullptr)) got = Pair::Mixed;   // the new first value could not be removed\n"
+             "            else if (!Quiet(k1, &old)) got = Pair::Cleared;       // removed, and the old one would not go back\n")
+BACK_COUNT = "        if (got != Pair::Mixed) tally_.refused += 1;   // the first's new value is not in the store after all\n"
+FIRST_REFUSED = ("            tally_.tried += 1;   // the second is not tried, and its new value is not in the store either\n"
+                 "            tally_.refused += 1;\n"
+                 '            Serial.printf("[POST] NOT stored: %s (not tried: %s was refused)\\n", k2, k1);\n')
+KEPT_IF = "    else if (t.kept)\n"
+T_MIXED = '        snprintf(out, n, "NOT SAVED: %sOnly the latitude was stored, so the %s is now wrong. Set the %s again.", room, what, what);\n'
+T_CLEARED = ('        snprintf(out, n, "NOT SAVED: %sThe %s could not be stored, and the old one could not be put back. Set the %s '
+             'again.", room, what, what);\n')
+T_KEPT = '        snprintf(out, n, "NOT SAVED: %sThe %s could not be stored. The old %s is kept.", room, what, what);\n'
+NOTE = "    if (t.cleared + t.mixed > 0) {"
+MIXED_LOG = '            Serial.printf("[POST] MIXED: %s new, %s old\\n", k1, k2);\n'
+LOC_PAIR = '        prefs.putPair("latitude", &sLa, "longitude", &sLo);\n'
+AS_IT_WAS = "        if (had && old == v1->c_str()) {"
+AS_IT_WAS_KEPT = "            tally_.kept += 1;\n"
+AS_STORED = '            if (_started && isKey(k2) && getString(k2, "") == v2->c_str()) return Pair::Unchanged;\n'
+SEISMIC_PAIR = '        TrySaveParam("se-base-url");\n        TrySaveCoordPair("latitude", "longitude");\n'
+READ_WRITE = "            out = CoordParse::Format(v);\n"
+PROFILE = 'TrySaveParam("loc0-name"); TrySaveCoordPair("loc0-lat", "loc0-lon");'
+REWRITE = "            if (f != raw) { prefs.putString(ck.key, f); ++rewritten; }\n"
+BOOT = "    hasLocation = latStr.length() > 0 && lonStr.length() > 0;\n"
 OVERRIDE = '        if (keyStored) prefs.remove("cloud-key");\n'
 ABSENT_READ = '    const String value = prefs.isKey(key) ? prefs.getString(key, "") : String();\n'
 OWN_KEY = '        cloudKey = configServer.GetStoredString("cloud-key-fac");\n'
@@ -45,10 +71,12 @@ SPEED = "            if (stored && dispspeed::Reboots(d)) {\n"
 
 # (label, file, old, new, the cases that must go red: test rows for the header, W rows for the source)
 PLANTS = [
-    ("X1 refused writes are not counted", HEADER, COUNT, "", {"S3", "S4", "S5", "S6", "S7", "S8"}),
+    ("X1 refused writes are not counted", HEADER, COUNT, "",
+     {"S3", "S4", "S5", "S6", "S7", "S8", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10", "P11"}),
     ("X2 an empty value counts as refused (the core's own rule)", HEADER, STORES,
      STORES.replace("        return Note(key, err);\n",
-                    "        if (err == ESP_OK && value.length() == 0) err = ESP_FAIL;\n        return Note(key, err);\n"), {"S2"}),
+                    "        if (err == ESP_OK && value.length() == 0) err = ESP_FAIL;\n        return Note(key, err);\n"),
+     {"S2", "P8"}),
     ("X3 the memory is always blamed", HEADER, WHY, '    const char* why = "memory full. ";', {"S5", "S6"}),
     ("X4 a store that cannot be opened counts nothing", HEADER, STORES, "        if (!_started) return false;\n" + STORES, {"S6"}),
     ("X5 a key that was never there counts as a failed removal", HEADER, ABSENT, "        if (err == ESP_OK)", {"S7"}),
@@ -69,16 +97,50 @@ PLANTS = [
     ("X16 an empty override no longer means the device's own key", MANAGER, OWN_KEY, "", {"W7"}),
     ("X17 a third reader asks whether the override exists", MANAGER, OWN_KEY,
      '        if (configServer.prefs.isKey("cloud-key")) return;\n' + OWN_KEY, {"W7"}),
+    # The pair (REG_LOCATION_PAIR): the header's, against the P rows.
+    ("X18 no put-back at all: a refused second value leaves the pair mixed", HEADER, PUT_BACK,
+     "        Pair got = Pair::Mixed;\n        if (false) {\n", {"P3", "P4", "P5", "P6", "P9"}),
+    ("X19 no room made: a refused plain put-back leaves the pair mixed", HEADER, MAKE_ROOM,
+     "            got = Pair::Mixed;\n", {"P4", "P6"}),
+    ("X20 a put-back first value still counts as stored", HEADER, BACK_COUNT, "", {"P3", "P4", "P5", "P6", "P9"}),
+    ("X21 the second value is still tried after the first was refused", HEADER, FIRST_REFUSED,
+     "            putString(k2, *v2);\n", {"P2"}),
+    ("X22 a kept location is answered with the not-stored text", HEADER, KEPT_IF, "    else if (false)\n", {"P3", "P4", "P5", "P10"}),
+    ("X23 a mixed location is answered with the kept text", HEADER, T_MIXED, T_KEPT, {"P7"}),
+    ("X24 /save's answer without the note", HEADER, NOTE, "    if (false) {", {"P9"}),
+    ("X25 the MIXED log line carries the latitude's value", HEADER, MIXED_LOG,
+     '            Serial.printf("[POST] MIXED: %s new (%s), %s old\\n", k1, v1->c_str(), k2);\n', {"P7"}),
+    ("X26 a cleared location is answered with the kept text", HEADER, T_CLEARED, T_KEPT, {"P6"}),
+    ("X33 the count put back: a first value saved as it was counts as refused", HEADER, AS_IT_WAS_KEPT,
+     AS_IT_WAS_KEPT + "            tally_.refused += 1;\n", {"P10"}),
+    ("X34 the put-back back: a first value saved as it was is put back and counted", HEADER, AS_IT_WAS,
+     "        if (false) {", {"P10"}),
+    ("X35 the unconditional count back: a second value as stored counts as refused", HEADER, AS_STORED, "", {"P11"}),
+    # ...and its callers, against the W rows.
+    ("X27 /location writes the latitude with putString again (the old shape)", SOURCE, LOC_PAIR,
+     '        if (prefs.putString("latitude", sLa)) prefs.putString("longitude", sLo);\n', {"W6", "W8"}),
+    ("X28 one edition's /save writes its location box by box", SOURCE, SEISMIC_PAIR,
+     '        TrySaveParam("se-base-url");\n'
+     '        if (request->hasParam("latitude", true)) prefs.putString("latitude", request->getParam("latitude", true)->value());\n'
+     '        if (request->hasParam("longitude", true)) prefs.putString("longitude", request->getParam("longitude", true)->value());\n',
+     {"W8"}),
+    ("X29 ReadCoord writes what it read", SOURCE, READ_WRITE, READ_WRITE + "            prefs.putString(paramName, out);\n", {"W8"}),
+    ("X30 a saved location through TrySaveParam", SOURCE, PROFILE,
+     'TrySaveParam("loc0-name"); TrySaveParam("loc0-lat"); TrySaveParam("loc0-lon");', {"W8"}),
+    ("X31 a second write in the migration's coordinate loop", MIGRATION, REWRITE,
+     "            if (f != raw) { prefs.remove(ck.key); prefs.putString(ck.key, f); ++rewritten; }\n", {"W8"}),
+    ("X32 the boot needs only the latitude", MANAGER, BOOT, "    hasLocation = latStr.length() > 0;\n", {"W9"}),
 ]
 
 TEST = "test_checked_prefs"
-CHECKS = 22
+CHECKS = 68
 WIRED = os.path.join("test", "host", "check_saved_wired.py")
-ALSO_READ = [SOURCE, MANAGER, os.path.join("src", "AircraftInfoFields.cpp"), os.path.join("include", "DispSpeed.h")]
+ALSO_READ = [SOURCE, MANAGER, MIGRATION, os.path.join("src", "AircraftInfoFields.cpp"), os.path.join("include", "DispSpeed.h"),
+             os.path.join("include", "ConfigMigration.h")]
 
 
 def red(output):
-    return ({m.group(1) for m in re.finditer(r"^FAIL  (S\d)\s", output, re.M)}
+    return ({m.group(1) for m in re.finditer(r"^FAIL  ([SP]\d+)[a-z]?\s", output, re.M)}
             | {m.group(1) for m in re.finditer(r"^(W\d) .*: False$", output, re.M)})
 
 
