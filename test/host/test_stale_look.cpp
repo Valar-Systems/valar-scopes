@@ -71,8 +71,8 @@ struct FakeCanvas {
     int textWidth(const char* s) const { return 6 * size * (int)std::strlen(s); }
 };
 
-// The ladder's thresholds, TRANSCRIBED from AircraftManager.cpp's CurrentStaleStage (AGING_MS 75000; NODATA_MS =
-// TrackedAircraft::MAX_DR_SECONDS 600 s); check_stale_look_wired.py pins both in the source, so a change there fails
+// The ladder's thresholds, TRANSCRIBED from AircraftManager.h's STALE_AGING_MS (75000) and CurrentStaleStage's NODATA_MS
+// (TrackedAircraft::MAX_DR_SECONDS, 600 s); check_stale_look_wired.py pins both in the source, so a change there fails
 // there. The age is DataAgeMs(), an unsigned long of ms: 32 bits on the device, so its maximum is 4,294,967 s (49 d).
 static const unsigned long AGING_S = 75, NODATA_S = 600;
 static const unsigned long MAX_AGE_S = 0xFFFFFFFFUL / 1000UL;

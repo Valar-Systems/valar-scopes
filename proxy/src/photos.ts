@@ -91,6 +91,8 @@ const MODEL_PANEL: Record<string, number> = {
   "s3-128": 240,
   "s3-146": 412,
   "s3-21": 480,
+  // The 4-inch (720x720) draws the 1.28" UI at 3x, so its square is the 240 one (the owner's ruling, 2026-12-02).
+  "p4-40": 240,
 };
 
 /**

@@ -30,6 +30,7 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 
 HEADER = os.path.join("include", "StaleLook.h")
 SOURCE = os.path.join("src", "AircraftManager.cpp")
+MANAGER = os.path.join("src", "AircraftManager.h")
 TRACKED = os.path.join("src", "models", "TrackedAircraft.h")
 STEADY = "    if (sweepHidden) return kSteady;\n"
 LIVE = "    return paintFade ? paintB : 1.0f;\n"
@@ -52,7 +53,8 @@ STALE_WIDEST = '        case Family::Stale:  return "STALE DATA";\n'
 DAYS = "constexpr unsigned long kDaysFromS = 100UL * 3600UL;\n"
 FED = "stalelook::BannerBox((int)c.textWidth(stalelook::Widest(family, buf)), (int)c.fontHeight(), STALE_PAD_X,"
 CENTRED = "    backbuffer.drawString(buf, b.x + (b.w - (int)backbuffer.textWidth(buf)) / 2, b.y + STALE_PAD_Y);\n"
-AGING = "    constexpr unsigned long AGING_MS = 75000UL;\n"
+AGING = "    constexpr unsigned long AGING_MS = STALE_AGING_MS;\n"
+AGING_AT = "    static constexpr unsigned long STALE_AGING_MS = 75000UL;\n"
 JUMPRULE = "    return (long)(fixMs - before.atMs) > 0;\n"
 JUMPGATE = "    if (!before.on || after.on) return false;\n"
 SNAP = "            if (stalelook::JumpOnRelease(holdBefore, TrackedAircraft::skyHold, t.lastSeen)) t.blendAlpha = 1.0f;\n"
@@ -76,6 +78,7 @@ ABSENT = "    return endsHold || sinceSeenMs > graceMs;\n"
 RUNS_ON = "        if (nothingNew) dataLagAtMergeMs = ageMs;\n        else            mergedEpoch = res->dataEpoch;\n"
 SKIPS = "        if (nothingNew) {\n            delete res;\n            return;\n        }\n"
 FORGETS = "    mergedEpoch = 0;\n"
+OTHER_PLACE = "    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);\n"
 ENDS = "        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();\n"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
@@ -124,7 +127,10 @@ PLANTS = [
      [(FED, "stalelook::BannerBox((int)c.textWidth(buf), (int)c.fontHeight(), STALE_PAD_X,")], "wired", {"W11"}),
     ("S-LEFT the line drawn at the box's left pad", SOURCE,
      [(CENTRED, "    backbuffer.drawString(buf, b.x + STALE_PAD_X, b.y + STALE_PAD_Y);\n")], "wired", {"W11"}),
-    ("S-PIN a threshold N1 does not enumerate", SOURCE,
+    # S-PIN plants the header and S-LADLIT the ladder: the number has two places now (REG_GHOSTS, amendment A2).
+    ("S-PIN a threshold N1 does not enumerate", MANAGER,
+     [(AGING_AT, "    static constexpr unsigned long STALE_AGING_MS = 60000UL;\n")], "wired", {"W12"}),
+    ("S-LADLIT a second threshold typed into the ladder", SOURCE,
      [(AGING, "    constexpr unsigned long AGING_MS = 60000UL;\n")], "wired", {"W12"}),
     # THE JUMP (REG-OPT1 C5; the R table and W13).
     ("S-NOJUMP the release never jumps", HEADER, [(JUMPRULE, "    (void)fixMs; return false;\n")],
@@ -173,6 +179,7 @@ PLANTS = [
     ("S-AGESTEP the age restarts at a repeated tile", SOURCE,
      [(RUNS_ON, "        mergedEpoch = res->dataEpoch;\n")], "wired", {"W15"}),
     ("S-KEEPT a settings save keeps the old tile's time", SOURCE, [(FORGETS, "")], "wired", {"W15"}),
+    ("S-OLDPLACE an answer from the old place keeps the mark", SOURCE, [(OTHER_PLACE, "")], "wired", {"W15"}),
     ("S-NOEND the prune never sees the hold end", SOURCE, [(ENDS, "        const bool endsHold = false;\n")], "wired",
      {"W16"}),
 ]
@@ -180,7 +187,7 @@ PLANTS = [
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
 TEST_COUNT = 48
-WIRED_READS = (SOURCE, TRACKED, HEADER)
+WIRED_READS = (SOURCE, MANAGER, TRACKED, HEADER)
 
 
 def deps(rel, seen=None):
