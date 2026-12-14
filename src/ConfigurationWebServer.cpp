@@ -1082,7 +1082,7 @@ R"(
 
                 <details class="auto">
                     <summary>Spotting logbook <input name="logbook" type="checkbox" %LOGBOOK%></summary>
-                    <span class="hint">A lifelist of every aircraft type, airline, country and route airport seen overhead, on the Stats screen. Unclaimed ones show a gold &ldquo;NEW&rdquo; &mdash; tap to claim. Adds a little network traffic. Download: <a href="/logbook.json?download=1" target="_blank" rel="noopener">logbook.json</a>.</span>
+                    <span class="hint">A lifelist of every aircraft type, airline, country and route airport seen overhead, on the Stats screen. A gold NEW marks the three nearest aircraft whose type you haven&rsquo;t claimed. Tap to claim. Adds a little network traffic. Download: <a href="/logbook.json?download=1" target="_blank" rel="noopener">logbook.json</a>.</span>
                 </details>
 
                 <details class="auto">

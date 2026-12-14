@@ -9,6 +9,7 @@
 #include "FollowLabel.h"
 #include "DiscGeometry.h"
 #include "BadgePlace.h"        // a radar badge near the edge goes to its aircraft's inner side (REG-BADGE-128)
+#include "NewFlags.h"          // the gold NEW: only the three nearest that qualify
 #include "ChromeBox.h"         // the clock's and the page dots' rects: drawn from here, kept out of by the badges
 #include "DisplayUnits.h"
 #include "RouteLabel.h"
@@ -618,8 +619,10 @@ struct EnrichRequest {
     // return leg draws its card backwards. See routeCacheKey() in enrich.ts.
     float  acTrack = 0.0f;
     bool   hasTrack = false;
-    // Ntfy: the alert content, POSTed off-loop with the usual ntfy headers.
+    // Ntfy: the alert content, POSTed off-loop with the usual ntfy headers. The kind
+    // is what serial names; the title can be the followed flight and is never printed.
     String ntfyTitle, ntfyTags, ntfyBody;
+    ntfypost::Kind ntfyKind = ntfypost::Kind::COUNT;
     // Leaderboard: the JSON submission body, POSTed to cloudBase + /api/v1/blipscope/leaderboard.
     String lbBody;
 };
@@ -888,8 +891,9 @@ EnrichResult* postNtfy(HttpRequestManager& http, const EnrichRequest& req)
         req.url, req.ntfyBody,
         { { "Title", req.ntfyTitle }, { "Tags", req.ntfyTags } });
     res->definitive = result.success;
-    Serial.printf("[ntfy] %s -> %s\n", req.ntfyTitle.c_str(),
-                  result.success ? "sent" : result.errorMessage.c_str());
+    char line[80];
+    ntfypost::LogLine(req.ntfyKind, result.statusCode, line, sizeof(line));
+    Serial.println(line);
     return res;
 }
 
@@ -4851,19 +4855,24 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     // ResetFlight), and unlike the strip it draws nothing once the session
     // ends.
 
+    // 1 deg of longitude is 111 km * cos(lat), so the longitude delta must be
+    // scaled by cos(lat) before ranking -- otherwise a plane due east ranks
+    // farther than a nearer one due north (matches IsOverhead/DrawDetailCard).
+    // ONE distance for NEAR and for NEW, so the two can never disagree about who is nearest.
+    const float clat = cosf(radians((float)lat));
+    auto centreD2 = [&](const TrackedAircraft& t) {
+        auto [la, lo] = t.GetDisplayPosition();
+        const float dLat = la - (float)lat, dLon = (lo - (float)lon) * clat;
+        return dLat * dLat + dLon * dLon;
+    };
+
     // identify the "of interest" contacts to ring: nearest, highest, fastest
     String nearestIcao, highestIcao, fastestIcao;
     if (displayHighlight) {
-        // 1 deg of longitude is 111 km * cos(lat), so the longitude delta must be
-        // scaled by cos(lat) before ranking -- otherwise a plane due east ranks
-        // farther than a nearer one due north (matches IsOverhead/DrawDetailCard).
-        const float clat = cosf(radians((float)lat));
         float minDist2 = 1e30f, maxAlt = -1e30f, maxVel = -1e30f;
         for (auto& [icao, t] : trackedAircraft) {
             if (t.state.onGround) continue;
-            auto [la, lo] = t.GetDisplayPosition();
-            const float dLat = la - (float)lat, dLon = (lo - (float)lon) * clat;
-            const float d2 = dLat * dLat + dLon * dLon;
+            const float d2 = centreD2(t);
             if (d2 < minDist2)                 { minDist2 = d2; nearestIcao = icao; }
             if (t.state.baroAltitude > maxAlt) { maxAlt = t.state.baroAltitude; highestIcao = icao; }
             if (t.state.velocity > maxVel)     { maxVel = t.state.velocity; fastestIcao = icao; }
@@ -4909,6 +4918,21 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         }
         gRadarContacts.clear();
         gBadgeContacts.clear();
+
+        // NEW GOES ON THE THREE NEAREST ONLY (the owner, 2026-12-10; include/NewFlags.h): with an empty collection
+        // every type is unclaimed, and a flag on each of 40 aircraft covered the screen. Chosen before the contacts are
+        // placed, because a contact without the flag needs no room for it.
+        newflags::Nearest nearestNew{};
+        for (const auto& e : trackedAircraft) {
+            const TrackedAircraft& t = e.second;
+            if (newflags::Qualifies(logbookEnabled, t.claimable, t.state.onGround, [&] {
+                    auto [la, lo] = RadarBlipPosition(t);
+                    auto [bx, by] = ProjectCoordinateToScreen(la, lo);
+                    return !ZoomCulled(bx, by);
+                }))
+                newflags::Offer(nearestNew, centreD2(t), e.first.c_str());
+        }
+
         for (auto& e : trackedAircraft) {
             TrackedAircraft& tracked = e.second;
             if (tracked.state.onGround) continue;
@@ -4933,7 +4957,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             rc.x = x;
             rc.y = y;
             rc.sc = SpecialClassOf(tracked);
-            rc.claimFlag = logbookEnabled && tracked.claimable;
+            rc.claimFlag = newflags::Has(nearestNew, e.first.c_str());
             if (displayHighlight) {
                 if (e.first == nearestIcao) rc.tags[rc.n++] = "NEAR";
                 if (e.first == highestIcao) rc.tags[rc.n++] = "HIGH";
@@ -5104,6 +5128,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // Claimable: a gold NEW flag plus a ring, meaning "this TYPE is not in your
         // collection yet -- tap it". It clears the moment the card is opened, and
         // it comes back for the next unclaimed type rather than never again.
+        // Only the three nearest such contacts carry it (include/NewFlags.h).
         //
         // Only ever shown for a contact whose type is already known, which is a
         // real limit rather than an oversight: the type arrives from enrichment,
@@ -11898,13 +11923,22 @@ void AircraftManager::ProcessAlerts()
 // Queue an ntfy POST onto the enrichment task. The POST used to run right here on
 // the loop -- a slow ntfy.sh or a cold TLS handshake stalled rendering for seconds
 // and ate taps (the loop polls touch once per pass). False = queue busy, try later.
-bool AircraftManager::QueueNtfyPost(const String& title, const String& tags, const String& body)
+//
+// EVERY RADAR ALERT PASSES HERE, SO THE EMPTY-ADDRESS CHECK IS HERE. ProcessAlerts has
+// always returned on an empty address, but that only covers the alerts it raises: the
+// follow alert is raised by HandleFollowTransition and didn't look, so a board whose
+// owner had cleared the address still POSTed the followed flight to https://ntfy.sh/.
+// ntfy.sh answers that with a 400 and publishes nothing, but the name had left the house.
+bool AircraftManager::QueueNtfyPost(ntfypost::Kind kind, const String& title, const String& tags, const String& body)
 {
+    if (ntfyTopic.isEmpty())
+        return false; // no address = send nothing
     if (enrichInFlight)
         return false; // one outstanding request at a time, shared with enrichment
     EnrichRequest* req = new EnrichRequest{};
     req->kind = EnrichKind::Ntfy;
     req->url = "https://ntfy.sh/" + ntfyTopic;
+    req->ntfyKind = kind;
     req->ntfyTitle = title;
     req->ntfyTags = tags;
     req->ntfyBody = body;
@@ -12000,7 +12034,8 @@ bool AircraftManager::SendFlyoverNotification(const TrackedAircraft& tracked, bo
     if (!tracked.operatorName.isEmpty()) body += " " + tracked.operatorName;
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost(military ? "Blipscope military flyover" : "Blipscope flyover",
+    return QueueNtfyPost(military ? ntfypost::Kind::MilitaryFlyover : ntfypost::Kind::Flyover,
+                         military ? "Blipscope military flyover" : "Blipscope flyover",
                          military ? "rotating_light" : "airplane", body);
 }
 
@@ -12014,7 +12049,7 @@ bool AircraftManager::SendOverheadNotification(const TrackedAircraft& tracked)
     if (!tracked.typeCode.isEmpty()) body += " (" + tracked.typeCode + ")";
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost("Blipscope overhead - look up!", "eyes", body);
+    return QueueNtfyPost(ntfypost::Kind::Overhead, "Blipscope overhead - look up!", "eyes", body);
 }
 
 bool AircraftManager::SendEmergencyNotification(const TrackedAircraft& tracked)
@@ -12032,7 +12067,7 @@ bool AircraftManager::SendEmergencyNotification(const TrackedAircraft& tracked)
     if (!tracked.operatorName.isEmpty()) body += " " + tracked.operatorName;
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost("Blipscope EMERGENCY squawk", "sos", body);
+    return QueueNtfyPost(ntfypost::Kind::Emergency, "Blipscope EMERGENCY squawk", "sos", body);
 }
 
 // Follow Mode alerts (§14 toggles, §6 copy).
@@ -12140,7 +12175,11 @@ bool AircraftManager::SendFollowAlert(follow::State was, follow::State now)
     const char* tag = (now == follow::State::Airborne) ? "airplane"
                     : (now == follow::State::Landed)   ? "checkered_flag"
                                                        : "grey_question";
-    return QueueNtfyPost(String(title), tag, body);
+    const ntfypost::Kind kind = (now == follow::State::Airborne)     ? ntfypost::Kind::FollowTakeoff
+                              : (now == follow::State::Landed)       ? ntfypost::Kind::FollowLanding
+                              : (now == follow::State::ApproachLost) ? ntfypost::Kind::FollowApproachLost
+                                                                     : ntfypost::Kind::FollowSignalLost;
+    return QueueNtfyPost(kind, String(title), tag, body);
 }
 
 void AircraftManager::PublishMqttState()
