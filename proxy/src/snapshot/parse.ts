@@ -26,6 +26,13 @@ export const KEEP_FIELDS = [
   "seen_pos",
 ] as const;
 
+/**
+ * Kept for the website, which shows what each aircraft is: its type code (`t`) and its type name (`desc`). Friday's first real picture carried it on
+ * at least half of its positions, the rule set before that picture was taken. normalizeReadsbAc does not read it, so a
+ * device's answer is the same with or without it (P5).
+ */
+export const SITE_FIELDS = ["t", "desc"] as const;
+
 export type HeldAircraft = Record<string, unknown> & { lat: number; lon: number };
 
 export interface ParsedSnapshot {
@@ -35,9 +42,9 @@ export interface ParsedSnapshot {
   nowMs: number;
   /** Aircraft entries in the snapshot, with or without a position. */
   aircraftTotal: number;
-  /** The entries with a numeric lat/lon, slimmed to KEEP_FIELDS. Only these can answer a point query. */
+  /** The entries with a numeric lat/lon, slimmed to KEEP_FIELDS and SITE_FIELDS. Only these can answer a point query. */
   positions: HeldAircraft[];
-  /** How many of those entries carried a type code (`t`) and a type name (`desc`). Counted, not kept (B3). */
+  /** How many of those entries carried a type code (`t`) and a type name (`desc`). Counted (B3). */
   withType: number;
   withTypeName: number;
 }
@@ -86,8 +93,10 @@ export function parseSnapshot(json: unknown): ParsedSnapshot | ParseRefusal {
   return { nowRaw: body.now as number, nowMs, aircraftTotal: list.length, positions, withType, withTypeName };
 }
 
-/** One aircraft reduced to KEEP_FIELDS (a field absent from the source stays absent; nothing is invented). */
-export function slim(r: Record<string, unknown>, fields: readonly string[] = KEEP_FIELDS): HeldAircraft {
+const HELD_FIELDS: readonly string[] = [...KEEP_FIELDS, ...SITE_FIELDS];
+
+/** One aircraft reduced to the held fields (a field absent from the source stays absent; nothing is invented). */
+export function slim(r: Record<string, unknown>, fields: readonly string[] = HELD_FIELDS): HeldAircraft {
   const out: Record<string, unknown> = {};
   for (const f of fields) if (f in r) out[f] = r[f];
   return out as HeldAircraft;
