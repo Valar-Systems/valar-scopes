@@ -2531,7 +2531,7 @@ void AircraftManager::RecordFrameUs(uint32_t frameUs)
     // equilibrium question, and a spot reading taken with the case open on a
     // bench answers nothing about a sealed enclosure.
     const float dieC = temperatureRead();
-    Serial.printf("[health] frame avg=%.1fms p95=%.1fms max=%.1fms  n=%u ap=%u resid=%+.1fms  heap free=%u largest=%u free8=%u psram_free=%u tlsOk=%d rej=%lu ball=%d/%lu  allocFail=%lu hardFail=%lu  tls=%lu/%lu  tlsmem=%lu/%lu/%lu  die=%.1fC  interval=%lums  bright=%u/%u%s%s\n",
+    Serial.printf("[health] frame avg=%.1fms p95=%.1fms max=%.1fms  n=%u ap=%u resid=%+.1fms  heap free=%u largest=%u free8=%u psram_free=%u tlsOk=%d rej=%lu ball=%d/%lu  allocFail=%lu hardFail=%lu  tls=%lu/%lu  tlsmem=%lu/%lu/%lu  die=%.1fC  edge=%lu/%lu/%lu  interval=%lums  bright=%u/%u%s%s\n",
                   avgMs, p95Ms, maxMs, (unsigned)trackedAircraft.size(), apCount, residualMs,
                   (unsigned)heapFree, (unsigned)largest, (unsigned)free8, (unsigned)psramFree, tlsOk,
                   (unsigned long)heaphealth::TrialRejectionCount(),
@@ -2549,6 +2549,8 @@ void AircraftManager::RecordFrameUs(uint32_t frameUs)
                   (unsigned long)tlsalloc::InternalAllocs(),
                   (unsigned long)tlsalloc::PsramFallbacks(),
                   dieC,
+                  // edge=<drawn>/<copies>/<full>: the black edge's kept shapes (docs/marker-shape.md). Since boot, mod 2^32.
+                  (unsigned long)edgeDrawn, (unsigned long)edgeCopies, (unsigned long)edgeFull,
                   CurrentPollIntervalMs(),
                   // bright=<applied>/<configured>, and NIGHT when the auto-dim is
                   // what put it there. The [dim] line already reports every change,
@@ -5102,8 +5104,9 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             const bool outline = WxOutlineNow();
             const markershape::Shape* const kept =
                 outline ? markershape::Find(markerShapes, markerFrame, markerScratch, markerScratchPx, x, y, tracked.state.category,
-                                            displayTriangles, tracked.state.trueTrack, radarUpDeg)
+                                            displayTriangles, tracked.state.trueTrack, radarUpDeg, &edgeFull)
                         : nullptr;
+            if (outline) { ++edgeDrawn; if (!kept) ++edgeCopies; }   // the [health] frame line's edge=
 #ifdef WX_LOOK_AB
             const uint32_t outlineT0 = outline ? micros() : 0;   // F7 (docs/wx-device.md): the outline's own cost
 #endif

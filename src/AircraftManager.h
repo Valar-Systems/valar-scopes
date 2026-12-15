@@ -716,6 +716,10 @@ private:
     uint8_t* markerScratchPx = nullptr;   // a new shape is drawn once into this 32 x 32 picture
     LGFX_Sprite markerScratch;            // wraps markerScratchPx (markershape::AttachScratch, never setBuffer directly)
     uint32_t markerFrame = 0;             // moves once a frame: a shape drawn in this frame is never replaced in it
+    // The [health] frame line's edge=<drawn>/<copies>/<full>, since boot, wrapping at 2^32 (docs/marker-shape.md): markers
+    // drawn with the black edge on; of those, drawn as the 8 copies; of those, because their set's 4 ways were all drawn
+    // in that frame (counted by markershape::Find).
+    uint32_t edgeDrawn = 0, edgeCopies = 0, edgeFull = 0;
 #ifdef FEATURE_CLOUD_FEED
     bool wxNeedsRebuild = false;     // a new crop (or view) has not been built into the layer yet
     wxs2::Look wxLook = wxs2::Look::A;   // the user's look ("wx-look", K1); A by default, Daniel's choice

@@ -31,7 +31,7 @@ itself, so the firmware holds no copy of the library's code.
   each compared pixel by pixel with today's drawing. "Today" is `DrawAircraftTriangle`'s own text, cut out of the source when the
   test runs (`cut_marker.py`), so a marker changed in one place only is red. Its drawing calls are LovyanGFX's algorithms, ported
   for the test only (`lgfx_raster.h`).
-- `test/host/sabotage_marker_shape.py`: 11 breaks, each red on its row.
+- `test/host/sabotage_marker_shape.py`: 14 breaks, each red on its row.
 - `test/host/run_marker_scratch_lgfx.sh` (a block of `run.sh`): the scratch through the real LovyanGFX 1.2.21, the copy under
   `.pio/libdeps`, with guard bytes around the buffer. No library, or another version, is BLIND (exit 2), never a skip.
   `check_setbuffer_depth.py` makes every `setBuffer` below 16 bits go through `markershape::AttachScratch`, and
@@ -40,6 +40,27 @@ itself, so the firmware holds no copy of the library's code.
 
 **If you change the marker** (its sizes, a new kind, its corners), change `markershape::Corners` and `DrawOnce` with it. The host
 test tells you.
+
+## On the board: `edge=` on the `[health] frame` line
+
+The periodic `[health] frame` line carries `edge=<drawn>/<copies>/<full>`, between `die=` and `interval=`:
+
+| number | counts |
+|---|---|
+| drawn | aircraft markers drawn with the black edge on (the weather layer showing) |
+| copies | of those, drawn as the 8 copies: any row of the table above |
+| full | of those copies, the ones whose set had all 4 ways drawn in that same frame: no way was free for a new shape |
+
+All three count from boot, like `allocFail=` and `tls=`, and wrap at 2^32. At 50 aircraft and 30 frames a second, `drawn` wraps
+after about 33 days, so read the change between two lines mod 2^32, never one line alone. Over a run:
+
+- the layer was on throughout: `drawn` grows in every window that has aircraft (`n=` above 0);
+- how often a marker fell back to the 8 copies: the change in `copies` over the change in `drawn`;
+- whether the table ever filled: the change in `full` is above 0.
+
+`drawn` and `copies` are counted beside the lookup in `DrawRadar` (`cut_marker.py`'s W1 checks they sit right after it), and
+`full` by `markershape::Find` itself, on its one null that means the table was too small (`test_marker_shape.cpp` H3 and H6-H8).
+`DrawRadar` runs once a frame on every board today; a board that draws in bands would count each marker once per band.
 
 ## Why #787's outline was slower, and why this is not the same
 
