@@ -166,10 +166,12 @@ void Make(Shape& s, Scratch& scratch, uint8_t* px, Kind k, float track, int up)
     s.state = kKept;
 }
 
-/** The shape to paint at (x, y), made if it is new, or null: draw the 8 copies as before. */
+/** The shape to paint at (x, y), made if it is new, or null: draw the 8 copies as before.
+ *  `full`, if given, counts the one null that means the table was too small: all four ways of the set were drawn in this
+ *  frame, so no way was free for a new shape (the [health] frame line's edge=, its third number; docs/marker-shape.md). */
 template <typename Scratch>
 const Shape* Find(Shape* table, uint32_t frame, Scratch& scratch, uint8_t* px, int x, int y, int category, bool triangles,
-                  float track, int up)
+                  float track, int up, uint32_t* full = nullptr)
 {
     if (!table) return nullptr;
     const Kind k = KindOf(category, triangles);
@@ -190,7 +192,10 @@ const Shape* Find(Shape* table, uint32_t frame, Scratch& scratch, uint8_t* px, i
         if (s.state == kEmpty) { if (!oldest || oldest->state != kEmpty) oldest = &s; }
         else if (s.frame != frame && (!oldest || (oldest->state != kEmpty && s.frame - oldest->frame > 0x80000000u))) oldest = &s;
     }
-    if (!oldest) return nullptr;   // all four were drawn in this frame
+    if (!oldest) {   // all four were drawn in this frame
+        if (full) ++*full;
+        return nullptr;
+    }
     Make(*oldest, scratch, px, k, track, up);
     oldest->frame = frame;
     return oldest->state == kKept ? oldest : nullptr;

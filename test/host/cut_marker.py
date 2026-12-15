@@ -20,9 +20,12 @@ LOOP = """                for (int oy = -1; oy <= 1; ++oy)
 """
 FIND = """            const markershape::Shape* const kept =
                 outline ? markershape::Find(markerShapes, markerFrame, markerScratch, markerScratchPx, x, y, tracked.state.category,
-                                            displayTriangles, tracked.state.trueTrack, radarUpDeg)
+                                            displayTriangles, tracked.state.trueTrack, radarUpDeg, &edgeFull)
                         : nullptr;
 """
+# The [health] frame line's edge=<drawn>/<copies>/<full> (docs/marker-shape.md): counted right after the lookup, so every
+# marker drawn with the edge on is counted once, and a copy exactly when no shape came back.
+COUNT = "            if (outline) { ++edgeDrawn; if (!kept) ++edgeCopies; }"
 TODAY = """            if (outline && !kept)
 """ + LOOP
 MARKER = """            if (kept) markershape::Paint(backbuffer, *kept, x, y, 0u, markerColor);
@@ -55,6 +58,11 @@ def wiring(src, block):
         bad.append("the three parts are out of order")
     if src.count("markershape::Find(") != 1 or src.count("markershape::Paint(") != 1:
         bad.append("a second place looks up or paints a shape")
+    if not bad and not block.startswith(COUNT, block.index(FIND) + len(FIND)):
+        bad.append("edge= is not counted right after the lookup")
+    if (src.count("++edgeDrawn") != 1 or src.count("++edgeCopies") != 1 or src.count("&edgeFull") != 1
+            or any(w in src for w in ("++edgeFull", "edgeFull++", "edgeFull =", "edgeFull +="))):
+        bad.append("edge= is counted in a second place, or its full count is not markershape::Find's")
     # The website never has a table: the only assignment sits under its guard.
     give = "        markerShapes = (markershape::Shape*)kept;\n"
     if src.count("markerShapes = ") != 1 or src.count(give) != 1:

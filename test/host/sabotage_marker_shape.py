@@ -19,18 +19,27 @@ import sabotage_common as sc
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CXX = os.environ.get("CXX") or os.path.expanduser("~/.platformio/packages/toolchain-gccmingw32/bin/g++.exe")
 FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "-static-libstdc++"]
-OK_COUNT = 6   # the test's rows: CONTROL and H1 to H5
+OK_COUNT = 9   # the test's rows: CONTROL and H1 to H8
 
 H, A = "include/MarkerShape.h", "src/AircraftManager.cpp"
 HASH = "    const uint32_t h = (bits.u ^ ((uint32_t)up << 7) ^ k) * 2654435769u;\n"
 KEY = "        if (s.state != kEmpty && s.kind == k && s.track == track && s.up == up) {\n"
 BLACK = "    for (; i < s.black; ++i) c.drawFastHLine(x + s.run[i].dx(), y + s.run[i].dy(), s.run[i].len(), black);\n"
 COLOUR = "    for (; i < s.all; ++i) c.drawFastHLine(x + s.run[i].dx(), y + s.run[i].dy(), s.run[i].len(), colour);\n"
+FULL = "        if (full) ++*full;\n        return nullptr;\n"   # Find's full set: counted, then no shape
+# Every other null Find returns, each to be counted as full by X13.
+NULLS = [("    if (!table) return nullptr;\n", "    if (!table) { if (full) ++*full; return nullptr; }\n"),
+         ("    else if (x < kMinPos || y < kMinPos) return nullptr;\n",
+          "    else if (x < kMinPos || y < kMinPos) { if (full) ++*full; return nullptr; }\n"),
+         ("            return s.state == kKept ? &s : nullptr;\n",
+          "            if (s.state != kKept && full) ++*full;\n            return s.state == kKept ? &s : nullptr;\n"),
+         ("    return oldest->state == kKept ? oldest : nullptr;\n",
+          "    if (oldest->state != kKept && full) ++*full;\n    return oldest->state == kKept ? oldest : nullptr;\n")]
 PLANTS = [
     ("X1 one black run a pixel short", H, [(BLACK, BLACK.replace("s.run[i].len(), black", "s.run[i].len() - (i == 0), black"))],
      {"H1", "H2", "H3"}, set()),
     ("X2 the heading left out of the key", H, [(HASH, HASH.replace("bits.u ^ ", "0u * bits.u ^ ")), (KEY, KEY.replace(" && s.track == track", ""))],
-     {"H1", "H2", "H3"}, set()),
+     {"H1", "H2", "H3", "H6", "H7"}, set()),
     ("X3 the rotation left out of the key", H, [(HASH, HASH.replace(" ^ ((uint32_t)up << 7)", "")), (KEY, KEY.replace(" && s.up == up", ""))],
      {"H2", "H3"}, {"H1"}),
     ("X4 the whole-pixel rule off", H, [("        if (!(part >= kWholePx && part <= 1.0f - kWholePx)) return false;", "        if (!(part >= 0.0f)) return false;")],
@@ -42,8 +51,8 @@ PLANTS = [
     ("X7 the marker painted before its edge", H, [(BLACK, COLOUR.replace("for (; i < s.all;", "for (i = s.black; i < s.all;")),
                                                   (COLOUR, BLACK.replace("for (; i < s.black;", "for (i = 0; i < s.black;"))],
      {"H1", "H2", "H3"}, set()),
-    ("X8 a full set draws the wrong shape", H, [("    if (!oldest) return nullptr;", "    if (!oldest) return set;")],
-     {"H3"}, {"H2"}),
+    ("X8 a full set draws the wrong shape", H, [(FULL, FULL.replace("return nullptr;", "return set;"))],
+     {"H3", "H6"}, {"H2"}),
     ("X9 the 8 copies, the fall-back, removed", A, [("            if (outline && !kept)\n", "            if (false)\n")],
      {"W1"}, set()),
     ("X10 the website is given a table", A, [("#ifndef BLIPSCOPE_WEB_RENDERER\n    // The kept marker shapes,", "#if 1\n    // The kept marker shapes,")],
@@ -51,6 +60,13 @@ PLANTS = [
     # The marker changed in AircraftManager.cpp and not here: what the next person to restyle an aircraft will do.
     ("X11 the heavy's dart made a pixel longer in one place only", A, [("        dart(8.0f, 4.0f, 2.5f);", "        dart(9.0f, 4.0f, 2.5f);")],
      {"H1", "H2", "H3"}, set()),
+    # The [health] frame line's edge=<drawn>/<copies>/<full> (docs/marker-shape.md).
+    ("X12 the full count dropped", H, [(FULL, "        (void)full;   // still named: -Wextra would refuse an unused parameter\n        return nullptr;\n")],
+     {"H3", "H6"}, set()),
+    ("X13 every null counted as a full set", H, NULLS,
+     {"H3", "H8"}, {"H6", "H7"}),
+    ("X14 a kept shape counted as a copy", A, [("if (!kept) ++edgeCopies;", "if (kept) ++edgeCopies;")],
+     {"W1"}, set()),
 ]
 
 

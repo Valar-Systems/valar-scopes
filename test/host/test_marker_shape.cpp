@@ -11,6 +11,11 @@
 //   H3 200 frames of 300 aircraft, more headings than the table holds
 //   H4 no table: every aircraft drawn as before
 //   H5 no shape in H1 needs more than 40 runs
+//   H6 the full count (the [health] frame line's edge=, its third number): four shapes of one set drawn in one frame, then
+//      a fifth of that set in the same frame: no shape, counted once
+//   H7 CONTROL for H6: the fifth in the next frame takes a way, and nothing is counted
+//   H8 no table: no shape, nothing counted
+//   (H3 also requires Find's count to equal the full sets this test finds by reading the table.)
 // Its breaks: test/host/sabotage_marker_shape.py.
 #include <algorithm>
 #include <cmath>
@@ -80,6 +85,7 @@ Scratch scratch;
 std::vector<markershape::Shape> table(markershape::kSets* markershape::kWays);
 uint32_t frame = 0;
 long asBefore = 0, painted = 0, fullSet = 0;
+uint32_t findFull = 0;   // markershape::Find's own count of full sets, beside the test's (fullSet)
 
 void Empty() { std::memset(table.data(), 0, markershape::kTableBytes); }
 
@@ -87,7 +93,7 @@ void Empty() { std::memset(table.data(), 0, markershape::kTableBytes); }
 bool Kept(markershape::Shape* t, int x, int y, const TrackedAircraft& tracked, bool triangles, uint32_t colour)
 {
     const markershape::Shape* const s = markershape::Find(t, frame, scratch, scratchPx, x, y, tracked.state.category, triangles,
-                                                          tracked.state.trueTrack, radarUpDeg);
+                                                          tracked.state.trueTrack, radarUpDeg, &findFull);
     if (s) markershape::Paint(b, *s, x, y, 0u, colour);
     else TodayBlock(b, x, y, tracked, triangles, colour);
     ++(s ? painted : asBefore);
@@ -219,10 +225,11 @@ int main()
 
     Empty();
     painted = asBefore = fullSet = 0;
+    findFull = 0;
     f = Frames(200, 300, table.data(), 10);
-    Row(f == 0 && fullSet > 0, "H3",
+    Row(f == 0 && fullSet > 0 && (long)findFull == fullSet, "H3",
         S(200 - f) + " of 200 frames identical; " + S(painted) + " aircraft painted, " + S(asBefore) + " drawn as before, " +
-            S(fullSet) + " of them because the table was full");
+            S(fullSet) + " of them because the table was full; Find counted " + S((long)findFull));
 
     painted = asBefore = 0;
     f = Frames(50, 75, nullptr, 60);
@@ -230,7 +237,57 @@ int main()
 
     Row(most > 20 && most <= markershape::kMaxRuns, "H5", "at most " + S(most) + " runs in the shapes kept at the end of H1 (limit " + S(markershape::kMaxRuns) + ")");
 
+    // H6-H8: five headings of one triangle whose shapes share a set, found by where Find puts each in an empty table (the
+    // hash is not repeated here).
+    {
+        const int X = 120, Y = 120, CAT = 0;
+        radarUpDeg = 0;
+        std::vector<std::vector<float>> bySet(markershape::kSets);
+        for (int h = 0; h < 3600; ++h) {
+            Empty();
+            ++frame;
+            markershape::Find(table.data(), frame, scratch, scratchPx, X, Y, CAT, true, h * 0.1f, radarUpDeg);
+            for (int i = 0; i < markershape::kSets * markershape::kWays; ++i)
+                if (table[i].state != markershape::kEmpty) { bySet[i / markershape::kWays].push_back(h * 0.1f); break; }
+        }
+        int five = -1;
+        for (int s = 0; s < markershape::kSets && five < 0; ++s) if (bySet[s].size() >= 5) five = s;
+        uint32_t full = 0;
+        if (five < 0) {
+            Row(false, "H6", "no set holds five headings: the rig");
+            Row(false, "H7", "no set holds five headings: the rig");
+        } else {
+            const std::vector<float>& hs = bySet[five];
+            Empty();
+            ++frame;
+            int got = 0;
+            for (int i = 0; i < 4; ++i)
+                got += markershape::Find(table.data(), frame, scratch, scratchPx, X, Y, CAT, true, hs[i], radarUpDeg, &full) != nullptr;
+            const bool fifth =
+                markershape::Find(table.data(), frame, scratch, scratchPx, X, Y, CAT, true, hs[4], radarUpDeg, &full) != nullptr;
+            Row(!fifth && full == 1, "H6",
+                "set " + S(five) + ": 4 headings drawn in one frame (" + S(got) + " kept), the fifth " +
+                    (fifth ? "got a shape" : "got none") + ", full counted " + S((long)full));
+            ++frame;
+            const uint32_t before = full;
+            markershape::Find(table.data(), frame, scratch, scratchPx, X, Y, CAT, true, hs[4], radarUpDeg, &full);
+            bool took = false;
+            for (int w = 0; w < markershape::kWays; ++w) {
+                const markershape::Shape& e = table[five * markershape::kWays + w];
+                took |= e.state != markershape::kEmpty && e.track == hs[4] && e.frame == frame;
+            }
+            Row(took && full == before, "H7",
+                std::string("the fifth in the next frame ") + (took ? "took a way" : "took no way") + ", full counted " +
+                    S((long)(full - before)) + " more");
+        }
+        const uint32_t before = full;
+        const bool shape = markershape::Find((markershape::Shape*)nullptr, frame, scratch, scratchPx, X, Y, CAT, true, 45.0f,
+                                             radarUpDeg, &full) != nullptr;
+        Row(!shape && full == before, "H8",
+            std::string("no table: ") + (shape ? "a shape" : "no shape") + ", full counted " + S((long)(full - before)) + " more");
+    }
+
     std::printf("%s\n", failures ? "MARKER SHAPES: RED" : "MARKER SHAPES: ALL OK");
-    if (rows != 6) return 2;
+    if (rows != 9) return 2;
     return failures ? 1 : 0;
 }
