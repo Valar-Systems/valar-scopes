@@ -10,6 +10,9 @@
 //   - alarm() never throws, so Cloudflare's retry of a failed alarm handler can never add a fetch;
 //   - it fetches only while a run is open (SNAP_RUN "1" steady, or "b2" the scripted first staging fetch) and the key
 //     and the URL are present. Otherwise the alarm is not re-armed and nothing is fetched (plan section 1).
+//   - "open" is decided by the RUN GATE (rungate.ts), read from storage on every alarm: the cron passes the newest
+//     version's run in on every tick, so a close reaches an instance still running the old environment within a
+//     minute. Before 14 Dec it read this.env alone, and a close took 3 min 45 s to bite.
 //
 // B2 (b2plan.ts) is walked by THIS holder, one step per alarm, B2_SPACING_MS apart. A control step is fetched by the
 // control holder (a second instance of this class, created outside Europe) through probeOnce(), so the request leaves
@@ -19,6 +22,7 @@ import { DurableObject } from "cloudflare:workers";
 import { USER_AGENT } from "../upstreams/types";
 import { B2_PLAN, B2_SPACING_MS, PROOF_AFTER_STEP, PROOF_DIST_NM, PROOF_STEP_DEG } from "./b2plan";
 import { type EncodingVariant, SnapshotCore, effectiveIntervalMs } from "./core";
+import { type Run, acceptRun, gate, runOf } from "./rungate";
 import type { SiteAnswer } from "./site";
 
 export interface SnapshotEnv {
@@ -57,23 +61,34 @@ export class SnapshotHolderDO extends DurableObject<SnapshotEnv> {
     userAgent: USER_AGENT,
   });
 
-  private inert(): "inert_run_closed" | "inert_no_key" | "inert_no_url" | null {
-    if (this.env.SNAP_RUN !== "1" && this.env.SNAP_RUN !== "b2") return "inert_run_closed";
+  /** The key and the URL: presence only. */
+  private missing(): "inert_no_key" | "inert_no_url" | null {
     if (!this.env.ADSBFI_SNAPSHOT_KEY) return "inert_no_key";
     if (!this.env.SNAP_URL) return "inert_no_url";
     return null;
+  }
+
+  /** The main holder's check: the run gate (stored word AND own environment), then the key and the URL. */
+  private async inert(): Promise<{ run: Run; why: "inert_run_closed" | "inert_no_key" | "inert_no_url" | null }> {
+    const run = await gate(this.ctx.storage, this.env.SNAP_RUN);
+    return { run, why: run === "closed" ? "inert_run_closed" : this.missing() };
   }
 
   private cfg(intervalMs: number) {
     return { url: this.env.SNAP_URL, key: this.env.ADSBFI_SNAPSHOT_KEY, intervalMs };
   }
 
-  /** Called by the Worker's cron on the main holder: arm the loop if a run is open and nothing is armed. */
-  async ensure(): Promise<HolderState> {
-    const inert = this.inert();
-    if (inert) return inert;
+  /**
+   * Called by the Worker's cron on the main holder, with the cron's own run (the newest version's). Stores that word
+   * (a closed word also deletes the pending alarm), then arms the loop if the gate says open and nothing is armed.
+   * Called with no run (the proxies' /ensure path), it changes nothing stored and only reports.
+   */
+  async ensure(callerRun?: string): Promise<HolderState> {
+    if (callerRun !== undefined) await acceptRun(this.ctx.storage, callerRun);
+    const { run, why } = await this.inert();
+    if (why) return why;
     if (this.core.isInFlight) return "running";
-    if (this.env.SNAP_RUN === "b2") {
+    if (run === "b2") {
       const k = (await this.ctx.storage.get<number>(B2_KEY)) ?? 0;
       if (k >= B2_PLAN.length) return "b2_done";
       if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
@@ -85,9 +100,15 @@ export class SnapshotHolderDO extends DurableObject<SnapshotEnv> {
 
   async alarm(): Promise<void> {
     try {
-      if (this.inert()) return;
+      // The gate is read from storage on EVERY alarm: this is where a close reaches an instance that still holds the
+      // old environment. Closed or missing a key/URL: delete any pending alarm and stop; nothing is fetched.
+      const { run, why } = await this.inert();
+      if (why) {
+        await this.ctx.storage.deleteAlarm();
+        return;
+      }
       if (this.core.isInFlight) return;
-      if (this.env.SNAP_RUN === "b2") return await this.b2Step();
+      if (run === "b2") return await this.b2Step();
       const interval = effectiveIntervalMs(this.env.SNAP_INTERVAL_MS);
       await this.ctx.storage.setAlarm(Date.now() + interval);
       const r = await this.core.tick(this.cfg(interval));
@@ -123,9 +144,13 @@ export class SnapshotHolderDO extends DurableObject<SnapshotEnv> {
     }
   }
 
-  /** B2's control step, on the control holder: one fetch from here, never an alarm, nothing kept in storage. */
+  /**
+   * B2's control step, on the control holder: one fetch from here, never an alarm, nothing kept in storage. The control
+   * holder never receives the cron's word (only the main holder does), so it checks its own environment alone; it is
+   * only ever called by the main holder's b2Step, which has passed the gate first.
+   */
   async probeOnce(encoding: EncodingVariant, step: number): Promise<void> {
-    if (this.inert()) return;
+    if (runOf(this.env.SNAP_RUN) === "closed" || this.missing()) return;
     await this.core.tick(this.cfg(effectiveIntervalMs(this.env.SNAP_INTERVAL_MS)), encoding, { run: "b2", step, role: "ctl" });
   }
 

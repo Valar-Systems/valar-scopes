@@ -12,6 +12,7 @@
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { type HolderState, type SnapshotEnv, SnapshotHolderDO } from "./holder";
+import { runOf } from "./rungate";
 import { type SiteAnswer, askHolder } from "./site";
 
 export { SnapshotHolderDO };
@@ -36,9 +37,12 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: SnapshotEnv): Promise<void> {
+    // The cron always runs the NEWEST deployed version, so it carries the run word into the holder on every tick
+    // (rungate.ts). That is how a close reaches an instance still running an older environment, within a minute.
+    const run = runOf(env.SNAP_RUN);
     let state: HolderState | "error";
     try {
-      state = await holder(env).ensure();
+      state = await holder(env).ensure(run);
     } catch {
       state = "error";
     }
@@ -48,7 +52,7 @@ export default {
       JSON.stringify({
         evt: "snap_tick",
         state,
-        run: env.SNAP_RUN === "1" || env.SNAP_RUN === "b2" ? env.SNAP_RUN : "closed",
+        run,
         key_present: Boolean(env.ADSBFI_SNAPSHOT_KEY),
         url_present: Boolean(env.SNAP_URL),
       }),
