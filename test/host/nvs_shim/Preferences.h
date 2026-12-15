@@ -46,4 +46,11 @@ class Preferences
         if (!_started || _readOnly) return 0;
         return nvs_set_str(_handle, key, value.c_str()) == ESP_OK ? value.length() : 0;
     }
+    // The core's two reads, as CheckedPrefs::putPair uses them: whether a key is stored, and its text (the default when not).
+    bool isKey(const char* key) { return _started && fakenvs::The().kv.count(key) == 1; }
+    String getString(const char* key, const String& defaultValue = String())
+    {
+        const std::map<std::string, std::string>::const_iterator i = fakenvs::The().kv.find(key);
+        return (_started && i != fakenvs::The().kv.end()) ? String(i->second) : defaultValue;
+    }
 };

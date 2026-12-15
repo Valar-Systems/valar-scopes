@@ -653,6 +653,11 @@ jobs:
   # green and kept main red (2026-11-12). Attempt-scoped markers would go false-green when ship-alert alone is re-run
   # over a leg that is still red. The decision is scripts/ship-alert.py; its selftest runs in sku-readers.
   #
+  # IT ASKS AGAIN, every 10 s for at most 60 s, while a shipping leg has no result yet and nothing else is wrong: on
+  # 2026-12-10 the API answered "no conclusion" seconds after the build passed, and this job went red over nothing. A failed,
+  # skipped or missing leg is answered at once, and a leg still without a result at 60 s is refused as before, so the
+  # wait never turns a build that did not finish into a pass (--run in the script; its selftest's SW rows).
+  #
   # On a pull request it runs REPORT-ONLY: the same read and decision, printed, failing only when it cannot see (exit
   # 2), so the wiring -- the permission, the API, the job names -- is proven on every PR before main depends on it.
   ship-alert:
@@ -670,10 +675,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MATRIX: ${{ needs.skus.outputs.matrix }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
-            --jq '.jobs[] | {name, run_attempt, conclusion}' > jobs.jsonl
           set +e
-          python3 scripts/ship-alert.py --matrix "$MATRIX" --jobs jobs.jsonl | tee verdict.txt
+          python3 scripts/ship-alert.py --matrix "$MATRIX" --run "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" | tee verdict.txt
           rc=${PIPESTATUS[0]}
           set -e
           echo "rc=$rc" >> "$GITHUB_OUTPUT"

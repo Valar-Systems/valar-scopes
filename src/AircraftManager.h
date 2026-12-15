@@ -31,6 +31,7 @@
 #include "WxPolicy.h" // weather under the planes: when to fetch, what to keep (pure; WD3)
 #include "WxS2.h"     // weather under the planes: its colours, looks A and B (pure; WD4)
 #include "WxSweep.h"  // the sweep over the weather, looks 3 and 4 (pure; WD6)
+#include "MarkerShape.h" // the aircraft marker and its black edge, kept as a finished shape (pure)
 // THE MAP FETCH BEGIN
 // The map package under the radar (docs/blipscope-map-client-steps.md, step A). BUILT ONLY UNDER THE ONE SWITCH, like
 // the weather (WxLayerSwitch.h: weather and maps ship together), and NEVER INTO THE WEB RENDERER: the website draws no
@@ -721,6 +722,18 @@ private:
     uint8_t* wxLayer565 = nullptr;    // the layer, RGB565, two bytes per screen pixel
     uint8_t* wxSweepSlice = nullptr;  // WD6: the wedge's slice per screen pixel, cleared as it is blended
     uint8_t* wxSweepSpans = nullptr;  // the B1 fix: each row's first and last marked column, 2 x SCREEN_SIZE int16
+#endif   // the kept markers are on every radar build: DrawRadar names them (WxOutlineNow() is false without the feed)
+    // The aircraft markers with their black edge, kept as finished shapes (include/MarkerShape.h). Null: the edge is drawn
+    // as 8 copies of the marker, as before (no PSRAM for the table, and always on the website).
+    markershape::Shape* markerShapes = nullptr;
+    uint8_t* markerScratchPx = nullptr;   // a new shape is drawn once into this 32 x 32 picture
+    LGFX_Sprite markerScratch;            // wraps markerScratchPx (markershape::AttachScratch, never setBuffer directly)
+    uint32_t markerFrame = 0;             // moves once a frame: a shape drawn in this frame is never replaced in it
+    // The [health] frame line's edge=<drawn>/<copies>/<full>, since boot, wrapping at 2^32 (docs/marker-shape.md): markers
+    // drawn with the black edge on; of those, drawn as the 8 copies; of those, because their set's 4 ways were all drawn
+    // in that frame (counted by markershape::Find).
+    uint32_t edgeDrawn = 0, edgeCopies = 0, edgeFull = 0;
+#ifdef FEATURE_CLOUD_FEED
     bool wxNeedsRebuild = false;     // a new crop (or view) has not been built into the layer yet
     wxs2::Look wxLook = wxs2::Look::A;   // the user's look ("wx-look", K1); A by default, Daniel's choice
     LGFX_Sprite wxSprite;             // wraps wxLayer565 (setBuffer): pushed in place of the frame clear

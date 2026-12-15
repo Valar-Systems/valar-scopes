@@ -110,10 +110,10 @@ def anchor_entries():
     return [(name, "include/" + HEADER, src, anchor) for name, (anchor, _, _) in SABOTAGES.items()]
 
 
-# --control: the suite unplanted, against its own count (12 + 9 + 3 today, S4.5; 10 rows on each side of the merge of
-# main into #648, which brought the two P4 rows (p4-40) and the mapbench and cardbench rows together). The one place
-# this number lives.
-MODEL_CHECKS = 24
+# --control: the suite unplanted, against its own count (13 + 10 + 3 today, S4.5; 10 rows on each side of the merge of
+# main into #648, which brought the two P4 rows (p4-40) and the mapbench and cardbench rows together; 13 with the -prod
+# row (p4-40-prod), a radar row, so one M1 and one M1r more). The one place this number lives.
+MODEL_CHECKS = 26
 CONTROL_TABLE = {"test_ota_model": ("checks", MODEL_CHECKS)}
 
 

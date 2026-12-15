@@ -3713,10 +3713,12 @@ void ConfigurationWebServer::Initialise() {
         const String sLa = CoordParse::Format(la), sLo = CoordParse::Format(lo);
         checkedprefs::CheckedPrefs prefs;
         prefs.begin("config", false);
-        if (prefs.putString("latitude", sLa)) prefs.putString("longitude", sLo);
+        // As a pair: a refused longitude puts the old latitude back, so the store never holds a new latitude beside
+        // an old longitude without the answer saying so (CheckedPrefs.h, putPair).
+        prefs.putPair("latitude", &sLa, "longitude", &sLo);
         prefs.end();
-        char why[96];
-        if (checkedprefs::RefusalOf(prefs.Writes(), "location", why, sizeof why)) {
+        char why[checkedprefs::PAIR_ANSWER];
+        if (checkedprefs::RefusalOfPair(prefs.Writes(), "location", why, sizeof why)) {
             request->send(checkedprefs::REFUSED_STATUS, "application/json",
                           String("{\"ok\":false,\"error\":\"") + why + "\"}");
             return;
@@ -3765,13 +3767,16 @@ void ConfigurationWebServer::Initialise() {
         bool badSpeed = false;           // a disp-speed outside the three, refused (include/DispSpeed.h)
         bool dispSpeedRestart = false;   // disp-speed CHANGED: restart once, raised only after every write below
 #endif
-        auto TrySaveCoord = [request, &prefs, &badCoord](const char* paramName, bool isLat) {
+        // ReadCoord only READS a box: true and `out` set when it is present and readable (a cleared box is a value),
+        // false when it is absent or unreadable. The write is TrySaveCoordPair's, below, and only there: a
+        // latitude/longitude key reaches the store through putPair and nowhere else (check_saved_wired.py, W8).
+        auto ReadCoord = [request, &badCoord](const char* paramName, bool isLat, String& out) {
             const auto* param = request->getParam(paramName, true);
             if (param == nullptr)
                 return false;
             const String raw = param->value();
             if (raw.length() == 0) { // clearing a field is a legitimate edit
-                prefs.putString(paramName, raw);
+                out = raw;
                 return true;
             }
             double v = 0.0;
@@ -3797,8 +3802,17 @@ void ConfigurationWebServer::Initialise() {
                     return false;
                 }
             }
-            prefs.putString(paramName, CoordParse::Format(v));
+            out = CoordParse::Format(v);
             return true;
+            };
+        // One location's two boxes, as a pair when both are present and readable, otherwise box by box (an absent or
+        // unreadable box keeps what it had). The pair puts the old latitude back if the longitude is refused, so a
+        // full store never leaves a new latitude beside an old longitude unsaid (CheckedPrefs.h, putPair).
+        auto TrySaveCoordPair = [&prefs, &ReadCoord](const char* latName, const char* lonName) {
+            String la, lo;
+            const bool haveLa = ReadCoord(latName, true, la);
+            const bool haveLo = ReadCoord(lonName, false, lo);
+            prefs.putPair(latName, haveLa ? &la : nullptr, lonName, haveLo ? &lo : nullptr);
             };
 
         // CHECKBOX SEMANTICS. An unchecked box is simply absent from the body, so
@@ -3837,12 +3851,11 @@ void ConfigurationWebServer::Initialise() {
         prefs.begin("config", false);
 
 #if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         // Saved location profiles (home / work / trip).
-        TrySaveParam("loc0-name"); TrySaveCoord("loc0-lat", true); TrySaveCoord("loc0-lon", false);
-        TrySaveParam("loc1-name"); TrySaveCoord("loc1-lat", true); TrySaveCoord("loc1-lon", false);
-        TrySaveParam("loc2-name"); TrySaveCoord("loc2-lat", true); TrySaveCoord("loc2-lon", false);
+        TrySaveParam("loc0-name"); TrySaveCoordPair("loc0-lat", "loc0-lon");
+        TrySaveParam("loc1-name"); TrySaveCoordPair("loc1-lat", "loc1-lon");
+        TrySaveParam("loc2-name"); TrySaveCoordPair("loc2-lat", "loc2-lon");
         TrySaveParam("radius");
         TrySaveParam("radius-unit");
         TrySaveParam("brightness");
@@ -3994,8 +4007,7 @@ void ConfigurationWebServer::Initialise() {
 #elif defined(FEATURE_EAM)
         // FEATURE_EAM: persist the EAM config fields.
         TrySaveParam("eam-base-url");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("abncp-source");
         TrySaveParam("opensky-id");
         TrySaveParam("abncp-watch");
@@ -4025,8 +4037,7 @@ void ConfigurationWebServer::Initialise() {
 #elif defined(FEATURE_SPACE)
         // FEATURE_SPACE: persist the Spacescope config fields.
         TrySaveParam("space-base-url");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("ntfy-topic");
         TrySaveParam("brightness");
 
@@ -4075,8 +4086,7 @@ void ConfigurationWebServer::Initialise() {
 #elif defined(FEATURE_SEISMIC)
         // FEATURE_SEISMIC: persist the Seismic edition config fields.
         TrySaveParam("se-base-url");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("se-min-mag");
         TrySaveParam("se-radius-km");
         TrySaveParam("se-big-mag");
@@ -4091,8 +4101,7 @@ void ConfigurationWebServer::Initialise() {
         SaveToggle("autodim");
 #elif defined(FEATURE_BIRDING)
         // FEATURE_BIRDING: persist the Birding edition config fields.
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("bd-radius-km");
         TrySaveParam("bd-back-days");
         TrySaveParam("bd-targets");
@@ -4112,8 +4121,7 @@ void ConfigurationWebServer::Initialise() {
 #elif defined(FEATURE_FISHING)
         // FEATURE_FISHING: persist the Reelscope config fields. All feeds are keyless (no secret).
         TrySaveParam("fi-water");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("fi-usgs");
         TrySaveParam("fi-noaa");
         TrySaveParam("fi-buoy");
@@ -4146,8 +4154,7 @@ void ConfigurationWebServer::Initialise() {
         // FEATURE_CLAUDESCOPE: persist the Claudescope config fields. All feeds are keyless -- no
         // masked secret to guard (the OAuth token lives on the sidecar host, never here).
         TrySaveParam("cl-base-url");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("cl-tz-offset");
         TrySaveParam("cl-session-pct");
         TrySaveParam("cl-week-pct");
@@ -4165,8 +4172,7 @@ void ConfigurationWebServer::Initialise() {
         TrySaveParam("sc-limit");
         TrySaveParam("sc-alert-speed");
         TrySaveParam("sc-tz-offset");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("ntfy-topic");
         TrySaveParam("brightness");
 
@@ -4183,8 +4189,7 @@ void ConfigurationWebServer::Initialise() {
         SaveToggle("autodim");
 #elif defined(FEATURE_WEATHERSCOPE)
         // FEATURE_WEATHERSCOPE: persist the Weatherscope config fields. No secret to guard.
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("brightness");
 
         // checkboxes: absent in the body when unchecked, so hasParam() is the on/off signal
@@ -4223,7 +4228,7 @@ void ConfigurationWebServer::Initialise() {
         // BEFORE EVERY OTHER ANSWER: a setting the store refused. Each answer below begins with "Saved", which a full
         // store made untrue until v21. What was stored still applies (configChanged, above).
         {
-            char why[176];
+            char why[checkedprefs::SAVE_ANSWER];
             if (checkedprefs::Refusal(prefs.Writes(), why, sizeof why)) {
                 request->send(checkedprefs::REFUSED_STATUS, "text/plain", why);
                 return;

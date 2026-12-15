@@ -82,6 +82,13 @@ skus:
   # for one does not boot on the other. Bench-only, no slug, never published; compiled so it cannot rot.
   - { env: blipscope-p4-40, status: build-only }
   - { env: blipscope-p4-40-r3, status: build-only }
+  # the 4-inch's shipping-shaped env (rev-3 board, production backend, the weather layer): BUILD-ONLY, no slug.
+  # It ships nothing until ALL THREE hold (platformio.ini says how): (a) ESP-Hosted's receive-buffer fix, through a
+  # pinned release path; (b) the 4-inch's own name-lookup fix, landed, or the owner's written ruling that none is
+  # needed (the 1.28's wrap needs lwIP's core lock, which the P4 libraries do not have); (c) an image header whose
+  # minimum chip revision is v3.1 (today's builder passes none, so the header says v0.0). The slug is the release
+  # change, asked for separately.
+  - { env: blipscope-p4-40-prod, status: build-only }
   # the card bench env: a chosen detail card opened with no hands, for /diag/fb pictures (docs/card-nophoto-fix.md,
   # section 5). Built on every run so its hook cannot rot; no slug, so it publishes nothing and withholds nothing.
   - { env: blipscope-s3-128-cardbench, status: build-only }

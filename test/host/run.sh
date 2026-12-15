@@ -2402,6 +2402,56 @@ fi
 )
 note_block $? "NEW on the three nearest"
 
+# The black edge, painted from a kept shape (include/MarkerShape.h): pixel for pixel the marker and its 8 black copies.
+# "Today" is src/AircraftManager.cpp's own text, cut out by cut_marker.py, which also checks the wiring (W1).
+echo
+echo "== Marker shapes =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the marker cannot be cut from the source."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/cut_marker.py" "$ROOT" "$OUT/today_marker.inc"
+rc=$?
+[ "$rc" -ge 2 ] && { echo "FAIL: the marker could not be cut from the source (exit $rc). This is the RIG, not the code."; exit 2; }
+[ "$rc" -ne 0 ] && fail=1
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$OUT" "$ROOT/test/host/test_marker_shape.cpp" -o "$OUT/test_marker_shape.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the marker shape test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_marker_shape.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the marker shape test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+CXX="$CXX" "$PY" -I -B "$ROOT/test/host/sabotage_marker_shape.py"
+[ "$?" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "Marker shapes"
+
+# The same scratch through the REAL LovyanGFX (REG_REAL_LGFX.txt, the K stop of 2026-12-13): the port above could not show
+# that setBuffer(..., 8) leaves the library writing two bytes a pixel. markershape::AttachScratch sets the depth first;
+# check_setbuffer_depth.py makes every setBuffer below 16 bits go through it, and the test holds it to the library with guard
+# bytes. The library is .pio/libdeps' copy, its version checked against the pin; none or another version is BLIND (exit 2).
+# Unlike the Marker shapes block above, this block does NOT call its sabotage driver (sabotage_marker_scratch_lgfx.py):
+# the glob loops (sabotage controls, sabotage drivers in full) already run it twice, and each run builds the library
+# again. A third call adds that time and no coverage (fe's ruling, 2026-12-13). The asymmetry is deliberate.
+echo
+echo "== Marker scratch through the real LovyanGFX =="
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the wiring check and the marker cut cannot run."
+  exit 2
+fi
+bash "$ROOT/test/host/run_marker_scratch_lgfx.sh" "$CXX" "$PY" "$OUT"
+)
+note_block $? "Marker scratch (real LovyanGFX)"
+
 echo
 echo "== WX wiring: the switch's default, and GetBytes' body (docs/wx-device.md, WD5b and WD5t4) =="
 (

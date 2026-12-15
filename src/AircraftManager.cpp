@@ -2558,7 +2558,7 @@ void AircraftManager::RecordFrameUs(uint32_t frameUs)
     // equilibrium question, and a spot reading taken with the case open on a
     // bench answers nothing about a sealed enclosure.
     const float dieC = temperatureRead();
-    Serial.printf("[health] frame avg=%.1fms p95=%.1fms max=%.1fms  n=%u ap=%u resid=%+.1fms  heap free=%u largest=%u free8=%u psram_free=%u tlsOk=%d rej=%lu ball=%d/%lu  allocFail=%lu hardFail=%lu  tls=%lu/%lu  tlsmem=%lu/%lu/%lu  die=%.1fC  interval=%lums  bright=%u/%u%s%s\n",
+    Serial.printf("[health] frame avg=%.1fms p95=%.1fms max=%.1fms  n=%u ap=%u resid=%+.1fms  heap free=%u largest=%u free8=%u psram_free=%u tlsOk=%d rej=%lu ball=%d/%lu  allocFail=%lu hardFail=%lu  tls=%lu/%lu  tlsmem=%lu/%lu/%lu  die=%.1fC  edge=%lu/%lu/%lu  interval=%lums  bright=%u/%u%s%s\n",
                   avgMs, p95Ms, maxMs, (unsigned)trackedAircraft.size(), apCount, residualMs,
                   (unsigned)heapFree, (unsigned)largest, (unsigned)free8, (unsigned)psramFree, tlsOk,
                   (unsigned long)heaphealth::TrialRejectionCount(),
@@ -2576,6 +2576,8 @@ void AircraftManager::RecordFrameUs(uint32_t frameUs)
                   (unsigned long)tlsalloc::InternalAllocs(),
                   (unsigned long)tlsalloc::PsramFallbacks(),
                   dieC,
+                  // edge=<drawn>/<copies>/<full>: the black edge's kept shapes (docs/marker-shape.md). Since boot, mod 2^32.
+                  (unsigned long)edgeDrawn, (unsigned long)edgeCopies, (unsigned long)edgeFull,
                   CurrentPollIntervalMs(),
                   // bright=<applied>/<configured>, and NIGHT when the auto-dim is
                   // what put it there. The [dim] line already reports every change,
@@ -3659,6 +3661,21 @@ bool AircraftManager::AllocateWeatherBuffers()
     // WD5d reads this line: psram_free must fall by `total` within 1,024 B.
     Serial.printf("[wx] buffers: total %u B; psram_free %u -> %u\n", (unsigned)total, (unsigned)before,
                   (unsigned)ESP.getFreePsram());
+#ifndef BLIPSCOPE_WEB_RENDERER
+    // The kept marker shapes, after the layer's own buffers and not one of them: without them the layer is on and the
+    // black edge is drawn as before. The website never has them: it records drawing calls and scales them up, where short
+    // runs of pixels would look blocky.
+    uint8_t* const kept = (uint8_t*)heap_caps_aligned_alloc(32, markershape::kTableBytes + markershape::kScratchBytes,
+                                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    Serial.printf("[wx] kept markers %u B: %s\n", markershape::kTableBytes + markershape::kScratchBytes,
+                  kept ? "ok" : "FAILED, the edge is drawn as before");
+    if (kept) {
+        memset(kept, 0, markershape::kTableBytes);   // every shape empty
+        markerScratchPx = kept + markershape::kTableBytes;
+        markershape::AttachScratch(markerScratch, markerScratchPx);   // the depth first: see MarkerShape.h
+        markerShapes = (markershape::Shape*)kept;
+    }
+#endif
     return true;
 #endif
 }
@@ -4842,6 +4859,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     if (firstPass) {
         overlapFrame.Reset();
         perf.labelFrames++;
+        ++markerFrame;
     }
     DrawRadarCircles(backbuffer);
     // The escalating banner (STALE -> STALE <age> -> NO DATA <age>) is NOT drawn here any more: here it was under the
@@ -5108,11 +5126,18 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             // under it (WD4f). With the layer off, nothing here changes.
             // The outline is 8 black copies of the marker, one per 1 px offset, for BOTH kinds: a disc 1 px larger
             // misses 8 of the dot's 32 neighbours under LovyanGFX's raster (WD5 addendum 3; test_wx_outline.cpp).
+            // The finished picture only changes when the aircraft turns, so it is kept and painted (include/MarkerShape.h);
+            // the 8 copies are drawn where no shape may be kept. The same pixels either way (test_marker_shape.cpp).
             const bool outline = WxOutlineNow();
+            const markershape::Shape* const kept =
+                outline ? markershape::Find(markerShapes, markerFrame, markerScratch, markerScratchPx, x, y, tracked.state.category,
+                                            displayTriangles, tracked.state.trueTrack, radarUpDeg, &edgeFull)
+                        : nullptr;
+            if (outline) { ++edgeDrawn; if (!kept) ++edgeCopies; }   // the [health] frame line's edge=
 #ifdef WX_LOOK_AB
             const uint32_t outlineT0 = outline ? micros() : 0;   // F7 (docs/wx-device.md): the outline's own cost
 #endif
-            if (outline)
+            if (outline && !kept)
                 for (int oy = -1; oy <= 1; ++oy)
                     for (int ox = -1; ox <= 1; ++ox) {
                         if (ox == 0 && oy == 0) continue;
@@ -5122,7 +5147,8 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
 #ifdef WX_LOOK_AB
             if (outline) outlineFrameUs += micros() - outlineT0;
 #endif
-            if (displayTriangles) DrawAircraftTriangle(backbuffer, x, y, tracked, markerColor);
+            if (kept) markershape::Paint(backbuffer, *kept, x, y, 0u, markerColor);
+            else if (displayTriangles) DrawAircraftTriangle(backbuffer, x, y, tracked, markerColor);
             else backbuffer.fillCircle(x, y, 3, markerColor);
         }
 
