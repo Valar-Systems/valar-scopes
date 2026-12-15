@@ -129,7 +129,7 @@ describe("Santa on the wire (registration section 7)", () => {
     const { text } = await blips("47.40", "8.55", 40, 40, { SANTA_CLOCK_OFFSET_S: offsetTo(1798104060, Math.floor(nowMs / 1000)) });
     const body = JSON.parse(text);
     expect(body.n).toBe(2);
-    expect(santaRows(body)).toEqual([["b1216e", "SANTA", 474000, 85500, 2500, 450, 180, 0, 0, 0]]);
+    expect(santaRows(body)).toEqual([["b1216e", "SANTA", 474000, 85500, 2500, 450, 180, 0, 10, 0]]);
     expect(body.a[0][0]).toBe("4b1817");
   });
 

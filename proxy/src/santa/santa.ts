@@ -266,7 +266,7 @@ export async function addSanta(body: string, env: Env, lat: number, lon: number,
     if (!row) return body;
     const parsed = JSON.parse(body) as { v: number; t: number; n: number; a: unknown[][] };
     if (parsed.a.some((r) => r[0] === row.hex)) return body; // a row already carries his hex: leave it alone
-    const santaRow = [row.hex, SANTA.CS, Math.round(row.lat * 1e4), Math.round(row.lon * 1e4), SANTA.ALT_FT, row.gsKt, row.trackDeg, 0, 0, 0];
+    const santaRow = [row.hex, SANTA.CS, Math.round(row.lat * 1e4), Math.round(row.lon * 1e4), SANTA.ALT_FT, row.gsKt, row.trackDeg, 0, 10, 0];
     parsed.a = [...parsed.a, santaRow];
     parsed.n = parsed.a.length;
     return JSON.stringify(parsed);
