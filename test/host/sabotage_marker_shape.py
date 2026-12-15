@@ -61,7 +61,7 @@ PLANTS = [
     ("X11 the heavy's dart made a pixel longer in one place only", A, [("        dart(8.0f, 4.0f, 2.5f);", "        dart(9.0f, 4.0f, 2.5f);")],
      {"H1", "H2", "H3"}, set()),
     # The [health] frame line's edge=<drawn>/<copies>/<full> (docs/marker-shape.md).
-    ("X12 the full count dropped", H, [(FULL, "        return nullptr;\n")],
+    ("X12 the full count dropped", H, [(FULL, "        (void)full;   // still named: -Wextra would refuse an unused parameter\n        return nullptr;\n")],
      {"H3", "H6"}, set()),
     ("X13 every null counted as a full set", H, NULLS,
      {"H3", "H8"}, {"H6", "H7"}),
