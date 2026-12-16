@@ -339,6 +339,15 @@ printf '\n===== /healthz site feed, malformed flags =====\n'
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sitefeed-line.sh"
 sitefeed_line "$HEALTH_BODY"
 
+# Santa (src/santa/santa.ts; his registration, section 8), from the /healthz body fetched above (no new request): his
+# envelope state, the kill read and the clock offset. A non-zero offsetS is a FAIL -- the staging rehearsal's clock
+# must never reach production, and this is the check on the running system, not the config -- and so is a field
+# present but unreadable. A Worker from before Santa has no field: WARN, information only. Graded by
+# santa-line.selftest.sh in CI.
+printf '\n===== /healthz santa =====\n'
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/santa-line.sh"
+santa_line "$HEALTH_BODY" || fail=$((fail+1))
+
 # The rt: route mirror's age (docs/route-mirror-age.md), from the /healthz body fetched above (no new request). The
 # limit is the body's own maxAgeDays: 10 days (the owner, 2026-11-13; docs/route-age-alert.md). FAIL mode since the
 # approved refresh of 2026-11-13 landed and was verified: a PASS counts as a pass and anything else -- stale, no age, no

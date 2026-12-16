@@ -173,6 +173,12 @@ export async function handlePhoto(env: Env, key: string): Promise<Response> {
     });
   }
 
+  return jpegResponse(body);
+}
+
+// The 200 for a baseline JPEG blob. Shared by the library's KV path above and Santa's embedded picture
+// (src/santa/picture.ts), so the two cannot drift on type, length or cache. Content-addressed, so immutable is safe.
+export function jpegResponse(body: ArrayBuffer | Uint8Array): Response {
   return new Response(body, {
     status: 200,
     headers: {
