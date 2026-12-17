@@ -40,7 +40,7 @@
 //   npx tsx scripts/check-screen.ts              exit 0 PASS, 1 FAIL, 2 BLIND (an input the check cannot read)
 //   npx tsx scripts/check-screen.ts --selftest   the real check must PASS; then each sabotage, on a TEMP COPY that
 //        is asserted to differ from its source, must FAIL exactly as predicted (F1s, F3s, F2s, T2s, P3s, O1s, O2s, O4s,
-//        Ws, K2s, K3r, K3s, NS1s, NS2s).
+//        W1s, Ws, K2s, K3r, K3s, W2s, NS1s, NS2s).
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -297,6 +297,47 @@ function checkMetrics(tomlSrc: string): Result {
   return { verdict: failures.length ? "FAIL" : "PASS", lines: [`P-O4: SCREEN_METRICS bound in ${good} of ${present} env(s)`], failures };
 }
 
+/**
+ * P-W1 (phase 3, weather; named apart from P-W, the watch): the weather method has the boards' radar bucket to read.
+ * Each of the three envs that exists binds WX exactly once, to blipscope-wx, the bucket proxy/wrangler.toml's staging and
+ * production WX name (written only by blipscope-wx-ingest). An absent env is P-O3's to name, as for P-O4.
+ */
+const WX_ENVS = ["staging", "production", "production-fulllogs"] as const;
+const WX_BUCKET = "blipscope-wx";
+function r2Bindings(tomlSrc: string): Map<string, Array<{ binding?: string; bucket_name?: string }>> {
+  const out = new Map<string, Array<{ binding?: string; bucket_name?: string }>>();
+  let cur: { binding?: string; bucket_name?: string } | null = null;
+  for (const raw of tomlSrc.split("\n")) {
+    const line = raw.replace(/#.*$/, "").trim();
+    const head = /^\[\[env\.([a-z0-9-]+)\.r2_buckets\]\]$/.exec(line);
+    if (head) {
+      cur = {};
+      out.set(head[1], [...(out.get(head[1]) ?? []), cur]);
+      continue;
+    }
+    if (line.startsWith("[")) { cur = null; continue; }
+    const kv = /^(binding|bucket_name)\s*=\s*"([^"]*)"$/.exec(line);
+    if (cur && kv) cur[kv[1] as "binding" | "bucket_name"] = kv[2];
+  }
+  return out;
+}
+function checkWxBinding(tomlSrc: string): Result {
+  const envs = observabilityEnvs(tomlSrc);
+  const bound = r2Bindings(tomlSrc);
+  const failures: string[] = [];
+  let present = 0, good = 0;
+  for (const env of WX_ENVS) {
+    if (!envs.has(env)) continue;
+    present++;
+    const b = (bound.get(env) ?? []).filter((x) => x.binding === "WX");
+    if (b.length === 0) failures.push(`P-W1: ${env} has no WX binding`);
+    else if (b.length > 1) failures.push(`P-W1: ${env} has ${b.length} WX bindings`);
+    else if (b[0].bucket_name !== WX_BUCKET) failures.push(`P-W1: ${env} WX reads ${b[0].bucket_name ?? "(no bucket)"}, want ${WX_BUCKET}`);
+    else good++;
+  }
+  return { verdict: failures.length ? "FAIL" : "PASS", lines: [`P-W1: WX bound to ${WX_BUCKET} in ${good} of ${present} env(s)`], failures };
+}
+
 /** Does production carry a route or a custom domain? A [[env.production.routes]] table, or a routes/route key in [env.production]. */
 function productionHasRoute(tomlSrc: string): boolean {
   let inProd = false;
@@ -414,6 +455,36 @@ function checkEnrichKv(screenSrcs: ReadonlyMap<string, string>): Result {
     failures,
   };
 }
+/** P-W2 (phase 3, weather): the boards' radar bucket is WRITABLE as bound; the screen may hold it only through the
+ *  read-only view (src/screen/weather.ts, readOnlyR2: `get` and nothing else). In src/screen/**, comments stripped, every
+ *  line naming WX is one of three CONTENT patterns in worker.ts, each exactly once (the P-K3 pattern). */
+const WX_ALLOWED: ReadonlyArray<{ name: string; re: RegExp }> = [
+  { name: "the ScreenEnv type field", re: /^\s*WX\?: R2Bucket;\s*$/ },
+  { name: "the unbound refusal", re: /^\s*if \(!env\.WX\) return refusal\("error"\);\s*$/ },
+  { name: "the readOnlyR2( wrap", re: /readOnlyR2\(env\.WX\)/ },
+];
+function checkWxReadOnly(screenSrcs: ReadonlyMap<string, string>): Result {
+  const hits: Array<{ file: string; line: number; text: string }> = [];
+  for (const [file, src] of screenSrcs) {
+    stripComments(src).split("\n").forEach((text, i) => { if (/\bWX\b/.test(text)) hits.push({ file, line: i + 1, text }); });
+  }
+  const failures: string[] = [];
+  const found = WX_ALLOWED.map(() => 0);
+  for (const h of hits) {
+    const k = h.file === "worker.ts" ? WX_ALLOWED.findIndex((a) => a.re.test(h.text)) : -1;
+    if (k < 0) failures.push(`P-W2: src/screen/${h.file}:${h.line} holds WX outside the read-only wrap`);
+    else found[k]++;
+  }
+  WX_ALLOWED.forEach((a, k) => { if (found[k] !== 1) failures.push(`P-W2: ${a.name} found ${found[k]} time(s) in worker.ts, want 1`); });
+  return {
+    verdict: failures.length ? "FAIL" : "PASS",
+    lines: [failures.length
+      ? `P-W2: WX on ${hits.length} line(s): FAIL`
+      : `P-W2: WX on ${hits.length} line(s), all in worker.ts, each an allowed pattern exactly once`],
+    failures,
+  };
+}
+
 /** Every .ts under src/screen, by its path relative to that folder ("/"-separated). */
 function screenSources(): Map<string, string> {
   const out = new Map<string, string>();
@@ -504,9 +575,11 @@ async function runAll(inp: Inputs): Promise<Result> {
     checkObservability(inp.tomlSrc),
     checkRates(inp.tomlSrc),
     checkMetrics(inp.tomlSrc),
+    checkWxBinding(inp.tomlSrc),
     checkWatch(inp.tomlSrc, inp.workflowSrc),
     checkVars(inp.tomlSrc, inp.boardsTomlSrc, enrichPathFiles(ENRICH)),
     checkEnrichKv(inp.screenSrcs),
+    checkWxReadOnly(inp.screenSrcs),
     checkConsole(inp.bundleSrcs, la),
     checkTraces(inp.tomlSrc),
   ];
@@ -583,6 +656,10 @@ async function selftest(): Promise<number> {
     const prodBinding = "[[env.production.analytics_engine_datasets]]\nbinding = \"SCREEN_METRICS\"\ndataset = \"blipscope_screen\"\n";
     if (toml.split(prodBinding).length !== 2) throw new Error("sabotage O4s: production's binding table is not there exactly once");
     expect("O4s", await runAll({ ...real(), tomlSrc: toml.replace(prodBinding, "") }), ["P-O4: production has no SCREEN_METRICS binding"]);
+    // W1s: production's radar binding removed -- the weather method deploys and answers "error" on every call.
+    const prodWx = "[[env.production.r2_buckets]]\nbinding = \"WX\"\nbucket_name = \"blipscope-wx\"\n";
+    if (toml.split(prodWx).length !== 2) throw new Error("sabotage W1s: production's WX binding table is not there exactly once");
+    expect("W1s", await runAll({ ...real(), tomlSrc: toml.replace(prodWx, "") }), ["P-W1: production has no WX binding"]);
     // Ws: a production custom domain with the watch still unscheduled -- the domain PR landing without the watch.
     const tomlW = toml.replace("[env.production]\n", "[env.production]\nroute = { pattern = \"screen.example.test\", custom_domain = true }\n");
     if (tomlW === toml) throw new Error("sabotage Ws: the edit did not apply");
@@ -614,6 +691,9 @@ async function selftest(): Promise<number> {
     // K3s (the orchestrator's): a raw read planted in worker.ts -- a second path around the read-only view.
     const k3s = withEdit("worker.ts", (s) => `${s}\nexport const leak = (env: any) => env.ENRICH_KV.get("k");\n`);
     expect("K3s", await runAll({ ...real(), screenSrcs: k3s }), ["P-K3: src/screen/worker.ts:"]);
+    // W2s: a raw WRITE to the radar bucket planted in worker.ts -- a second path around the read-only view.
+    const w2s = withEdit("worker.ts", (s) => `${s}\nexport const leakWx = (env: any) => env.WX.put("k", "v");\n`);
+    expect("W2s", await runAll({ ...real(), screenSrcs: w2s }), ["P-W2: src/screen/worker.ts:"]);
     // NS1s: a new console line on the boards' enrich path, carrying a hex -- undecided, so it must fail.
     const bundle = bundleSources();
     const enrichSrc = bundle.get("src/enrich.ts");
@@ -639,7 +719,7 @@ async function main(): Promise<number> {
   r.failures.forEach((f) => console.log(`FAIL ${f}`));
   const routes = routesFromIndex(readFileSync(INDEX, "utf8")).length;
   console.log(r.verdict === "PASS"
-    ? `PASS (P-F1 ${routes} routes; P-F3 URL + ${PARSE_CASES.length} parser cases; P-F2 ${FW_ROWS.length * READS.length}; P-T2 ${CTXS.length * TIERS.length}; memo 3; P-O1 ${observabilityEnvs(readFileSync(TOML, "utf8")).size} envs; P-O2; P-O3; P-O4 ${Object.keys(METRICS_DATASETS).length} envs; P-W; P-K2; P-K3; P-NS1; P-NS2)`
+    ? `PASS (P-F1 ${routes} routes; P-F3 URL + ${PARSE_CASES.length} parser cases; P-F2 ${FW_ROWS.length * READS.length}; P-T2 ${CTXS.length * TIERS.length}; memo 3; P-O1 ${observabilityEnvs(readFileSync(TOML, "utf8")).size} envs; P-O2; P-O3; P-O4 ${Object.keys(METRICS_DATASETS).length} envs; P-W1 ${WX_ENVS.length} envs; P-W; P-K2; P-K3; P-W2; P-NS1; P-NS2)`
     : r.verdict);
   return r.verdict === "PASS" ? 0 : r.verdict === "BLIND" ? 2 : 1;
 }

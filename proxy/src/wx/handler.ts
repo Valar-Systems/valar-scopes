@@ -22,7 +22,8 @@ export interface LatestRecord {
   source?: "primary" | "backup";   // OPERA products only (docs/wx-opera-backup-fallback.md 2a): the host it came from
 }
 
-export async function readLatest(bucket: R2Bucket, p: Product): Promise<LatestRecord | null> {
+// Takes only `get` (the screen passes its read-only view, src/screen/weather.ts); every caller's R2Bucket still fits.
+export async function readLatest(bucket: Pick<R2Bucket, "get">, p: Product): Promise<LatestRecord | null> {
   const o = await bucket.get(latestKey(p));
   if (!o) return null;
   const rec = JSON.parse(await o.text()) as LatestRecord;
