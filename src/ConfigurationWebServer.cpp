@@ -944,7 +944,7 @@ R"(
                     <div class="grid3">)" HL_AIRLINES(HL_BOX_HTML) R"(</div>
                     <span class="hint">Flights sold as United Express, Delta Connection or American Eagle carry the code of the airline that flies them, so tick that airline (for example SkyWest).</span>
                     <label class="stack"><span>Also color (callsign / tail / ICAO / type, comma-separated):</span><textarea name="hl-custom" rows="2">%HL_CUSTOM%</textarea></label>
-                    <span class="hint">A callsign or hex code colors an aircraft as soon as it appears. A registration or aircraft type colors it only once the aircraft&rsquo;s details have been looked up, so it can take a while, and some aircraft never get them.</span>
+                    <span class="hint">A callsign or ICAO hex code colors an aircraft as soon as it appears. A tail number or aircraft type colors it only once the aircraft's details have been looked up, so it can take a while, and some aircraft never get them.</span>
                     <div class="grid4 hlc">
                         <label class="check"><input name="hl-color" type="radio" value="0" %HLC_0%><span style="background:%HLS_0%"></span></label>
                         <label class="check"><input name="hl-color" type="radio" value="1" %HLC_1%><span style="background:%HLS_1%"></span></label>

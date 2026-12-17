@@ -5,9 +5,9 @@
 // three-letter code the FAA's operator list gives it, in order of departures. A box colors flights whose callsign
 // starts with its code. No airline is added or removed by hand: the rule chose them.
 //
-// THE NAMES ARE DRAFTS until the owner's word: the DOT name's "doing business as" name where it has one, else the
-// DOT name without its legal suffix, then checked by hand (13 changed, each with a reason, on his sheet). A name
-// changes here and nowhere else.
+// THE NAMES: the DOT name's "doing business as" name where it has one, else the DOT name without its legal suffix,
+// checked by hand (13 changed, each with a reason, on the owner's sheet), then the owner's word of 17 Dec (RYA, LYM
+// and the sentence under the box changed). A name changes here and nowhere else.
 //
 // One table, two readers, so they cannot disagree: the settings page's markup, HL_AIRLINES(HL_BOX_HTML), a string
 // literal built at compile time (serving the page allocates nothing per box), and the code that ticks a box and
@@ -52,9 +52,9 @@
     X("WRF", "Wright Air Service") \
     X("KEN", "Kenmore Air") \
     X("ABX", "ABX Air") \
-    X("RYA", "Ryan Air") \
+    X("RYA", "Ryan Air (Alaska)") \
     X("VXP", "Avelo Airlines") \
-    X("LYM", "Denver Air Connection") \
+    X("LYM", "Denver Air Connection (Key Lime Air)") \
     X("GPD", "Tradewind Aviation") \
     X("GXA", "GlobalX") \
     X("CFS", "Empire Airlines") \
