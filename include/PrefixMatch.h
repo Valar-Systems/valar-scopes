@@ -85,25 +85,62 @@ inline ParseResult Parse(const char* text, List& out, int* bad) {
 
 // ---- the list as TEXT: what the settings page and its save do with the stored hl-list (H3) ----------------------
 
+// The same entry, case ignored: a (len characters) against the whole of NUL-terminated b.
+inline bool SameFolded(const char* a, size_t len, const char* b) {
+    for (size_t i = 0; i < len; ++i)
+        if (b[i] == '\0' || Fold(a[i]) != Fold(b[i])) return false;
+    return b[len] == '\0';
+}
+
+// The same text, byte for byte: the "exact duplicate" of fe's default 4.
+inline bool SameExact(const char* a, size_t alen, const char* b, size_t blen) {
+    if (alen != blen) return false;
+    for (size_t i = 0; i < alen; ++i)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+
 // HasEntry -- the tick rule (fe 20:29:20Z, note 5): the box for `code` shows ticked when an entry of the stored text
 // EQUALS the code after the list's own normalisation (trimmed here, letter case ignored). Equality, never a prefix.
-// STUB (red first): answers false.
 inline bool HasEntry(const char* text, const char* code) {
-    (void)text;
-    (void)code;
+    const char* p = text ? text : "";
+    for (bool more = true; more;) {
+        const char* start = nullptr;
+        size_t len = 0;
+        more = NextToken(p, start, len);
+        if (len > 0 && SameFolded(start, len, code)) return true;
+    }
     return false;
 }
 
 // CanonicalExcept -- the text the save stores: the non-empty tokens, trimmed, joined by ", ", in their order; an EXACT
 // duplicate (byte for byte after trimming; fe default 4) kept once, the first; and any token equal to one of `codes`
 // (case ignored, as HasEntry) left out. Sink is anything with append(const char*, size_t).
-// STUB (red first): appends nothing.
 template <class Sink>
 inline void CanonicalExcept(const char* text, const char* const* codes, int n, Sink& out) {
-    (void)text;
-    (void)codes;
-    (void)n;
-    (void)out;
+    const char* t = text ? text : "";
+    const char* p = t;
+    bool first = true;
+    for (bool more = true; more;) {
+        const char* start = nullptr;
+        size_t len = 0;
+        more = NextToken(p, start, len);
+        if (len == 0) continue;
+        bool skip = false;
+        for (int c = 0; c < n && !skip; ++c) skip = SameFolded(start, len, codes[c]);
+        const char* q = t;  // an earlier token with the same bytes: this one is its duplicate
+        for (bool qmore = true; qmore && !skip;) {
+            const char* s2 = nullptr;
+            size_t l2 = 0;
+            qmore = NextToken(q, s2, l2);
+            if (s2 >= start) break;
+            if (l2 > 0 && SameExact(s2, l2, start, len)) skip = true;
+        }
+        if (skip) continue;
+        if (!first) out.append(", ", 2);
+        out.append(start, len);
+        first = false;
+    }
 }
 
 // Canonical: the stored form of a list text. CustomOnly: what the custom box shows, the entries no box stands for.
@@ -115,10 +152,15 @@ inline void CustomOnly(const char* text, const char* const* codes, int n, Sink& 
 }
 
 // NthToken -- the n-th NON-EMPTY token, counted from 0 as Parse's *bad counts: the entry a refusal names.
-// STUB (red first): finds nothing.
 inline bool NthToken(const char* text, int n, const char*& start, size_t& len) {
-    (void)text;
-    (void)n;
+    const char* p = text ? text : "";
+    int k = 0;
+    for (bool more = true; more;) {
+        more = NextToken(p, start, len);
+        if (len == 0) continue;
+        if (k == n) return true;
+        ++k;
+    }
     start = nullptr;
     len = 0;
     return false;
