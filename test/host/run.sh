@@ -2414,6 +2414,31 @@ exit "$fail"
 )
 note_block $? "highlight is never an alert"
 
+# The highlight colors (include/HighlightColors.h) are chosen by this test's written rule, not by hand: each at least
+# delta-E 25 from every color the radar already uses, and the table exactly the rule's choice. Its control, watchlist
+# amber vs military orange, must be refused. -I include for this binary only: the header comes by -I so
+# sabotage_highlight_colors.py (the full-driver pass) can swap in a planted copy.
+echo
+echo "== highlight colors: far from every taken color, chosen by the rule (HighlightColors.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_highlight_colors.cpp" \
+      -o "$OUT/test_highlight_colors.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the color test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_highlight_colors.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight colors"
+
 # The black edge, painted from a kept shape (include/MarkerShape.h): pixel for pixel the marker and its 8 black copies.
 # "Today" is src/AircraftManager.cpp's own text, cut out by cut_marker.py, which also checks the wiring (W1).
 echo
