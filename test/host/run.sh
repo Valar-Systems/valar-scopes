@@ -2439,6 +2439,27 @@ exit "$fail"
 )
 note_block $? "highlight colors"
 
+echo
+echo "== highlight page: the tick rule, the stored form, the custom box, the color index, one airline table =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_highlight_page.cpp" \
+      -o "$OUT/test_highlight_page.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the page test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_highlight_page.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight page"
+
 # The black edge, painted from a kept shape (include/MarkerShape.h): pixel for pixel the marker and its 8 black copies.
 # "Today" is src/AircraftManager.cpp's own text, cut out by cut_marker.py, which also checks the wiring (W1).
 echo
