@@ -70,10 +70,12 @@ const baseB = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE_B || "";
 //     takes the feed out for a minute and the chain falls to adsb.lol through the
 //     relays, so a device keeps a picture while the key is put right.
 //   - positions use the Data API's /v2 near-a-point path (the address adsb.fi gave
-//     us). The OPEN API's /v2 radius path answers the old aircraft.json layout, read
-//     here as ZERO aircraft with no error (see pointUrl below); adsb.fi says the Data
-//     API's answers are a drop-in. That is checked on the test server against a real
-//     answer, never assumed: an empty sky beside production's count is the tell.
+//     us), and that is RIGHT for this API. adsb.fi (Samuli, 2026-12-17): on the paid
+//     Data API, /v2 near-a-point answers the same format as /v3 on the open API,
+//     `{ac, now: <ms>}`; it is the OPEN API's /v2 that was the odd one, answering the
+//     old aircraft.json layout. So the "/v3, NOT /v2" pin at pointUrl below is the
+//     OPEN API's rule only: do not "fix" the data-mode route to /v3. The test server's
+//     real-answer check is the proof: an empty sky beside production's count is the tell.
 const dataBase = (env: Env): string => env.UPSTREAM_ADSB_FI_DATA_BASE || "";
 export function adsbFiDataMode(env: Env): boolean {
   return dataBase(env).length > 0 && (env.ADSBFI_API_KEY ?? "").length > 0;
@@ -93,8 +95,11 @@ function makeFeed(id: string, base: (env: Env) => string, primary: boolean): Ups
     id,
     enabled: (env) =>
       env.UPSTREAM_ADSB_FI_ENABLED === "true" && (adsbFiDataMode(env) ? primary : base(env).length > 0),
-    // POSITIONS: /v3, NOT /v2 -- and the /v2 failure mode is SILENT, which is why
-    // this is pinned by a test (test/upstreams.test.ts). adsb.fi's deprecated
+    // POSITIONS ON THE OPEN API (relay mode): /v3, NOT /v2. THIS PIN IS THE OPEN API'S
+    // ONLY. In data mode the paid Data API's /v2 near-a-point is correct and answers the
+    // /v3 format (see "THE PAID DATA API" above); leave that route on /v2.
+    // On the open API the /v2 failure mode is SILENT, which is why
+    // this is pinned by a test (test/upstreams.test.ts). adsb.fi's deprecated OPEN API
     // /v2/lat/lon/dist still returns HTTP 200 and valid JSON, but in the OLD
     // aircraft.json schema: `{now: <epoch SECONDS>, aircraft: [...]}`. Our chain
     // reads `json.ac`, which is simply absent there -- so /v2 yields an empty
