@@ -2354,6 +2354,42 @@ fi
 )
 note_block $? "NEW on the three nearest"
 
+# The highlight list's matching rule (include/PrefixMatch.h, HIGHLIGHT_FINAL a3) is the watchlist's rule, written twice
+# in v21. Every case runs through the matcher AND through the real ClassifyWatchlist, cut out of AircraftManager.cpp by
+# extract_classify_watchlist.py (not found exactly once = BLIND, never a pass), so the two copies cannot drift apart
+# unseen. -I include and -I $OUT for this binary only: the header comes by -I so sabotage_prefix_match.py (run in the
+# full-driver pass) can swap in a planted copy, and $OUT holds the cut .inc.
+echo
+echo "== highlight matcher = the watchlist's rule (PrefixMatch.h against the real ClassifyWatchlist) =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the watchlist's rule cannot be cut out."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/extract_classify_watchlist.py" "$ROOT" "$OUT/classify_watchlist_real.inc"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL: the matcher test could not see the watchlist's rule (exit $rc)"
+  exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$OUT" "$ROOT/test/host/test_prefix_match.cpp" \
+      -o "$OUT/test_prefix_match.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the matcher test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_prefix_match.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight matcher = the watchlist's rule"
+
 # The black edge, painted from a kept shape (include/MarkerShape.h): pixel for pixel the marker and its 8 black copies.
 # "Today" is src/AircraftManager.cpp's own text, cut out by cut_marker.py, which also checks the wiring (W1).
 echo
