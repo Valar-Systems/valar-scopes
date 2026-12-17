@@ -12,7 +12,7 @@
 #   npx wrangler secret put PROVISION_TOKEN --env staging   # bench auth for /blipscope/provision -- staging's OWN token
 #   npx wrangler secret put RELAY_KEY --env staging          # X-Relay-Key -> our egress relay (see relay/)
 #   npx wrangler secret put ADSB_LOL_API_KEY --env staging   # optional, if adsb.lol ever issues feeder keys
-#   npx wrangler secret put ADSBFI_API_KEY --env staging     # adsb.fi's paid Data API key (the owner enters it himself)
+#   npx wrangler secret put ADSBFI_API_KEY --env staging     # adsb.fi's paid Data API key (the owner enters it)
 #
 # Upstream base URLs are per-env VARS (below), not secrets -- they are the relay
 # hostnames (relay-a/relay-b.valarsystems.com), which are public DNS.
@@ -360,7 +360,7 @@ UPSTREAM_ADSB_FI_ENABLED = "true"
 UPSTREAM_ADSB_FI_BASE   = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
 # adsb.fi's PAID DATA API (on the owner's production word). Data mode needs this AND the secret ADSBFI_API_KEY,
-# which the owner enters himself: with both, adsb_fi goes straight to the Data API with the key and adsb_fi_b is
+# which the owner enters: with both, adsb_fi goes straight to the Data API with the key and adsb_fi_b is
 # off (adsb_fi.ts); without the secret this var does nothing. test/adsbfi-data.test.ts (i) holds it equal to
 # staging's. The way back is a deploy of c3f786ed (relay mode), not an edit here.
 UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
