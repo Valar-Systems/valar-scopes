@@ -3412,10 +3412,10 @@ void ConfigurationWebServer::Initialise() {
                     return ok && var[4] == (char)('0' + hlIndex) ? "checked" : "";
                 }
                 if (var.length() == 5 && var.startsWith("HLS_") && var[4] >= '0' && var[4] < '0' + hlcolor::COUNT) {
+                    // Concatenated, not formatted: a '%' literal anywhere in a processor is refused by
+                    // scripts/check-config-form.py (the processor would eat it).
                     const hlcolor::Rgb& c = hlcolor::TABLE[var[4] - '0'];
-                    char rgb[20];
-                    snprintf(rgb, sizeof rgb, "rgb(%u,%u,%u)", (unsigned)c.r, (unsigned)c.g, (unsigned)c.b);
-                    return String(rgb);
+                    return String("rgb(") + (unsigned int)c.r + "," + (unsigned int)c.g + "," + (unsigned int)c.b + ")";
                 }
                 if (var == "HL_CUSTOM") {
                     static const char* const kHlCodes[] = { HL_AIRLINES(HL_CODE) };
