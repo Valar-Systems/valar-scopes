@@ -12,6 +12,7 @@
 #   npx wrangler secret put PROVISION_TOKEN --env staging   # bench auth for /blipscope/provision -- staging's OWN token
 #   npx wrangler secret put RELAY_KEY --env staging          # X-Relay-Key -> our egress relay (see relay/)
 #   npx wrangler secret put ADSB_LOL_API_KEY --env staging   # optional, if adsb.lol ever issues feeder keys
+#   npx wrangler secret put ADSBFI_API_KEY --env staging     # adsb.fi's paid Data API key (the owner enters it himself)
 #
 # Upstream base URLs are per-env VARS (below), not secrets -- they are the relay
 # hostnames (relay-a/relay-b.valarsystems.com), which are public DNS.
@@ -178,6 +179,10 @@ UPSTREAM_ADSB_FI_ENABLED = "true"
 # all. Re-point this in the same change as any production TTL move, never separately.
 UPSTREAM_ADSB_FI_BASE = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
+# adsb.fi's PAID DATA API, the TEST SERVER ONLY (the owner, 2026-12-17). Data mode needs this AND the secret
+# ADSBFI_API_KEY: with both, adsb_fi goes straight to the Data API with the key, and adsb_fi_b is off (adsb_fi.ts).
+# Without the secret this var does nothing.
+UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
 # Tracks the relay tile TTL, which moves 8s -> 30s for the pilot: N >= 2 x TTL + 25 s.
 # Set in BOTH env blocks together and deployed BEFORE the boxes are re-run, or every
 # fetch looks degraded and the chain walks all feeds on every request.

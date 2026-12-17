@@ -8,7 +8,7 @@ import {
   parseAdsbdbAircraft,
   parseAdsbdbRoute,
 } from "./adsbdb";
-import { adsbFi, adsbFiB } from "./adsb_fi";
+import { adsbFi, adsbFiB, adsbFiDataMode } from "./adsb_fi";
 import { airplanesLive } from "./airplanes_live";
 import {
   breakerAllows,
@@ -220,7 +220,9 @@ export function enabledFeeds(env: Env): UpstreamAircraftFeed[] {
   return FEEDS.filter((f) => f.enabled(env));
 }
 
-export function feedHealth(env: Env): { id: string; enabled: boolean; state: "closed" | "open"; reason?: string }[] {
+export function feedHealth(
+  env: Env,
+): { id: string; enabled: boolean; state: "closed" | "open"; reason?: string; via?: "data" }[] {
   // THE ROUTE SOURCES BELONG HERE TOO. /healthz listed the four AIRCRAFT feeds
   // and nothing else, so during a five-day fleet-wide route blackout it read
   // `"ok":true` with every upstream `"closed"` -- accurately, about a subsystem
@@ -231,7 +233,14 @@ export function feedHealth(env: Env): { id: string; enabled: boolean; state: "cl
   // tells a DEVICE whether the position picture is trustworthy, and a dead route
   // source must not make a device believe the sky is down.
   return [
-    ...FEEDS.map((f) => ({ id: f.id, enabled: f.enabled(env), state: breakerState(f.id) })),
+    // `via: "data"` on adsb_fi only while it reaches adsb.fi's paid Data API (adsb_fi.ts); absent in relay mode, so
+    // that /healthz is byte-identical to before until data mode is on.
+    ...FEEDS.map((f) => ({
+      id: f.id,
+      enabled: f.enabled(env),
+      state: breakerState(f.id),
+      ...(f === adsbFi && adsbFiDataMode(env) ? { via: "data" as const } : {}),
+    })),
     { id: ROUTE_BREAKER_ID, enabled: true, state: breakerState(ROUTE_BREAKER_ID) },
     {
       id: ADSBDB_BREAKER_ID,
