@@ -2390,6 +2390,30 @@ exit "$fail"
 )
 note_block $? "highlight matcher = the watchlist's rule"
 
+# T-A1 (HIGHLIGHT_FINAL a5): the highlight list never reaches a tone, an ntfy POST or an MQTT message. The check walks up
+# from the three sinks to every function that reaches one, requires that set to equal its FROZEN list (a new alert path
+# fails here until someone reads it), and finds no highlight symbol in any of them or in MqttPublisher.cpp. Its control
+# (the walker found ProcessAlerts and PublishMqttEvents) failing is BLIND, exit 2: the RIG, never a pass. Its plants:
+# python -I test/host/sabotage_highlight_quiet.py (run in the full-driver pass).
+echo
+echo "== highlight is never an alert: no tone, ntfy or MQTT (scripts/check_highlight_quiet.py) =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the quiet check cannot run."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/scripts/check_highlight_quiet.py" "$ROOT"
+rc=$?
+if [ "$rc" -ge 2 ]; then
+  echo "FAIL: the quiet check could not see the alert code (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight is never an alert"
+
 # The black edge, painted from a kept shape (include/MarkerShape.h): pixel for pixel the marker and its 8 black copies.
 # "Today" is src/AircraftManager.cpp's own text, cut out by cut_marker.py, which also checks the wiring (W1).
 echo
