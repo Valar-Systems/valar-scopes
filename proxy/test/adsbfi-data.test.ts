@@ -5,6 +5,7 @@ import { feedHealth } from "../src/upstreams/chain";
 import { __resetBreakersForTests } from "../src/upstreams/types";
 import type { Env } from "../src/types";
 import { call, apiRequest, makeAc, pointBody } from "./helpers";
+import toml from "../wrangler.toml?raw";
 
 // adsb.fi's PAID DATA API (the owner, 2026-12-17; adsb_fi.ts "THE PAID DATA API").
 // DATA MODE needs BOTH the per-env base and the secret key. These cases hold:
@@ -142,5 +143,33 @@ describe("adsb.fi data mode: /healthz", () => {
       expect(rows.some((r) => "via" in r)).toBe(false);
       expect(rows.find((r) => r.id === "adsb_fi")).toEqual({ id: "adsb_fi", enabled: true, state: "closed" });
     }
+  });
+});
+
+// (i) THE SETTING, per environment (the owner's choice, 2026-12-17). Data mode needs the base in each env's vars;
+// production without it would ship the code and silently stay on the relays. The address itself is not written here
+// (above): the case holds staging and production EQUAL and well-formed, with no trailing slash (the code appends
+// "/v2/..."). CONTROL: production's UPSTREAM_ADSB_FI_ENABLED reads "true", so the block really is being read.
+describe("adsb.fi data mode: the per-env setting", () => {
+  const block = (name: string): string[] => {
+    const lines = toml.split(/\r?\n/);
+    const at = lines.findIndex((l) => l.trim() === `[${name}]`);
+    if (at < 0) return [];
+    const end = lines.findIndex((l, i) => i > at && /^\s*\[/.test(l));
+    return lines.slice(at + 1, end < 0 ? undefined : end);
+  };
+  const values = (name: string, key: string): string[] =>
+    block(name)
+      .map((l) => l.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`))?.[1])
+      .filter((v): v is string => v !== undefined);
+
+  it("(i) staging and production each set UPSTREAM_ADSB_FI_DATA_BASE once, to the same https value", () => {
+    expect(values("env.production.vars", "UPSTREAM_ADSB_FI_ENABLED")).toEqual(["true"]);
+    const stg = values("env.staging.vars", "UPSTREAM_ADSB_FI_DATA_BASE");
+    const prd = values("env.production.vars", "UPSTREAM_ADSB_FI_DATA_BASE");
+    expect(stg).toHaveLength(1);
+    expect(prd).toHaveLength(1);
+    expect(prd).toEqual(stg);
+    expect(prd[0]).toMatch(/^https:\/\/[a-z0-9.-]+\/[a-z0-9/]*[a-z0-9]$/);
   });
 });

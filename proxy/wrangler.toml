@@ -179,7 +179,7 @@ UPSTREAM_ADSB_FI_ENABLED = "true"
 # all. Re-point this in the same change as any production TTL move, never separately.
 UPSTREAM_ADSB_FI_BASE = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
-# adsb.fi's PAID DATA API, the TEST SERVER ONLY (the owner, 2026-12-17). Data mode needs this AND the secret
+# adsb.fi's PAID DATA API (the owner, 2026-12-17; here first, production on his word). Data mode needs this AND the secret
 # ADSBFI_API_KEY: with both, adsb_fi goes straight to the Data API with the key, and adsb_fi_b is off (adsb_fi.ts).
 # Without the secret this var does nothing.
 UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
@@ -359,6 +359,11 @@ UPSTREAM_ADSB_LOL_BASE_B = "https://relay-b.valarsystems.com"
 UPSTREAM_ADSB_FI_ENABLED = "true"
 UPSTREAM_ADSB_FI_BASE   = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
+# adsb.fi's PAID DATA API (on the owner's production word). Data mode needs this AND the secret ADSBFI_API_KEY,
+# which the owner enters himself: with both, adsb_fi goes straight to the Data API with the key and adsb_fi_b is
+# off (adsb_fi.ts); without the secret this var does nothing. test/adsbfi-data.test.ts (i) holds it equal to
+# staging's. The way back is a deploy of c3f786ed (relay mode), not an edit here.
+UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
 UPSTREAM_AIRPLANES_LIVE_ENABLED = "false"
 # CUTOVER 2026-08-26: adsbdb is OFF. Every route now comes from our own CC0
 # mirror (619,103 rt: keys, rule rev 3), verified by full per-shard enumeration
