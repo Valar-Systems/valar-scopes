@@ -44,6 +44,22 @@ inline ParseResult Refuse(List& out, int* bad, int index, ParseResult why) {
     return why;
 }
 
+// One token of a list text: from p up to the next separator (, ; \n \r) or the end, white space trimmed at both ends.
+// start/len give it (len 0 for an empty token). Returns true while another token follows, with p moved past the
+// separator; false at the end. THE ONE PLACE a list is split: Parse, HasEntry, Canonical, CustomOnly and NthToken all
+// take their tokens from here, so the page, the save and the radar cannot split one text two ways.
+inline bool NextToken(const char*& p, const char*& start, size_t& len) {
+    start = p;
+    while (*p != '\0' && !IsSeparator(*p)) ++p;
+    const char* end = p;
+    while (start < end && IsSpace(*start)) ++start;
+    while (end > start && IsSpace(end[-1])) --end;
+    len = (size_t)(end - start);
+    if (*p == '\0') return false;
+    ++p;
+    return true;
+}
+
 // Splits on , ; \n \r, trims, folds, skips empty tokens: the watchlist's parse (AircraftManager::Initialise).
 // On a refusal, *bad is the index of the offending entry (counting only non-empty ones) and the list is left empty.
 inline ParseResult Parse(const char* text, List& out, int* bad) {
@@ -51,13 +67,10 @@ inline ParseResult Parse(const char* text, List& out, int* bad) {
     if (bad) *bad = -1;
     int count = 0;
     const char* p = text ? text : "";
-    for (;;) {
-        const char* start = p;
-        while (*p != '\0' && !IsSeparator(*p)) ++p;
-        const char* end = p;
-        while (start < end && IsSpace(*start)) ++start;
-        while (end > start && IsSpace(end[-1])) --end;
-        size_t len = (size_t)(end - start);
+    for (bool more = true; more;) {
+        const char* start = nullptr;
+        size_t len = 0;
+        more = NextToken(p, start, len);
         if (len > (size_t)MAX_LEN) return Refuse(out, bad, count, ParseResult::TooLong);
         if (len > 0 && count == MAX_ENTRIES) return Refuse(out, bad, count, ParseResult::TooMany);
         if (len > 0 && count < MAX_ENTRIES) {  // the memory bound; the TooMany line above makes its else unreachable
@@ -65,11 +78,50 @@ inline ParseResult Parse(const char* text, List& out, int* bad) {
             out.entry[count][len] = '\0';
             ++count;
         }
-        if (*p == '\0') break;
-        ++p;
     }
     out.n = (uint8_t)count;
     return ParseResult::Ok;
+}
+
+// ---- the list as TEXT: what the settings page and its save do with the stored hl-list (H3) ----------------------
+
+// HasEntry -- the tick rule (fe 20:29:20Z, note 5): the box for `code` shows ticked when an entry of the stored text
+// EQUALS the code after the list's own normalisation (trimmed here, letter case ignored). Equality, never a prefix.
+// STUB (red first): answers false.
+inline bool HasEntry(const char* text, const char* code) {
+    (void)text;
+    (void)code;
+    return false;
+}
+
+// CanonicalExcept -- the text the save stores: the non-empty tokens, trimmed, joined by ", ", in their order; an EXACT
+// duplicate (byte for byte after trimming; fe default 4) kept once, the first; and any token equal to one of `codes`
+// (case ignored, as HasEntry) left out. Sink is anything with append(const char*, size_t).
+// STUB (red first): appends nothing.
+template <class Sink>
+inline void CanonicalExcept(const char* text, const char* const* codes, int n, Sink& out) {
+    (void)text;
+    (void)codes;
+    (void)n;
+    (void)out;
+}
+
+// Canonical: the stored form of a list text. CustomOnly: what the custom box shows, the entries no box stands for.
+template <class Sink>
+inline void Canonical(const char* text, Sink& out) { CanonicalExcept(text, nullptr, 0, out); }
+template <class Sink>
+inline void CustomOnly(const char* text, const char* const* codes, int n, Sink& out) {
+    CanonicalExcept(text, codes, n, out);
+}
+
+// NthToken -- the n-th NON-EMPTY token, counted from 0 as Parse's *bad counts: the entry a refusal names.
+// STUB (red first): finds nothing.
+inline bool NthToken(const char* text, int n, const char*& start, size_t& len) {
+    (void)text;
+    (void)n;
+    start = nullptr;
+    len = 0;
+    return false;
 }
 
 inline bool StartsWithFolded(const char* field, const char* entry) {

@@ -24,4 +24,14 @@ constexpr Rgb TABLE[COUNT] = {
     {190, 120, 60},  // C12, gold
 };
 
+// ColorIndexOf -- the ONE rule for an hl-color text, stored or posted (fe 20:29:20Z, default 2): "" means index 0;
+// exactly one digit 0..COUNT-1 is that index; anything else is refused, never coerced. The load then colors nothing
+// (and says so on serial); the save answers NOT SAVED.
+// STUB (red first): refuses everything.
+inline bool ColorIndexOf(const char* s, uint8_t& out) {
+    (void)s;
+    (void)out;
+    return false;
+}
+
 }  // namespace hlcolor
