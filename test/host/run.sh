@@ -2460,6 +2460,41 @@ exit "$fail"
 )
 note_block $? "highlight page"
 
+# The live count under the "Also color" box (the owner's word of 17 Dec: "live count: yes, with the long-entry note").
+# highlight_count_page.mjs lifts the page's own script out of src/ConfigurationWebServer.cpp and runs it under node on a
+# corpus; test_highlight_count.cpp grades what it shows against the save, computed through include/PrefixMatch.h. No
+# node is the RIG, never a pass. Its plants: python -I test/host/sabotage_highlight_count.py (the full-driver pass).
+echo
+echo "== highlight live count: the page's script against the save's rule (PrefixMatch.h) =="
+(
+  fail=0
+if ! command -v node >/dev/null 2>&1; then
+  echo "FAIL: no node found; the page's script cannot run. This is the RIG, not the code."
+  exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_highlight_count.cpp" \
+      -o "$OUT/test_highlight_count.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the live-count grader did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+node "$ROOT/test/host/highlight_count_page.mjs" "$ROOT/src/ConfigurationWebServer.cpp" "$OUT/highlight_count.txt"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL: the page's script could not be lifted or run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+"$OUT/test_highlight_count.exe" "$OUT/highlight_count.txt"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight live count"
+
 # The black edge, painted from a kept shape (include/MarkerShape.h): pixel for pixel the marker and its 8 black copies.
 # "Today" is src/AircraftManager.cpp's own text, cut out by cut_marker.py, which also checks the wiring (W1).
 echo

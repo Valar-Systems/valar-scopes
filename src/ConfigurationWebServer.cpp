@@ -944,6 +944,34 @@ R"(
                     <div class="grid3">)" HL_AIRLINES(HL_BOX_HTML) R"(</div>
                     <span class="hint">Flights sold as United Express, Delta Connection or American Eagle carry the code of the airline that flies them, so tick that airline (for example SkyWest).</span>
                     <label class="stack"><span>Also color (callsign / tail / ICAO / type, comma-separated):</span><textarea name="hl-custom" rows="2">%HL_CUSTOM%</textarea></label>
+                    <span class="hint" id="hl-n"></span>
+                    <script>
+                    (function(){
+                      var f=document.getElementById('cfg'), n=document.getElementById('hl-n'), en=new TextEncoder();
+                      function sp(c){ return c==' '||c=='\t'||c=='\n'||c=='\v'||c=='\f'||c=='\r'; }
+                      function count(){
+                        var s=f.elements['hl-custom'].value, q=f.querySelectorAll('[name=hl-a]:checked'), u=[], l='', i, t, b, e, a;
+                        for(i=0;i<q.length;i++) s+=','+q[i].value;
+                        a=s.split(/[,;\r\n]/);
+                        for(i=0;i<a.length;i++){
+                          t=a[i]; b=0; e=t.length;
+                          while(b<e&&sp(t[b])) b++;
+                          while(e>b&&sp(t[e-1])) e--;
+                          t=t.slice(b,e);
+                          if(t&&u.indexOf(t)<0){ u.push(t); if(!l&&en.encode(t).length>15) l=t; }
+                        }
+                        n.textContent=(u.length>16?u.length+' of 16 entries used: remove '+(u.length-16)+' before saving, or the list will not be saved.'
+                          :u.length+' of 16 entries used (each ticked airline counts as one).')+(l?' "'+l+'" is longer than 15 characters.':'');
+                      }
+                      f.addEventListener('input',count); f.addEventListener('change',count); count();
+                    })();
+                    </script>)"
+    // The live count under the box (the owner's word of 17 Dec, "live count: yes, with the long-entry note"). It counts
+    // the way /save does below: the custom text, then each ticked code, split on , ; CR LF, trimmed of IsSpace's six
+    // characters and no others (JS trim() would also strip a no-break space, which the save keeps), exact duplicates
+    // once; and it names the first entry over 15 UTF-8 bytes in the save's own words. test/host/test_highlight_count.cpp
+    // grades it against PrefixMatch.h, through this very script lifted out by test/host/highlight_count_page.mjs.
+    R"(
                     <span class="hint">A callsign or ICAO hex code colors an aircraft as soon as it appears. A tail number or aircraft type colors it only once the aircraft's details have been looked up, so it can take a while, and some aircraft never get them.</span>
                     <div class="grid4 hlc">
                         <label class="check"><input name="hl-color" type="radio" value="0" %HLC_0%><span style="background:%HLS_0%"></span></label>

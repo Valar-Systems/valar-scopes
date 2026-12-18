@@ -306,6 +306,11 @@ jobs:
         run: pip install --upgrade platformio pillow==12.3.0 pyelftools==0.33   # pillow: R0/R0b (A12.18), pinned: R0a' rests on its rasteriser; pyelftools: image-compare (#656)
       - name: Build blipscope-s3-128 (installs the cross-compiler and the libraries)
         run: pio run -e blipscope-s3-128
+      # node: the highlight live count runs the settings page's own script (run.sh's "highlight live count" block and
+      # sabotage_highlight_count.py's control and full runs); with none on PATH that block is the RIG, never a pass.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       - name: Host tests
         run: bash test/host/run.sh
 
