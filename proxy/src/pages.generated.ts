@@ -745,10 +745,11 @@ export const supportHtml = `<!DOCTYPE html>
     <p>This is the one setting that matters most: it is the centre of your radar,
        and until it is right the scope is watching the wrong patch of sky.</p>
     <ol>
-      <li>Go to <a href="https://www.gps-coordinates.org">gps-coordinates.org</a>
-          and search your address.</li>
-      <li>Copy the <b>latitude</b> and <b>longitude</b> it gives you.</li>
-      <li>Paste them into <b>Location</b> on the config page and save.</li>
+      <li>On the config page, press <b>Use my location</b> and let your browser share it.
+          Blipscope saves it straight away.</li>
+      <li>If that doesn't work, find your numbers at
+          <a href="https://www.gps-coordinates.org">gps-coordinates.org</a>, paste them into
+          <b>Location</b>, and save.</li>
     </ol>
     <p>Then set <b>Radar radius</b> — how far out the scope reaches. It is capped at
        about 222 km / 138 mi to stay inside the data rate limits.</p>
