@@ -476,10 +476,10 @@ entrypoint = "BendFeed"
 - **Past 120 s of age,** `stale` is `true` and `aircraft` is `[]`. The cutoff is applied here, not left to the site.
 - **Attribution:** show `attribution` with the planes, **linked to `attribution_url`**. adsb.lol's ODbL requires the credit; for adsb.fi it is a condition of the permission below.
 
-**Permission and scope:** Samuli (adsb.fi) is OK with valarscopes.com showing live adsb.fi data **for Bend only** (Daniel reported it 2026-10-21).
+**Permission and scope:** adsb.fi's operator is OK with valarscopes.com showing live adsb.fi data **for Bend only** (Daniel reported it 2026-10-21).
 - Every page that shows the data credits adsb.fi with a link to adsb.fi.
 - The feed is **Bend only by construction**: one fixed snapshot, and `snapshot()` takes no place (test B12 refuses one).
-- Showing any other location needs Samuli's OK first. It is a licensing change before it is a code change.
+- Showing any other location needs adsb.fi's OK first. It is a licensing change before it is a code change.
 
 **Counts** go to Analytics Engine, on index `sitefeed`: `written`, `skipped_not_covered`, `refused_30s`, `refused_older` and `write_error`. They are counts only, with no location. `refused_30s` keeps its original name; it counts refusals by the current 10 s rule. `refused_older` counts a snapshot refused because its upstream data is older than the stored one's (keep the newest, 2026-11-05). `dbflags_bad` is one point per STORED write, including 0: `doubles [bad, n]`, the marked aircraft and all aircraft in that snapshot.
 

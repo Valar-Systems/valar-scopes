@@ -35,7 +35,7 @@ export const FEEDS: UpstreamAircraftFeed[] = [adsbLol, adsbLolB, adsbFi, adsbFiB
 //               shared per-colo egress, not adsb.fi policy -- both relay IPs answer
 //               200 unauthenticated. The reorder went in THAT DAY, on those
 //               operational grounds. (Landed 2026-07-31, commit 8ad96e0.)
-//   2026-08-05  Samuli's written grant arrived: commercial use for a paid hardware
+//   2026-08-05  adsb.fi's written grant arrived: commercial use for a paid hardware
 //               product "including the caching system", conditional on the Open Data
 //               API rate limit and nothing else.
 //
