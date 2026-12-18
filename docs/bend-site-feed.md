@@ -168,7 +168,7 @@ Graded on `5c055b3`. Every check came out as predicted, and every sabotage turne
 
 ## Addendum 2, 2026-10-21 (before the code it predicts): the adsb.fi permission, and Bend only by construction
 
-**The permission, as Daniel reported it (2026-10-21):** adsb.fi's operator is OK with valarscopes.com showing live adsb.fi data **for Bend only.**
+**The permission, as the owner reported it (2026-10-21):** adsb.fi's operator is OK with valarscopes.com showing live adsb.fi data **for Bend only.**
 - This answers the licensing question in "Not decided here" above, for that scope and nothing wider.
 - Showing any other location needs adsb.fi's OK first.
 - Every page that shows the data credits adsb.fi **with a link to adsb.fi.**
