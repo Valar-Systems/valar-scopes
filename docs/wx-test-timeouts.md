@@ -53,3 +53,66 @@ out at vitest's 5,000 ms default, with no wrong answer. The re-run of the failed
 - **TO3, as predicted:** with the K4′ test's timeout planted at 1 ms (applied: sha `b797b650eccb` → `f977a07b9245`),
   the test is **red, "Test timed out in 1ms"**. The file was restored from a byte copy (sha `b797b650eccb` again).
 - **TO4** is read from the PR's finished CI run.
+
+## 2026-12-17: K4′ made fast, WS2 split in four (the "not taken" above, reversed)
+
+**Why now.** Main's push CI at `a861c135` failed on both attempts on exactly these two tests. This time it was not
+vitest's timeout: the pool's connection dropped mid-run ("Network connection lost", from workerd). Read with
+`tools/wx/ci_durations.py`, run 50138088983:
+
+| attempt | K4′'s sabotage | WS2 |
+|---|---|---|
+| 1 | 6,292 ms, failed | 6,815 ms, failed |
+| 2 | 6,046 ms, failed | 6,532 ms, failed |
+
+A WS2 pass at 6,118 ms had been seen before, so there is **no duration threshold**. The drop hits whatever test is
+running, and a long test is more exposed to it. The explicit timeouts above stay; they answer vitest's limit, which
+is a different thing.
+
+**The reversal.** The fix above considered a faster K4′ and did not take it, because that ruling kept the checks
+unchanged. The reviewer's lead of 2026-12-16 and the plan's after-launch item asked for it; the orchestrator set the
+timing on 2026-12-17. **Test code only: nothing under `proxy/src/` changes.** It merged as #924 (squash `a2e8f4929cfa`),
+holding the two test files and nothing else, so that it could merge past a red main if that were needed. This record
+and the `ci_durations.py` change followed separately.
+
+**The changes.**
+
+- **K4′:** `roundTripDiffs` walks the grid tile by tile. It reads each tile's first cell through the same reader
+  (`tiledCellAt`). If that throws, the tile was never produced, and all its cells count as differing without being
+  read. This is exact, not an estimate: the reader decides "not fetched" from the tile alone, so a tile's cells all
+  throw or none do. On the 3 × 2 grid this replaces about 491,000 caught throws with 2.
+- **WS2:** the 200-crop test becomes four tests, one per range (25, 80, 160, 300), each over the same 50 airports
+  and each keeping the 60 s timeout. The CONTROL (50 × 4 = 200) is unchanged and is what makes the four add up.
+  WS2's sabotage test is unchanged.
+- **`tools/wx/ci_durations.py`** reads the four new titles and keeps the old one for older runs. A missing line now
+  reads "no duration line (<= 300 ms if the job passed)", because vitest prints a duration only for a test over
+  300 ms.
+
+**Readings.** Local runs on Windows, two before and two after; the predictions were registered before any of them.
+
+| | before | after |
+|---|---|---|
+| K4′'s sabotage | 3,407 / 3,504 ms, count 1,001,498 | 63 / 60 ms, count **1,001,498 (equal)** |
+| WS2 | one test, 1,291 / 1,207 ms | four parts, 133-524 ms each; sums 1,202 / 1,205 ms |
+| the two files | 69 of 69 pass | 72 of 72 pass |
+
+- **One prediction missed:** the r=300 part was predicted to take under 40 % of the old test's time, and took
+  41.9 % / 41.2 %. It was recorded as a miss and not re-worded.
+- **On CI** (#924's pull-request run, read with `ci_durations.py`): K4′'s sabotage printed no duration line, so it
+  took under 300 ms. The WS2 parts took 890 / 1,627 / 1,702 / 2,579 ms, each under the predicted 3,000 ms.
+  - That runner was slow: the four parts sum to 6,798 ms, about the old single test's worst.
+  - So the split cuts each test's exposure to the drop, not the total.
+  - r=300 is now the longest piece. Splitting it further is not proposed unless the drop lands on it.
+- **The sabotages bite:**
+  - the true meta handed to K4′'s sabotage gives a count of 0, and the test is red;
+  - a broken shortcut (missing tiles counted as 0) keeps K4′ green but gives 510,498 = 1,001,498 − 491,000. So the
+    equality of the count is the check that catches it, not the `> 0`;
+  - ty/tx swapped in the worker's own tile reader (`src/wx/handler.ts`, planted and restored) turns WS2 parts red.
+- **On Windows, when a WS2 part is already red, a later part can abort the file with EBUSY; the run stays red.**
+  This was seen under the handler sabotage: the storage pop could not unlink an R2 blob file. With the unsplit test
+  in place, the same plant did not abort the file, so the split is what exposes it. It never turns a red into a
+  green. That Linux CI cannot show it (an open file unlinks on Linux) is reasoning, not measured. One possible cause
+  is unproven: range-read bodies left open in the handler when one read fails. That would be `src/`, outside this
+  change, and a candidate for its own item.
+- **The next candidate, not changed here:** Stage 1c's MP3 (`wx-opera.test.ts`) took 3,116 ms locally, about K4′'s
+  old size.
