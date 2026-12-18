@@ -423,7 +423,7 @@ See [proxy/FEED-SOURCING.md](proxy/FEED-SOURCING.md) for the full analysis + out
   this file, and a tracker that lags the artifact on the thing you read it for is worse
   than none — so on flash day, trust those two.
 
-  - **adsb.fi — PRIMARY, permitted commercially in writing.** Samuli granted commercial
+  - **adsb.fi — PRIMARY, permitted commercially in writing.** adsb.fi's operator granted commercial
     use *including caching* on **2026-08-05** ("If you can keep usage within the Open Data
     API rate limit, I am happy to let you use it for your mentioned purpose, including the
     caching system"), where the stated purpose was a paid hardware product, and separately
@@ -554,7 +554,7 @@ See [proxy/FEED-SOURCING.md](proxy/FEED-SOURCING.md) for the full analysis + out
     (`67.205.155.80`, `104.238.156.243`) get **HTTP 200** unauthenticated. *(Resolved
     2026-07-29.)*
   - The **licence blocker** was a reading of adsb.fi's *published terms* while a written
-    grant to us already existed in the thread. Samuli granted commercial use *including
+    grant to us already existed in the thread. adsb.fi's operator granted commercial use *including
     caching* on **2026-08-05**, conditional on the rate limit and nothing else. See the
     authoritative entry above.
   - The **"1 req/s is below fleet need"** figure was never measured against. It has been

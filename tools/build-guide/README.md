@@ -1,14 +1,17 @@
 # DIY Kit build guide renders
 
 The step pictures in [`docs/images/build-guide-v5/`](../../docs/images/build-guide-v5) are
-highlighted CAD views rendered from the Fusion model **Blipscope V5** (Blipscope project,
-Hardware folder). The support page's "Building a DIY Kit" section
+highlighted CAD views rendered from two Fusion models in the Blipscope project's Hardware
+folder: steps 01-05 from **Blipscope V5**, steps 06-10 from **Blipscope 1.28**, the only
+model with the current USB port mount (two M2.2 thread-forming screws into the port block,
+no nuts). Each step in `v5_steps.py` names its model, and `stage.py` refuses to run in any
+other document. The support page's "Building a DIY Kit" section
 ([`proxy/pages/support.html`](../../proxy/pages/support.html)) shows them, and
 [`make_pdf.py`](make_pdf.py) turns that same section into the printable
 [`docs/Blipscope-Build-Guide.pdf`](../../docs/Blipscope-Build-Guide.pdf).
 
-Colours: blue is the part added in the step, red the screws, orange the nuts; parts
-already in place keep their own colour or go neutral gray.
+Colours: blue is the part added in the step, red the screws; parts already in place keep
+their own colour or go neutral gray.
 
 | File | Runs in | Role |
 | --- | --- | --- |
@@ -25,7 +28,7 @@ state file after the document, and adds `hide` / `hide_bodies` to a step.
 
 ## Re-rendering an image
 
-1. In Fusion, with **Blipscope V5** active and no command dialog open, run a loader
+1. In Fusion, with the step's model active and no command dialog open, run a loader
    through the Fusion MCP with the step name:
 
    ```python
@@ -63,10 +66,23 @@ changes after the proxy Worker is deployed.
 
 ## Gotchas
 
-- All the case screws (bezel, bottom, back plate) are one Fusion component, and a colour
-  applies to the component's body, so every instance takes the same colour. Each view
-  keeps the screws it doesn't highlight out of sight (see the comments in `v5_steps.py`).
+- All the case screws (bezel, bottom, back plate, and in Blipscope 1.28 the USB port) are
+  one Fusion component, and a role colour normally applies to the component's body, so every
+  instance takes the same colour. The 1.28 steps list that component in `occ_colour`, so
+  `stage.py` colours its instances one by one instead (their body has no appearance of its
+  own, so an occurrence colour shows): in 08 the back-plate pair is red and the port pair
+  stays steel. The V5 steps keep the screws they don't highlight out of sight.
+- Blipscope 1.28 carries a render-only collar stripe: two Split Face features, "CW collar
+  split 1/2", and five face colours on the front housing. Suppress the two splits while
+  rendering 08-10 (their edges draw on the housing) and unsuppress them afterwards; check
+  that the five stripe faces kept their colour.
+- Stage a step in its own run after switching or opening the document. Staged in the same
+  run as the switch, the camera came out metres away (`viewExtents` stayed at 0.4).
 - The camera needs `viewExtents` set as well as eye and target: left at this document's
   stale 0.4 cm, Fusion put the eye metres away. `stage.py` sets it.
 - The base used to take four screws; the front pair (`...Screws for Plastic:10` and `:11`,
   under the front pads) was dropped from the design and the model on 2026-12-02.
+- The build order changed on 2026-12-17: the base's two screws now go in last (step 10),
+  after the back plate and the pads, so 05 shows only the front housing dropping into the
+  lip. The USB port's pan-head screws and nuts were replaced by two of the case screws
+  (06), so no picture is orange any more.
