@@ -199,7 +199,8 @@ async function claimName(env: Env, id: string, wanted: string): Promise<string> 
   return id.slice(0, 8);
 }
 
-export async function handleLeaderboardSubmit(request: Request, env: Env): Promise<Response> {
+// deviceId is the VERIFIED id (index.ts passes auth.deviceId, as /config does), never a header or the body.
+export async function handleLeaderboardSubmit(request: Request, env: Env, deviceId: string): Promise<Response> {
   let body: unknown;
   try {
     body = await request.json();
@@ -208,6 +209,10 @@ export async function handleLeaderboardSubmit(request: Request, env: Env): Promi
   }
   const sub = parseSubmission(body);
   if (!sub) return errorResponse(400, "bad_submission");
+  // A device writes its own row and nothing else. The firmware sends the same value as the body's id and as
+  // X-Blip-Device (both are its LeaderboardId()), so this refuses no real board, and it runs before any KV
+  // read or write: a refused submit stores no row, no name and no First! claim.
+  if (sub.id !== deviceId) return errorResponse(403, "id_mismatch");
 
   const now = Date.now();
   const nowMonth = monthOf(now);

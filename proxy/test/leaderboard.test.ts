@@ -2,7 +2,8 @@ import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rarityMultiplier } from "../src/leaderboard";
 import { deviceLabel } from "../src/devlabel";
-import { AUTH_HEADERS, call, TEST_KEY } from "./helpers";
+import { deriveDeviceKey } from "../src/deviceauth";
+import { AUTH_HEADERS, call, TEST_DEVICE_SECRET, TEST_KEY } from "./helpers";
 
 // Capture the structured console lines the submit path emits, so a diagnostic
 // that is supposed to fire can be shown firing rather than assumed to.
@@ -29,11 +30,21 @@ async function captureLogs<T>(fn: () => Promise<T>): Promise<{ result: T; events
 const API = "/api/v1/blipscope";
 const PAGE = "/blipscope";
 
-// A leaderboard submit: authed POST with a JSON body.
-function submit(body: unknown, headers: Record<string, string> = {}, path = `${API}/leaderboard`): Request {
+// The headers a device with this id sends: the id itself and the key the Worker derives for it
+// (src/deviceauth.ts deriveDeviceKey, the same HMAC that made TEST_KEY).
+async function authFor(id: string): Promise<Record<string, string>> {
+  return { "X-Blip-Device": id, "X-Blip-Key": await deriveDeviceKey(TEST_DEVICE_SECRET, id) };
+}
+
+// A leaderboard submit: authed POST with a JSON body. It authenticates AS the body's id when that id is well-formed,
+// because the handler refuses a body id that is not the verified one (the firmware sends the same value in both
+// places). A malformed id keeps the fixed test device, so the body check still answers first. Caller headers win.
+async function submit(body: unknown, headers: Record<string, string> = {}, path = `${API}/leaderboard`): Promise<Request> {
+  const id = (body as { id?: unknown } | null)?.id;
+  const auth = typeof id === "string" && /^[0-9a-f]{8,32}$/.test(id) ? await authFor(id) : AUTH_HEADERS;
   return new Request(`https://proxy.test${path}`, {
     method: "POST",
-    headers: { ...AUTH_HEADERS, "Content-Type": "application/json", ...headers },
+    headers: { ...auth, "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -54,7 +65,7 @@ afterEach(async () => {
 describe("POST /v1/leaderboard", () => {
   it("stores a submission and returns the device's standing", async () => {
     const res = await call(
-      submit({ id: ID_A, name: "Redmond Radar", radiusKm: 48, claimed: { airlines: 12, countries: 3, airports: 20 }, claimedTypes: ["A320", "B738", "C17"] }),
+      await submit({ id: ID_A, name: "Redmond Radar", radiusKm: 48, claimed: { airlines: 12, countries: 3, airports: 20 }, claimedTypes: ["A320", "B738", "C17"] }),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; name: string; rank: number; points: number };
@@ -66,7 +77,7 @@ describe("POST /v1/leaderboard", () => {
   });
 
   it("rejects malformed bodies and unauthed requests", async () => {
-    expect((await call(submit({ id: "nope" }))).status).toBe(400);
+    expect((await call(await submit({ id: "nope" }))).status).toBe(400);
     const noKey = new Request(`https://proxy.test${API}/leaderboard`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -76,22 +87,22 @@ describe("POST /v1/leaderboard", () => {
   });
 
   it("keeps counts monotonic -- a lower resubmission cannot shrink the tally", async () => {
-    await call(submit({ id: ID_A, name: "A", claimed: { airlines: 20, countries: 5, airports: 10 }, claimedTypes: ["A320", "B738"] }));
-    const res = await call(submit({ id: ID_A, name: "A", claimed: { airlines: 3, countries: 1, airports: 0 }, claimedTypes: [] }));
+    await call(await submit({ id: ID_A, name: "A", claimed: { airlines: 20, countries: 5, airports: 10 }, claimedTypes: ["A320", "B738"] }));
+    const res = await call(await submit({ id: ID_A, name: "A", claimed: { airlines: 3, countries: 1, airports: 0 }, claimedTypes: [] }));
     const body = (await res.json()) as { points: number };
     // still 2 types (x1) + 20 airlines + 5 countries + 10 airports (nothing shrank)
     expect(body.points).toBe(2 * 10 + 20 * 5 + 5 * 25 + 10 * 2);
   });
 
   it("suffixes a display-name collision from a different device", async () => {
-    await call(submit({ id: ID_A, name: "Ace", claimed: {}, claimedTypes: [] }));
-    const res = await call(submit({ id: ID_B, name: "Ace", claimed: {}, claimedTypes: [] }));
+    await call(await submit({ id: ID_A, name: "Ace", claimed: {}, claimedTypes: [] }));
+    const res = await call(await submit({ id: ID_B, name: "Ace", claimed: {}, claimedTypes: [] }));
     expect(((await res.json()) as { name: string }).name).toBe("Ace 2");
   });
 
   it("clamps an implausible one-shot country jump for an existing device", async () => {
-    await call(submit({ id: ID_A, name: "A", claimed: { countries: 2 }, claimedTypes: [] }));
-    const res = await call(submit({ id: ID_A, name: "A", claimed: { countries: 500 }, claimedTypes: [] }));
+    await call(await submit({ id: ID_A, name: "A", claimed: { countries: 2 }, claimedTypes: [] }));
+    const res = await call(await submit({ id: ID_A, name: "A", claimed: { countries: 500 }, claimedTypes: [] }));
     const body = (await res.json()) as { points: number };
     // countries clamped to prev(2) + 10/day cap = 12
     expect(body.points).toBe(12 * 25);
@@ -111,10 +122,10 @@ describe("leaderboard scoring & rarity", () => {
     // 20 filler devices all with B738 (common); device A adds a rare C17 that
     // only it has -> 1/21 = 4.7% < 5% -> x5.
     for (let i = 0; i < 20; i++) {
-      await call(submit({ id: `f000${(1000 + i)}`, name: `F${i}`, claimed: {}, claimedTypes: ["B738"] }));
+      await call(await submit({ id: `f000${(1000 + i)}`, name: `F${i}`, claimed: {}, claimedTypes: ["B738"] }));
     }
-    await call(submit({ id: ID_A, name: "A", claimed: {}, claimedTypes: ["B738", "C17"] }));
-    const res = await call(submit({ id: ID_A, name: "A", claimed: {}, claimedTypes: ["B738", "C17"] }));
+    await call(await submit({ id: ID_A, name: "A", claimed: {}, claimedTypes: ["B738", "C17"] }));
+    const res = await call(await submit({ id: ID_A, name: "A", claimed: {}, claimedTypes: ["B738", "C17"] }));
     const body = (await res.json()) as { rank: number; points: number; rarestType: string; rarestPct: number };
     // B738 x1 (21/21) *10 + C17 x5 (1/21) *10 = 10 + 50 = 60
     expect(body.points).toBe(60);
@@ -127,7 +138,7 @@ describe("leaderboard scoring & rarity", () => {
 
 describe("public leaderboard pages", () => {
   it("serves both scopes in one response, shaped for the static page", async () => {
-    await call(submit({
+    await call(await submit({
       id: ID_A, name: "Alpha",
       counts: { types: 156, airlines: 120, countries: 8, airports: 183 },
       claimed: { types: 1, airlines: 9, countries: 4, airports: 5 },
@@ -160,7 +171,7 @@ describe("public leaderboard pages", () => {
     // Both submit the same claims, so lifetime is a tie broken by insertion; the
     // point is that each scope reports ITS OWN points under the same key, which
     // is what lets the page render a row without knowing which tab it is on.
-    await call(submit({ id: ID_A, name: "Alpha", claimed: { airlines: 20 }, claimedTypes: ["A320", "B738"] }));
+    await call(await submit({ id: ID_A, name: "Alpha", claimed: { airlines: 20 }, claimedTypes: ["A320", "B738"] }));
     const body = (await (await call(new Request(`https://proxy.test${PAGE}/leaderboard.json`))).json()) as any;
     const life = body.lifetime.rows.find((r: any) => r.name === "Alpha");
     const seas = body.season.rows.find((r: any) => r.name === "Alpha");
@@ -178,7 +189,7 @@ describe("public leaderboard pages", () => {
   });
 
   it("serves the board page as static markup that fetches its own data", async () => {
-    await call(submit({ id: ID_A, name: "Alpha", claimed: { countries: 15 }, claimedTypes: ["A320"] }));
+    expect((await call(await submit({ id: ID_A, name: "Alpha", claimed: { countries: 15 }, claimedTypes: ["A320"] }))).status).toBe(200);
     const page = await call(new Request(`https://proxy.test${PAGE}/leaderboard`));
     expect(page.status).toBe(200);
     expect(page.headers.get("Content-Type")).toContain("text/html");
@@ -192,7 +203,7 @@ describe("public leaderboard pages", () => {
   });
 
   it("still renders a device profile server-side", async () => {
-    await call(submit({ id: ID_A, name: "Alpha", claimed: { countries: 15 }, claimedTypes: ["A320"] }));
+    await call(await submit({ id: ID_A, name: "Alpha", claimed: { countries: 15 }, claimedTypes: ["A320"] }));
     const profile = await call(new Request(`https://proxy.test${PAGE}/leaderboard/${ID_A}`));
     expect(profile.status).toBe(200);
     const html = await profile.text();
@@ -206,7 +217,7 @@ describe("public leaderboard pages", () => {
   });
 
   it("awards the First! badge to the earliest logger of a type", async () => {
-    await call(submit({ id: ID_A, name: "Alpha", claimed: {}, claimedTypes: ["A320"] }));
+    await call(await submit({ id: ID_A, name: "Alpha", claimed: {}, claimedTypes: ["A320"] }));
     const profile = await call(new Request(`https://proxy.test${PAGE}/leaderboard/${ID_A}`));
     expect(await profile.text()).toContain("First!");
   });
@@ -219,7 +230,7 @@ describe("tap-to-claim scoring (v2)", () => {
   it("does not rank a legacy submission that has no claimedTypes field", async () => {
     // Exactly what v3 firmware sends: counts + typeCodes, no claim data at all.
     const res = await call(
-      submit({ id: ID_A, name: "Legacy", counts: { types: 90, airlines: 40, countries: 12, airports: 80 }, typeCodes: ["A320", "B738", "C17"] }),
+      await submit({ id: ID_A, name: "Legacy", counts: { types: 90, airlines: 40, countries: 12, airports: 80 }, typeCodes: ["A320", "B738", "C17"] }),
     );
     const body = (await res.json()) as { ok: boolean; legacy: boolean; rank: number; points: number };
     expect(body.ok).toBe(true);
@@ -234,7 +245,7 @@ describe("tap-to-claim scoring (v2)", () => {
 
   it("distinguishes 'claimed nothing yet' from 'legacy firmware'", async () => {
     // An empty ARRAY is a real, rankable score of zero -- unlike a missing field.
-    const res = await call(submit({ id: ID_B, name: "Fresh", claimed: {}, claimedTypes: [] }));
+    const res = await call(await submit({ id: ID_B, name: "Fresh", claimed: {}, claimedTypes: [] }));
     const body = (await res.json()) as { legacy: boolean; rank: number; points: number };
     expect(body.legacy).toBe(false);
     expect(body.points).toBe(0);
@@ -243,7 +254,7 @@ describe("tap-to-claim scoring (v2)", () => {
 
   it("scores claims and ignores the seen counts entirely", async () => {
     const res = await call(
-      submit({
+      await submit({
         id: ID_A,
         name: "Spotter",
         counts: { types: 500, airlines: 400, countries: 90, airports: 900 }, // huge antenna
@@ -259,7 +270,7 @@ describe("tap-to-claim scoring (v2)", () => {
 
   it("shows claimed-of-seen on the public profile", async () => {
     await call(
-      submit({
+      await submit({
         id: ID_A, name: "Alpha",
         counts: { types: 153, airlines: 120, countries: 8, airports: 34 },
         claimed: { types: 47, airlines: 30, countries: 5, airports: 12 },
@@ -275,10 +286,10 @@ describe("tap-to-claim scoring (v2)", () => {
     // Nine devices all claim B738; only ID_A also claims C17. C17 is therefore
     // held by 1 of 10 (<25% -> x2) while B738 is at 100% (x1).
     for (let i = 0; i < 9; i++) {
-      await call(submit({ id: `f000${1000 + i}`, name: `F${i}`, claimed: {}, claimedTypes: ["B738"] }));
+      await call(await submit({ id: `f000${1000 + i}`, name: `F${i}`, claimed: {}, claimedTypes: ["B738"] }));
     }
-    await call(submit({ id: ID_A, name: "A", claimed: {}, claimedTypes: ["B738", "C17"] }));
-    const res = await call(submit({ id: ID_A, name: "A", claimed: {}, claimedTypes: ["B738", "C17"] }));
+    await call(await submit({ id: ID_A, name: "A", claimed: {}, claimedTypes: ["B738", "C17"] }));
+    const res = await call(await submit({ id: ID_A, name: "A", claimed: {}, claimedTypes: ["B738", "C17"] }));
     const body = (await res.json()) as { points: number; rarestType: string };
     expect(body.rarestType).toBe("C17");
     expect(body.points).toBe(10 * 1 + 10 * 2); // B738 x1 + C17 x2
@@ -286,10 +297,10 @@ describe("tap-to-claim scoring (v2)", () => {
 
   it("extends the streak on a new claim, not on a new sighting", async () => {
     // First submit establishes the row and a 1-day streak from its first claim.
-    await call(submit({ id: ID_A, name: "A", claimed: { airlines: 1 }, claimedTypes: ["A320"] }));
+    await call(await submit({ id: ID_A, name: "A", claimed: { airlines: 1 }, claimedTypes: ["A320"] }));
     // Second submit adds SEEN volume but no new claims: nothing to extend.
     const res = await call(
-      submit({ id: ID_A, name: "A", counts: { types: 999, airlines: 999 }, claimed: { airlines: 1 }, claimedTypes: ["A320"] }),
+      await submit({ id: ID_A, name: "A", counts: { types: 999, airlines: 999 }, claimed: { airlines: 1 }, claimedTypes: ["A320"] }),
     );
     const body = (await res.json()) as { points: number };
     expect(body.points).toBe(10 + 5); // unchanged by the seen flood
@@ -338,8 +349,9 @@ describe("legacy URL compatibility (docs/web-url-convention.md)", () => {
 
   it("serves the leaderboard POST identically on both path families", async () => {
     const payload = { id: ID_A, name: "Twin", claimed: { airlines: 3, countries: 2, airports: 4 }, claimedTypes: ["A320", "B738"] };
-    const viaNew = await call(submit(payload));
-    const viaOld = await call(submit(payload, {}, "/v1/leaderboard"));
+    const viaNew = await call(await submit(payload));
+    const viaOld = await call(await submit(payload, {}, "/v1/leaderboard"));
+    expect(viaNew.status).toBe(200); // two identical refusals would also be "identical"
     expect(viaOld.status).toBe(viaNew.status);
     // Same handler, so the second submit is simply idempotent against the first:
     // identical stored row, identical standing back.
@@ -452,7 +464,9 @@ describe("legacy URL compatibility (docs/web-url-convention.md)", () => {
     const body = { id: ID_A, name: "Foreign", claimed: { airlines: 9 }, claimedTypes: ["A320", "B738"] };
     const res = await call(new Request("https://proxy.test/api/v1/missileer/leaderboard", {
       method: "POST",
-      headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+      // AS the body's id: a routed submit would then be accepted and write, so an empty store can only mean it
+      // was never routed (with another id's key, the id check would refuse it and hide a routing regression).
+      headers: { ...(await authFor(ID_A)), "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }));
     expect(res.status).not.toBe(200);
@@ -476,18 +490,19 @@ describe("clamp logging makes silent drift self-announcing", () => {
     // The signal is the absence of noise, so the quiet case is the one that
     // matters most: if a healthy submit logged a clamp, the log would be
     // worthless the moment a real one appeared.
-    const { events } = await captureLogs(() =>
-      call(submit({ id: ID_A, name: "Quiet", claimed: { types: 2, airlines: 1, countries: 1, airports: 2 }, claimedTypes: ["A320", "B738"] })),
+    const { result, events } = await captureLogs(async () =>
+      call(await submit({ id: ID_A, name: "Quiet", claimed: { types: 2, airlines: 1, countries: 1, airports: 2 }, claimedTypes: ["A320", "B738"] })),
     );
+    expect(result.status).toBe(200); // a refused submit would log nothing too
     expect(events.filter((e) => e.evt === "lb_clamp")).toHaveLength(0);
   });
 
   it("logs a floor clamp with the stored and submitted counts", async () => {
-    await call(submit({ id: ID_A, name: "Drifty", claimed: { types: 2, airlines: 6, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] }));
+    await call(await submit({ id: ID_A, name: "Drifty", claimed: { types: 2, airlines: 6, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] }));
     // A later submit carrying FEWER airlines: monotonicity holds the stored
     // total at 6, which is exactly the shape the v1 contamination had.
-    const { events } = await captureLogs(() =>
-      call(submit({ id: ID_A, name: "Drifty", claimed: { types: 2, airlines: 4, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] })),
+    const { events } = await captureLogs(async () =>
+      call(await submit({ id: ID_A, name: "Drifty", claimed: { types: 2, airlines: 4, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] })),
     );
     const clamp = events.find((e) => e.evt === "lb_clamp");
     expect(clamp).toBeDefined();
@@ -501,9 +516,9 @@ describe("clamp logging makes silent drift self-announcing", () => {
     // Seed a row holding three claimed types, then submit only two. The merged
     // claim map keeps all three, so stored (3) exceeds submitted (2): precisely
     // the 57-vs-53 contamination, now announced instead of silent.
-    await call(submit({ id: ID_A, name: "Excess", claimed: { types: 3, airlines: 0, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738", "C17"] }));
-    const { events } = await captureLogs(() =>
-      call(submit({ id: ID_A, name: "Excess", claimed: { types: 2, airlines: 0, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] })),
+    await call(await submit({ id: ID_A, name: "Excess", claimed: { types: 3, airlines: 0, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738", "C17"] }));
+    const { events } = await captureLogs(async () =>
+      call(await submit({ id: ID_A, name: "Excess", claimed: { types: 2, airlines: 0, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] })),
     );
     const clamp = events.find((e) => e.evt === "lb_clamp");
     expect(clamp).toBeDefined();
@@ -514,9 +529,9 @@ describe("clamp logging makes silent drift self-announcing", () => {
     // Countries are rate-limited to +10/day after the first submit, so a jump
     // from 1 to 40 stores 11. That is the anti-spoof working, NOT drift, and it
     // must not read the same in the log.
-    await call(submit({ id: ID_A, name: "Fast", claimed: { types: 1, airlines: 0, countries: 1, airports: 0 }, claimedTypes: ["A320"] }));
-    const { events } = await captureLogs(() =>
-      call(submit({ id: ID_A, name: "Fast", claimed: { types: 1, airlines: 0, countries: 40, airports: 0 }, claimedTypes: ["A320"] })),
+    await call(await submit({ id: ID_A, name: "Fast", claimed: { types: 1, airlines: 0, countries: 1, airports: 0 }, claimedTypes: ["A320"] }));
+    const { events } = await captureLogs(async () =>
+      call(await submit({ id: ID_A, name: "Fast", claimed: { types: 1, airlines: 0, countries: 40, airports: 0 }, claimedTypes: ["A320"] })),
     );
     const clamp = events.find((e) => e.evt === "lb_clamp");
     expect(clamp).toBeDefined();
@@ -527,9 +542,10 @@ describe("clamp logging makes silent drift self-announcing", () => {
     // Legacy firmware sends no claimedTypes, so the stored claim map is empty
     // while the submitted count is whatever its SEEN tally was. That gap is by
     // design; logging it would bury real drift under every un-updated device.
-    const { events } = await captureLogs(() =>
-      call(submit({ id: ID_B, name: "Old", counts: { types: 90, airlines: 40, countries: 12, airports: 80 }, typeCodes: ["A320"] })),
+    const { result, events } = await captureLogs(async () =>
+      call(await submit({ id: ID_B, name: "Old", counts: { types: 90, airlines: 40, countries: 12, airports: 80 }, typeCodes: ["A320"] })),
     );
+    expect(result.status).toBe(200); // a refused submit would log nothing too
     expect(events.filter((e) => e.evt === "lb_clamp" && e.clamps.some((c: any) => c.field === "types"))).toHaveLength(0);
   });
 });
@@ -562,7 +578,7 @@ describe("season category leaders", () => {
   // season tab quietly lost a section. Types are counted from their claim month,
   // which is how season POINTS already worked.
   it("names a types leader on the season tab from a first submission", async () => {
-    await call(submit({
+    await call(await submit({
       id: ID_A, name: "Redmond Radar",
       claimed: { types: 4, airlines: 30, countries: 5, airports: 12 },
       claimedTypes: ["A320", "B738", "C17", "B77W"],
@@ -577,11 +593,12 @@ describe("season category leaders", () => {
     // first submission has no measurable season growth. Empty is the honest
     // answer -- crediting the opening balance would let a device that joins
     // mid-season with a full book top the season board on day one.
-    await call(submit({
+    const res = await call(await submit({
       id: ID_A, name: "Redmond Radar",
       claimed: { types: 4, airlines: 30, countries: 5, airports: 12 },
       claimedTypes: ["A320", "B738", "C17", "B77W"],
     }));
+    expect(res.status).toBe(200); // a refused submit would leave every leader empty too
     const body = (await (await call(new Request(`https://proxy.test${PAGE}/leaderboard.json`))).json()) as any;
     expect(body.season.leaders.airlines).toEqual({ name: "", count: 0 });
   });
@@ -654,7 +671,7 @@ describe("v1 rows cannot produce a self-contradicting profile", () => {
 
   it("re-admits the device the moment its firmware submits once", async () => {
     await writeV1Row(ID_A, "Bend-Man");
-    await call(submit({
+    await call(await submit({
       id: ID_A, name: "Bend-Man",
       counts: { types: 153, airlines: 120, countries: 0, airports: 186 },
       claimed: { types: 15, airlines: 9, countries: 0, airports: 4 },
@@ -673,7 +690,7 @@ describe("v1 rows cannot produce a self-contradicting profile", () => {
     // The property itself, over every row the endpoint will serve -- not just
     // the one shape known to break it.
     await writeV1Row(ID_A, "Bend-Man");
-    await call(submit({ id: ID_B, name: "Real", claimed: { airlines: 2 }, claimedTypes: ["C17"] }));
+    expect((await call(await submit({ id: ID_B, name: "Real", claimed: { airlines: 2 }, claimedTypes: ["C17"] }))).status).toBe(200);
     const body = (await (await call(new Request(`https://proxy.test${PAGE}/leaderboard.json`))).json()) as any;
     for (const scope of ["lifetime", "season"]) {
       for (const r of body[scope].rows) {
@@ -693,7 +710,7 @@ describe("profile links", () => {
   // the JSON at all -- the old server-rendered board built links from a value the
   // endpoint never exposed, so a client-side page had no key to use.
   it("emits the id that the profile route actually accepts", async () => {
-    await call(submit({ id: ID_A, name: "Alpha", claimed: { countries: 1 }, claimedTypes: ["A320"] }));
+    await call(await submit({ id: ID_A, name: "Alpha", claimed: { countries: 1 }, claimedTypes: ["A320"] }));
     const body = (await (await call(new Request(`https://proxy.test${PAGE}/leaderboard.json`))).json()) as any;
     const id = body.lifetime.rows[0].id;
     expect(id).toBe(ID_A);
@@ -711,13 +728,13 @@ describe("the stored model (docs/leaderboard-model-shape.md)", () => {
   const stored = async (id: string) => ((await env.ENRICH_KV.get(`lb:dev:${id}`, "json")) as { model: string } | null)?.model;
 
   it("LM1: a 19-character identity is stored whole", async () => {
-    const res = await call(submit(body(ID_A), { "X-Blip-Model": "weatherscope-s3-128" }));
+    const res = await call(await submit(body(ID_A), { "X-Blip-Model": "weatherscope-s3-128" }));
     expect(res.status).toBe(200);
     expect(await stored(ID_A)).toBe("weatherscope-s3-128");
   });
 
   it("LM2: the radar's model is unchanged", async () => {
-    await call(submit(body(ID_A), { "X-Blip-Model": "s3-128" }));
+    await call(await submit(body(ID_A), { "X-Blip-Model": "s3-128" }));
     expect(await stored(ID_A)).toBe("s3-128");
   });
 
@@ -725,14 +742,39 @@ describe("the stored model (docs/leaderboard-model-shape.md)", () => {
     const off = ["a".repeat(40), "S3-128", "s3 128", "s3-128<b>", "-s3-128"];
     for (const [i, v] of off.entries()) {
       const id = `cccc000${i}`;
-      const res = await call(submit(body(id), { "X-Blip-Model": v }));
+      const res = await call(await submit(body(id), { "X-Blip-Model": v }));
       expect(res.status, v).toBe(200);
       expect(await stored(id), v).toBe("");
     }
   });
 
   it("LM4: no header stores nothing, as before", async () => {
-    await call(submit(body(ID_B)));
+    await call(await submit(body(ID_B)));
     expect(await stored(ID_B)).toBe("");
+  });
+});
+
+// The submit writes only the VERIFIED id's row. L1/L1b: a valid key for one id cannot write another id's row, its
+// name or its First! claims, on either path family. L2 is the control: the same key with its own id is accepted, so
+// L1's refusal is about the id and not about the key.
+describe("the submit writes only the verified id's row", () => {
+  const claim = (id: string, name: string) => ({ id, name, claimed: { airlines: 1 }, claimedTypes: ["A320"] });
+  const cases = [["L1", `${API}/leaderboard`], ["L1b", "/v1/leaderboard"]] as const;
+  for (const [tag, path] of cases) {
+    it(`${tag}: A's key with body id B is refused and writes nothing (${path})`, async () => {
+      const res = await call(await submit(claim(ID_B, "Imposter"), await authFor(ID_A), path));
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { error?: string }).error).toBe("id_mismatch");
+      expect(await env.ENRICH_KV.get(`lb:dev:${ID_B}`)).toBeNull();
+      expect(await env.ENRICH_KV.get(`lb:dev:${ID_A}`)).toBeNull();
+      expect((await env.ENRICH_KV.list({ prefix: "lb:name:" })).keys).toHaveLength(0);
+      expect((await env.ENRICH_KV.list({ prefix: "lb:firsttype:" })).keys).toHaveLength(0);
+    });
+  }
+
+  it("L2: the control -- A's key with body id A is accepted and stored", async () => {
+    const res = await call(await submit(claim(ID_A, "Owner"), await authFor(ID_A)));
+    expect(res.status).toBe(200);
+    expect(await env.ENRICH_KV.get(`lb:dev:${ID_A}`)).not.toBeNull();
   });
 });
