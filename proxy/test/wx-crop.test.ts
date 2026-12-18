@@ -78,7 +78,8 @@ describe("WS2: crops from R2 tiles equal crops from the flat grid", () => {
     }
     console.log(`WS2 sabotage differing ${differ} / 200`);
     expect(differ).toBeGreaterThan(0);
-  });
+    // The same explicit timeout as the four parts: CI read this test at 5,972 ms, past vitest's 5 s default (#923's run).
+  }, 60_000);
 });
 
 describe("EXTRA (not frozen): the encoder is the spike's", () => {

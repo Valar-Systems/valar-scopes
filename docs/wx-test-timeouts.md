@@ -83,7 +83,11 @@ and the `ci_durations.py` change followed separately.
   throw or none do. On the 3 × 2 grid this replaces about 491,000 caught throws with 2.
 - **WS2:** the 200-crop test becomes four tests, one per range (25, 80, 160, 300), each over the same 50 airports
   and each keeping the 60 s timeout. The CONTROL (50 × 4 = 200) is unchanged and is what makes the four add up.
-  WS2's sabotage test is unchanged.
+  WS2's sabotage test keeps its loop and its "differing N / 200" reading, and gains the same explicit 60 s timeout.
+  - The first version (#924) missed that timeout. It was found from a PR's CI log, where the test hit 5,972 ms and
+    timed out at vitest's 5 s default.
+  - Proved red first: with the timeout planted at 1 ms, that test is red, "Test timed out in 1ms".
+  - Stopping the loop at the first differing crop was not taken, because it would change the reading.
 - **`tools/wx/ci_durations.py`** reads the four new titles and keeps the old one for older runs. It checks each
   test's source at the run's commit before reading its log line:
   - a test whose source is absent reads **"not in this commit"**;
