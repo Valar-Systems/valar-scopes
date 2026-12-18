@@ -84,6 +84,10 @@ TYPE_ADSBDB_ENABLED = "false"
 UPSTREAM_ADSB_FI_BASE = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_ENABLED = "true"
+# adsb.fi's paid Data API base, equal to proxy/wrangler.toml's in this env (check-screen.ts P-K2: the screen runs
+# the boards' enrich path with the boards' vars). Data mode also needs ADSBFI_API_KEY, which this Worker does not
+# hold, so the screen stays in relay mode.
+UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
 UPSTREAM_ADSB_LOL_BASE = "https://relay-a.valarsystems.com"
 UPSTREAM_ADSB_LOL_BASE_B = "https://relay-b.valarsystems.com"
 
@@ -137,6 +141,10 @@ TYPE_ADSBDB_ENABLED = "false"
 UPSTREAM_ADSB_FI_BASE = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_ENABLED = "true"
+# adsb.fi's paid Data API base, equal to proxy/wrangler.toml's in this env (check-screen.ts P-K2: the screen runs
+# the boards' enrich path with the boards' vars). Data mode also needs ADSBFI_API_KEY, which this Worker does not
+# hold, so the screen stays in relay mode.
+UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
 UPSTREAM_ADSB_LOL_BASE = "https://relay-a.valarsystems.com"
 UPSTREAM_ADSB_LOL_BASE_B = "https://relay-b.valarsystems.com"
 
@@ -198,6 +206,10 @@ TYPE_ADSBDB_ENABLED = "false"
 UPSTREAM_ADSB_FI_BASE = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_ENABLED = "true"
+# adsb.fi's paid Data API base, equal to proxy/wrangler.toml's in this env (check-screen.ts P-K2: the screen runs
+# the boards' enrich path with the boards' vars). Data mode also needs ADSBFI_API_KEY, which this Worker does not
+# hold, so the screen stays in relay mode.
+UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
 UPSTREAM_ADSB_LOL_BASE = "https://relay-a.valarsystems.com"
 UPSTREAM_ADSB_LOL_BASE_B = "https://relay-b.valarsystems.com"
 

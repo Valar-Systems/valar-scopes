@@ -207,6 +207,13 @@ jobs:
         if: matrix.worker == 'proxy'
         run: bash scripts/enrich-fixed-verdict.selftest.sh
 
+      # smoke-prod.sh section 2, the relay row: relay mode's two-relays rule word for word, and data mode's "adsb_fi
+      # on every tile" (adsb.fi's paid Data API is one source by design). The whole case list is compared, and one plant
+      # (the data branch dropped) must be proven applied and turn exactly C4, C5 and C6.
+      - name: smoke's relay-row verdict (selftest)
+        if: matrix.worker == 'proxy'
+        run: bash scripts/chain-verdict.selftest.sh
+
       # W7 (docs/route-weekly-code.md): the weekly route refresh's rows, all through the FAKE KV (no network, no real
       # namespace). FK1 refuses the fake wherever a real credential is in reach; this job holds none, so they run here.
       - name: the route refresh's guards, FK1, TK1, SC2 and SC4 (selftest)
