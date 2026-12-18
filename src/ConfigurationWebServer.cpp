@@ -33,6 +33,9 @@
 #include <esp_heap_caps.h>
 #include <memory>
 #include "Logbook.h"              // radar-only; serves the spotting lifelist as /logbook.json
+#include "PrefixMatch.h"          // "Color these aircraft": the list rule /save applies before it stores hl-list
+#include "HighlightColors.h"      // "Color these aircraft": the four colors and hl-color's one rule
+#include "HighlightAirlines.h"    // "Color these aircraft": the 48 boxes, one table for the page and the processor
 #endif
 #ifdef FEATURE_WEATHERSCOPE
 #include "FrameBuffer.h"           // the radar's /diag/fb, served by Weatherscope too (A8.7)
@@ -935,6 +938,47 @@ R"(
                         fields with scheduled service.
                     </span>
                     %DISPSPEED%
+                </fieldset>
+                <fieldset><legend>Color these aircraft</legend>
+                    <style>.hlc input{width:1.05rem;height:1.05rem;padding:0;margin:0;flex:none}.hlc span{display:inline-block;width:2.5rem;height:1rem;border-radius:3px}</style>
+                    <div class="grid3">)" HL_AIRLINES(HL_BOX_HTML) R"(</div>
+                    <span class="hint">Flights sold as United Express, Delta Connection or American Eagle carry the code of the airline that flies them, so tick that airline (for example SkyWest).</span>
+                    <label class="stack"><span>Also color (callsign / tail / ICAO / type, comma-separated):</span><textarea name="hl-custom" rows="2">%HL_CUSTOM%</textarea></label>
+                    <span class="hint" id="hl-n"></span>
+                    <script>
+                    (function(){
+                      var f=document.getElementById('cfg'), n=document.getElementById('hl-n'), en=new TextEncoder();
+                      function sp(c){ return c==' '||c=='\t'||c=='\n'||c=='\v'||c=='\f'||c=='\r'; }
+                      function count(){
+                        var s=f.elements['hl-custom'].value, q=f.querySelectorAll('[name=hl-a]:checked'), u=[], l='', i, t, b, e, a;
+                        for(i=0;i<q.length;i++) s+=','+q[i].value;
+                        a=s.split(/[,;\r\n]/);
+                        for(i=0;i<a.length;i++){
+                          t=a[i]; b=0; e=t.length;
+                          while(b<e&&sp(t[b])) b++;
+                          while(e>b&&sp(t[e-1])) e--;
+                          t=t.slice(b,e);
+                          if(t&&u.indexOf(t)<0){ u.push(t); if(!l&&en.encode(t).length>15) l=t; }
+                        }
+                        n.textContent=(u.length>16?u.length+' of 16 entries used: remove '+(u.length-16)+' before saving, or the list will not be saved.'
+                          :u.length+' of 16 entries used (each ticked airline counts as one).')+(l?' "'+l+'" is longer than 15 characters.':'');
+                      }
+                      f.addEventListener('input',count); f.addEventListener('change',count); count();
+                    })();
+                    </script>)"
+    // The live count under the box (the owner's word of 17 Dec, "live count: yes, with the long-entry note"). It counts
+    // the way /save does below: the custom text, then each ticked code, split on , ; CR LF, trimmed of IsSpace's six
+    // characters and no others (JS trim() would also strip a no-break space, which the save keeps), exact duplicates
+    // once; and it names the first entry over 15 UTF-8 bytes in the save's own words. test/host/test_highlight_count.cpp
+    // grades it against PrefixMatch.h, through this very script lifted out by test/host/highlight_count_page.mjs.
+    R"(
+                    <span class="hint">A callsign or ICAO hex code colors an aircraft as soon as it appears. A tail number or aircraft type colors it only once the aircraft's details have been looked up, so it can take a while, and some aircraft never get them.</span>
+                    <div class="grid4 hlc">
+                        <label class="check"><input name="hl-color" type="radio" value="0" %HLC_0%><span style="background:%HLS_0%"></span></label>
+                        <label class="check"><input name="hl-color" type="radio" value="1" %HLC_1%><span style="background:%HLS_1%"></span></label>
+                        <label class="check"><input name="hl-color" type="radio" value="2" %HLC_2%><span style="background:%HLS_2%"></span></label>
+                        <label class="check"><input name="hl-color" type="radio" value="3" %HLC_3%><span style="background:%HLS_3%"></span></label>
+                    </div>
                 </fieldset>
                 %WXSECTION%
                 %MAPSECTION%
@@ -2583,6 +2627,13 @@ static String DispSpeedSelectHtml(const String& shown)
 }
 #endif
 
+// "Color these aircraft": prefixmatch's Canonical/CustomOnly write through any sink with append(ptr, len); this one
+// appends to an Arduino String (the page's custom box, and the list /save stores).
+struct HlStringSink {
+    String& s;
+    void append(const char* p, size_t n) { s.concat(p, (unsigned int)n); }
+};
+
 // Escape a user-sourced value before it is echoed into the config page. Without
 // this a stored value containing ' " < > & either shreds the form on the next
 // load (a legit apostrophe in a watchlist/URL/username terminates the attribute)
@@ -2858,6 +2909,10 @@ void ConfigurationWebServer::Initialise() {
                   + " from location";
         const String radarUp = HtmlEscape(prefs.isKey("radar-up") ? prefs.getString("radar-up", "0") : "0");
         const String watchlist = HtmlEscape(prefs.getString("watchlist", ""));
+        // "Color these aircraft": read RAW, because the boxes tick on the stored text (prefixmatch::HasEntry); only the
+        // custom box's text reaches the page, and it is escaped there (HL_CUSTOM below).
+        const String hlListStored = prefs.isKey("hl-list") ? prefs.getString("hl-list", "") : String();
+        const String hlColorStored = prefs.isKey("hl-color") ? prefs.getString("hl-color", "") : String();
         const String ntfyTopic = HtmlEscape(prefs.getString("ntfy-topic", ""));
         // isKey() guards keep the not-yet-saved reads from logging NVS NOT_FOUND
         const String milShow = HtmlEscape(prefs.isKey("mil-show") ? prefs.getString("mil-show", "true") : "true");
@@ -3248,7 +3303,7 @@ void ConfigurationWebServer::Initialise() {
         AsyncWebServerResponse* response = request->beginResponse(
             200, "text/html",
             (const uint8_t*)CONFIG_HTML, sizeof(CONFIG_HTML) - 1,
-            [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
+            [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, hlListStored, hlColorStored, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
 #ifdef FEATURE_CLOUD_FEED
              , cloudUrlCfg, cloudKeyCfg, enrolled, refused, deviceIdCfg
 #endif
@@ -3373,6 +3428,31 @@ void ConfigurationWebServer::Initialise() {
 #else
                 if (var == "DISPSPEED")      return "";   // no switch in this image, so no field
 #endif
+                // "Color these aircraft". HLA_<code>: the box is ticked when the stored list holds its code as an
+                // entry (trim + case: prefixmatch::HasEntry). HLC_i: the stored color's radio (one checked by
+                // ColorIndexOf's rule; a stored color it refuses checks none). HLS_i: the swatch, from the one table.
+                // HL_CUSTOM: the stored list minus the boxes' codes, escaped, since the owner typed it.
+                if (var.startsWith("HLA_"))
+                    return prefixmatch::HasEntry(hlListStored.c_str(), var.c_str() + 4) ? "checked" : "";
+                if (var.length() == 5 && var.startsWith("HLC_")) {
+                    uint8_t hlIndex = 0;
+                    const bool ok = hlcolor::ColorIndexOf(hlColorStored.c_str(), hlIndex);
+                    return ok && var[4] == (char)('0' + hlIndex) ? "checked" : "";
+                }
+                if (var.length() == 5 && var.startsWith("HLS_") && var[4] >= '0' && var[4] < '0' + hlcolor::COUNT) {
+                    // Concatenated, not formatted: a '%' literal anywhere in a processor is refused by
+                    // scripts/check-config-form.py (the processor would eat it).
+                    const hlcolor::Rgb& c = hlcolor::TABLE[var[4] - '0'];
+                    return String("rgb(") + (unsigned int)c.r + "," + (unsigned int)c.g + "," + (unsigned int)c.b + ")";
+                }
+                if (var == "HL_CUSTOM") {
+                    static const char* const kHlCodes[] = { HL_AIRLINES(HL_CODE) };
+                    String custom;
+                    HlStringSink sink{ custom };
+                    prefixmatch::CustomOnly(hlListStored.c_str(), kHlCodes, (int)(sizeof kHlCodes / sizeof kHlCodes[0]),
+                                            sink);
+                    return HtmlEscape(custom);
+                }
                 if (var == "LOC0_NAME") return loc0Name;
                 if (var == "LOC0_LAT")  return loc0Lat;
                 if (var == "LOC0_LON")  return loc0Lon;
@@ -3758,6 +3838,11 @@ void ConfigurationWebServer::Initialise() {
         bool badSpeed = false;           // a disp-speed outside the three, refused (include/DispSpeed.h)
         bool dispSpeedRestart = false;   // disp-speed CHANGED: restart once, raised only after every write below
 #endif
+#if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
+        int hlRefused = 0;          // "Color these aircraft": 1 = over 16 entries, 2 = an entry over 15 characters
+        String hlLongEntry;         // reply 2's entry, as typed (trimmed)
+        bool hlBadColor = false;    // an hl-color outside ColorIndexOf's rule, refused
+#endif
         // ReadCoord only READS a box: true and `out` set when it is present and readable (a cleared box is a value),
         // false when it is absent or unreadable. The write is TrySaveCoordPair's, below, and only there: a
         // latitude/longitude key reaches the store through putPair and nowhere else (check_saved_wired.py, W8).
@@ -3865,6 +3950,49 @@ void ConfigurationWebServer::Initialise() {
             }
         }
         TrySaveParam("watchlist");
+        // "Color these aircraft" (fe 20:29:20Z, defaults 2-6). Only when the form carries hl-custom: a POST without it
+        // leaves hl-list and hl-color alone. The list is the custom box plus every ticked box's code, in POST order --
+        // a ticked code is an entry like a typed one, nothing coerced -- made canonical (trimmed, empties gone, exact
+        // duplicates kept once, joined ", "), and stored only if prefixmatch::Parse accepts it: the rule the load
+        // applies, so the store never holds a list the device would refuse. A refused list is refused WHOLE; the
+        // reply, after the store-refusal answer, says why.
+        if (const auto* hlCustom = request->getParam("hl-custom", true)) {
+            String joined = hlCustom->value();
+            for (size_t i = 0; i < request->params(); ++i) {
+                const auto* p = request->getParam(i);
+                if (p != nullptr && p->isPost() && p->name() == "hl-a") {
+                    joined += ",";
+                    joined += p->value();
+                }
+            }
+            String canonical;
+            HlStringSink sink{ canonical };
+            prefixmatch::Canonical(joined.c_str(), sink);
+            prefixmatch::List hlCheck;  // 257 B of this task's stack, for the check only
+            int hlBad = -1;
+            const prefixmatch::ParseResult hlParsed = prefixmatch::Parse(canonical.c_str(), hlCheck, &hlBad);
+            if (hlParsed == prefixmatch::ParseResult::Ok) {
+                prefs.putString("hl-list", canonical);
+            } else if (hlParsed == prefixmatch::ParseResult::TooMany) {
+                hlRefused = 1;
+                Serial.println("[POST] rejected hl-list: more than 16 entries");
+            } else {
+                hlRefused = 2;
+                const char* start = nullptr;
+                size_t len = 0;
+                if (prefixmatch::NthToken(canonical.c_str(), hlBad, start, len)) hlLongEntry.concat(start, (unsigned int)len);
+                Serial.printf("[POST] rejected hl-list: entry %d is over 15 characters\n", hlBad);
+            }
+            if (const auto* hlColor = request->getParam("hl-color", true)) {
+                uint8_t hlIndex = 0;
+                if (hlcolor::ColorIndexOf(hlColor->value().c_str(), hlIndex)) {
+                    prefs.putString("hl-color", hlColor->value());
+                } else {
+                    hlBadColor = true;
+                    Serial.println("[POST] rejected hl-color: not 0 to 3");
+                }
+            }
+        }
         TrySaveParam("ntfy-topic");
         // Regenerate LAST, so it beats whatever was sitting in the box -- the
         // browser posts the old value alongside the tick, and a customer who
@@ -4242,6 +4370,28 @@ void ConfigurationWebServer::Initialise() {
             request->send(200, "text/html",
                           "Saved the other settings, but the screen speed was NOT SAVED: it must be auto, standard or "
                           "fast.");
+            return;
+        }
+#endif
+#if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
+        // "Color these aircraft": the list's reply before the color's; as text/plain, because the page shows a reply as
+        // textContent, so the echoed entry cannot inject and needs no escaping. Words as on the owner's sheet.
+        if (hlRefused == 1) {
+            request->send(200, "text/plain",
+                          "Saved the other settings, but the color list was NOT SAVED: it can hold 16 entries, and each "
+                          "ticked airline counts as one. Remove some and save again.");
+            return;
+        }
+        if (hlRefused == 2) {
+            request->send(200, "text/plain",
+                          String("Saved the other settings, but the color list was NOT SAVED: \"") + hlLongEntry +
+                              "\" is longer than 15 characters.");
+            return;
+        }
+        if (hlBadColor) {
+            request->send(200, "text/plain",
+                          "Saved the other settings, but the color choice was NOT SAVED: it must be one of the four "
+                          "colors.");
             return;
         }
 #endif
