@@ -54,6 +54,7 @@ import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const CARDS = [
+  "docs/blipscope-cloud-tips-card.html",
   "docs/blipscope-features-card.html",
   "docs/blipscope-features-card-PRINT-TEST.html",
   "docs/blipscope-quickstart-card.html",
@@ -65,6 +66,8 @@ const CARD_W = 384, CARD_H = 576; // 4in x 6in at 96 CSS px per inch
 // What each card must carry. `card` is the .card index in the file; `text` must
 // appear in the element's text (whitespace-normalised).
 const NOTE = "Aircraft data comes from volunteer networks we help fund.";
+// The Cloud & Tips card's own data note (the owner, 2026-12-17: "This replaces the data note on this card only").
+const CLOUD_NOTE = "Aircraft data is licensed from worldwide receiver networks.";
 // Step 2 since v15 item 6: the setup screen is a Wi-Fi QR, so the card tells the
 // owner to point a camera at it -- and names the fallback in the same breath. The
 // last sentence is a field result: on an iPhone the setup page took ~5 s after Join,
@@ -85,8 +88,22 @@ const REQUIRED = {
     { what: "wordmark", card: 0, sel: ".wordmark", text: "COLLECTING" },
     { what: "QR", card: 1, sel: ".qr-slot", text: "valarsystems.com" },
   ],
+  // The Cloud & Tips card (the owner, 2026-12-17): each line was checked against the released firmware and the live
+  // service before it was printed (_handoffs/valarscopes-site/cards/RESULT-cloud-tips-card-check.md). The lines a
+  // check found untrue and corrected are pinned EXACT, so a later edit can't quietly bring the old wording back; so is
+  // this card's own data note, which differs from the other two cards' NOTE by the owner's choice.
+  cloud: [
+    { what: "wordmark", card: 0, sel: ".wordmark", text: "BLIPSCOPE CLOUD" },
+    { what: "data note", card: 0, sel: ".note", text: CLOUD_NOTE, exact: true },
+    { what: "the photo line", card: 0, sel: ".src p", text: "Type, airline, registration and route, and a photo when there is one.", exact: true },
+    { what: "the card line", card: 1, sel: ".step p", text: "Its card shows a photo when there is one. Tap again for its type, airline and route.", exact: true },
+    { what: "the logbook line", card: 1, sel: ".step p", text: "It marks a type of aircraft you haven\u2019t collected yet. Tap it to claim it. Your count is on the Stats screen, and the collection itself is on the settings page. Not for you? Switch off Spotting logbook in settings.", exact: true },
+    { what: "the settings line", card: 1, sel: ".where p", text: "Swipe right to the Connect screen and scan the code there, with your phone on the same Wi-Fi as your Blipscope.", exact: true },
+    { what: "QR", card: 1, sel: ".qr-slot", text: "valarsystems.com" },
+  ],
 };
-const requiredFor = (path) => (path.includes("quickstart") ? REQUIRED.quickstart : REQUIRED.features);
+const requiredFor = (path) =>
+  (path.includes("quickstart") ? REQUIRED.quickstart : path.includes("cloud-tips") ? REQUIRED.cloud : REQUIRED.features);
 
 // Chrome is FOUND, not assumed -- and when it is missing this reports the RIG
 // as incomplete rather than printing a pass, because "no overflow found" from a
@@ -105,7 +122,7 @@ const PROBE = `
 <script>
 document.fonts.ready.then(function () { setTimeout(function () {
   var cards = [], leaves = [], found = [];
-  var sels = ${JSON.stringify([...new Set([...REQUIRED.quickstart, ...REQUIRED.features].map((r) => r.sel))])};
+  var sels = ${JSON.stringify([...new Set([...REQUIRED.quickstart, ...REQUIRED.features, ...REQUIRED.cloud].map((r) => r.sel))])};
   document.querySelectorAll('.card').forEach(function (card, i) {
     var cb = card.getBoundingClientRect();
     cards.push({ w: +cb.width.toFixed(1), h: +cb.height.toFixed(1) });
@@ -253,6 +270,31 @@ function main() {
     else { console.log(`  FAIL  the real card printed to ${good} page(s), not 2`); rc = 2; }
     if (grown !== 2 && grown > 0) console.log(`  ok    caught -- pages: the 6.5in card prints to ${grown} pages`);
     else { console.log(`  FAIL  NOT caught -- pages: the 6.5in card printed to ${grown} page(s)`); rc = 2; }
+
+    // THE CLOUD & TIPS CARD'S CONTROLS: its real file is clean, and a line put back to what the line-by-line check
+    // found untrue, or mistyped, is caught.
+    const cl = "docs/blipscope-cloud-tips-card.html";
+    const csrc = readFileSync(cl, "utf8");
+    const cplants = [
+      ["untrue: the settings line back to \"Swipe left\"", (s) => s.replace("Swipe right to the Connect screen", "Swipe left to the Connect screen")],
+      ["untrue: the photo line back to \"a photo for each one\"", (s) => s.replace("Type, airline, registration and route, and a photo when there is one.", "Type, airline, registration, route and a photo for each one.")],
+      ["mistyped: the data note's \"licensed\" spelt \"licenced\"", (s) => s.replace("data is licensed from", "data is licenced from")],
+      ["required: the data note is deleted", (s) => s.replace(/<p class="note">[\s\S]*?<\/p>/, "")],
+    ];
+    const cclean = measure(chrome, csrc, "cloud-clean");
+    if (!cclean) { console.error("FAIL: probe did not run on the cloud card; BLIND"); return 2; }
+    const ccp = problems(cl, cclean);
+    if (ccp.length === 0) console.log("  ok    CONTROL: the real cloud & tips card reports no problems");
+    else { console.log(`  FAIL  the real cloud & tips card already has problems: ${ccp.join("; ")}`); rc = 1; }
+    for (const [name, plant] of cplants) {
+      const broken = plant(csrc);
+      if (broken === csrc) { console.log(`  FAIL  plant did not apply: ${name}`); rc = 2; continue; }
+      const rep = measure(chrome, broken, "cloud-planted");
+      if (!rep) { console.log(`  FAIL  probe did not run for: ${name}`); rc = 2; continue; }
+      const p = problems(cl, rep);
+      if (p.length) console.log(`  ok    caught -- ${name}: ${p[0]}`);
+      else { console.log(`  FAIL  NOT caught -- ${name}. This check is worthless for it.`); rc = 2; }
+    }
 
     console.log(rc === 0 ? "SELFTEST PASSED" : "SELFTEST FAILED");
     return rc;
