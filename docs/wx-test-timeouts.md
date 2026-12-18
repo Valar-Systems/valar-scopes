@@ -84,9 +84,16 @@ and the `ci_durations.py` change followed separately.
 - **WS2:** the 200-crop test becomes four tests, one per range (25, 80, 160, 300), each over the same 50 airports
   and each keeping the 60 s timeout. The CONTROL (50 × 4 = 200) is unchanged and is what makes the four add up.
   WS2's sabotage test is unchanged.
-- **`tools/wx/ci_durations.py`** reads the four new titles and keeps the old one for older runs. A missing line now
-  reads "no duration line (<= 300 ms if the job passed)", because vitest prints a duration only for a test over
-  300 ms.
+- **`tools/wx/ci_durations.py`** reads the four new titles and keeps the old one for older runs. It checks each
+  test's source at the run's commit before reading its log line:
+  - a test whose source is absent reads **"not in this commit"**;
+  - a test that is present but printed no duration reads **"no duration line (<= 300 ms if the job passed)"**,
+    because vitest prints a duration only for a test over 300 ms;
+  - a FAIL line with no duration reads **"FAILED, no duration line"**, which claims no cause;
+  - a log that cannot be read marks the row **UNREADABLE**.
+
+  The first version printed "no duration line" for an absent test too, which reads as "fast". The review caught it
+  before merge.
 
 **Readings.** Local runs on Windows, two before and two after; the predictions were registered before any of them.
 
