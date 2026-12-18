@@ -14,6 +14,7 @@ import { fetchPointChain } from "./upstreams/chain";
 import { errorResponse, intEnv, jsonResponse } from "./util";
 import { bendWriter, type OnFetched } from "./sitefeed/bend"; // Bend site feed -- removable (README)
 import { addSanta } from "./santa/santa"; // Santa, 24-25 Dec 2026 -- dormant all year (src/santa/santa.ts)
+import { boardLimit } from "./shortlist"; // fewer aircraft for a few listed boards, until 31 Jan 2027
 
 // Freshness window: a cached tile younger than this is served as-is (HIT).
 // Older entries serve immediately as STALE while one background revalidation
@@ -64,6 +65,12 @@ interface BuiltTile {
 
 function sq(x: number): number {
   return x * x;
+}
+
+/** How many aircraft a stored body holds: blipsBody's own `n`. Undefined if the body does not read as one of ours. */
+function aircraftIn(body: string): number | undefined {
+  const m = /^\{"v":\d+,"t":-?\d+,"n":(\d+),/.exec(body);
+  return m ? Number(m[1]) : undefined;
 }
 
 async function buildFresh(
@@ -171,7 +178,10 @@ export async function handleBlips(
   if (!Number.isFinite(lon) || Math.abs(lon) > 180) return errorResponse(400, "bad_lon");
   if (!Number.isFinite(r) || r <= 0) return errorResponse(400, "bad_r");
   const limitRaw = parseInt(url.searchParams.get("limit") ?? "", 10);
-  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), MAX_LIMIT) : DEFAULT_LIMIT;
+  const asked = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), MAX_LIMIT) : DEFAULT_LIMIT;
+  // Applied HERE, before the cache key is built, so a shortened answer is stored under its own limit and can never reach a
+  // board that is not listed.
+  const limit = await boardLimit(env, meta, asked, Date.now());
 
   const latQ = quantizeTile(lat);
   const lonQ = quantizeTile(lon);
@@ -192,8 +202,14 @@ export async function handleBlips(
   // Every 200 body leaves through here. Santa is added at SERVE time, with this request's own position and range, and
   // never in buildFresh: no cached tile, site-feed handoff or other reuse of a stored body can contain him. Outside
   // his envelope the body goes out as the same string (src/santa/santa.ts).
-  const serve = (body: string, cacheState: "HIT" | "STALE" | "MISS", upstream: string): Promise<Response> =>
-    served(body, cacheState, upstream, maxAgeS, (b) => addSanta(b, env, lat, lon, r));
+  //
+  // The row's aircraft count is taken here for the same reason, from the body BEFORE Santa and only when it is served: a
+  // refused answer has no count, which is not the same as a count of 0 (metrics.ts).
+  const serve = async (body: string, cacheState: "HIT" | "STALE" | "MISS", upstream: string): Promise<Response> => {
+    const res = await served(body, cacheState, upstream, maxAgeS, (b) => addSanta(b, env, lat, lon, r));
+    if (res.status === 200) meta.aircraft = aircraftIn(body);
+    return res;
+  };
 
   const stored = await caches.default.match(cacheKey);
   if (stored) {
