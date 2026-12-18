@@ -389,7 +389,12 @@ function buildPattern(g: GridGeom) {
   return { m, bytes: fb.bytes };
 }
 /** Cells that differ after a round trip, reading the tiles with `meta` (the sabotage hands a swapped one). A cell the
- *  layout cannot read -- its tile was never produced, so tiledCellAt throws -- counts as differing (K4', pinned). */
+ *  layout cannot read -- its tile was never produced, so tiledCellAt throws -- counts as differing (K4', pinned).
+ *  The walk is tile by tile, with one probe per tile through the same reader: tiledCellAt decides "not fetched" from
+ *  the tile (ty, tx) alone, so a tile whose probe throws would throw on every one of its cells, and all of them are
+ *  counted without being read. The count is the per-cell walk's exactly (1,001,498 on K4' either way, read
+ *  2026-12-17), without its ~491,000 caught throws, which made K4' a 3-6 s test; CI's pool drop ("Network connection
+ *  lost") hits whatever test is running, and the long ones most (docs/wx-test-timeouts.md). */
 function roundTripDiffs(g: GridGeom, bytes: Uint8Array, meta: FrameMeta) {
   const tiles = new Map<string, Uint8Array>();
   for (let ty = 0; ty < meta.tilesY; ty++) for (let tx = 0; tx < meta.tilesX; tx++) {
@@ -397,12 +402,17 @@ function roundTripDiffs(g: GridGeom, bytes: Uint8Array, meta: FrameMeta) {
     tiles.set(`${ty}-${tx}`, bytes.subarray(o, o + tileBytes(meta.tile)));
   }
   const cellAt = tiledCellAt(meta, tiles);
+  const t = meta.tile;
   let diffs = 0;
-  for (let r = 0; r < g.nj; r++) {
-    for (let c = 0; c < g.ni; c++) {
-      let v: number;
-      try { v = cellAt(r, c); } catch { diffs++; continue; }
-      if (v !== pattern(r, c)) diffs++;
+  for (let r0 = 0; r0 < g.nj; r0 += t) for (let c0 = 0; c0 < g.ni; c0 += t) {
+    const r1 = Math.min(r0 + t, g.nj), c1 = Math.min(c0 + t, g.ni);
+    try { cellAt(r0, c0); } catch { diffs += (r1 - r0) * (c1 - c0); continue; }
+    for (let r = r0; r < r1; r++) {
+      for (let c = c0; c < c1; c++) {
+        let v: number;
+        try { v = cellAt(r, c); } catch { diffs++; continue; }
+        if (v !== pattern(r, c)) diffs++;
+      }
     }
   }
   return diffs;

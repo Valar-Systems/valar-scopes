@@ -4,7 +4,8 @@ import { deviceLabel } from "../src/devlabel";
 import { deviceIdFromMac, handleProvision, PROVISION_DAILY_CAP } from "../src/provision";
 import { REVOKED_KEY, resetRevocationCache } from "../src/revocation";
 import fixture from "./fixtures/mint-equivalence.json";
-import { AUTH_HEADERS, call, testEnv } from "./helpers";
+import { deriveDeviceKey } from "../src/deviceauth";
+import { AUTH_HEADERS, call, TEST_DEVICE_SECRET, testEnv } from "./helpers";
 
 /* ===========================================================================
  * "LABEL TOO" (the owner, 2026-11-17): the log lines that carried a device id
@@ -176,9 +177,17 @@ describe("LL5-LL7: the leaderboard lines carry the label, never the id", () => {
   const API = "/api/v1/blipscope";
   const ID_A = "aaaa0001";
   const ID_C = "cccc0003";
-  const submit = (body: unknown) => new Request(`https://proxy.test${API}/leaderboard`, {
-    method: "POST", headers: { ...AUTH_HEADERS, "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
+  // Authenticates AS the body's id when it is well-formed: the submit refuses a body id that is not the verified one
+  // (leaderboard.ts), the same rule as test/leaderboard.test.ts's helper.
+  const submit = async (body: unknown) => {
+    const id = (body as { id?: unknown } | null)?.id;
+    const auth = typeof id === "string" && /^[0-9a-f]{8,32}$/.test(id)
+      ? { "X-Blip-Device": id, "X-Blip-Key": await deriveDeviceKey(TEST_DEVICE_SECRET, id) }
+      : AUTH_HEADERS;
+    return new Request(`https://proxy.test${API}/leaderboard`, {
+      method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  };
   const month = () => new Date().toISOString().slice(0, 7);
   /** A stored row whose score has no claim behind it: a claimed type in the map, zero claimed counts. */
   const incoherentRow = (id: string) => ({
@@ -202,9 +211,9 @@ describe("LL5-LL7: the leaderboard lines carry the label, never the id", () => {
   };
 
   it("LL5: lb_clamp: devl, model, legacy, clamps -- and no id", async () => {
-    await call(submit({ id: ID_A, name: "Drifty", claimed: { types: 2, airlines: 6, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] }));
+    await call(await submit({ id: ID_A, name: "Drifty", claimed: { types: 2, airlines: 6, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] }));
     lines = [];
-    await call(submit({ id: ID_A, name: "Drifty", claimed: { types: 2, airlines: 4, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] }));
+    await call(await submit({ id: ID_A, name: "Drifty", claimed: { types: 2, airlines: 4, countries: 0, airports: 0 }, claimedTypes: ["A320", "B738"] }));
     const o = one("lb_clamp");
     expect(keys(o)).toEqual(["clamps", "devl", "evt", "legacy", "model"]);
     expect(o.devl).toBe(await deviceLabel(ID_A));

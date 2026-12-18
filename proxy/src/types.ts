@@ -49,6 +49,8 @@ export interface Env {
   UPSTREAM_ADSB_FI_ENABLED?: string;        // "true" in staging + production: adsb.fi is the chain PRIMARY (adsb_fi.ts)
   UPSTREAM_ADSB_FI_BASE?: string;           // adsb.fi via relay-a (/fi prefix); unset -> opendata.adsb.fi direct (dev/test)
   UPSTREAM_ADSB_FI_BASE_B?: string;         // adsb.fi via relay-b; unset -> the secondary feed is disabled
+  UPSTREAM_ADSB_FI_DATA_BASE?: string;      // adsb.fi's paid Data API base; with ADSBFI_API_KEY -> data mode (adsb_fi.ts)
+  ADSBFI_API_KEY?: string;                  // SECRET: the owner's adsb.fi key, sent as `Authorization: Key <key>`; never logged
   UPSTREAM_FEED_ORDER?: string;             // ROLLBACK KNOB, e.g. "adsb_lol,adsb_lol_b" -- moves those feeds to
                                             // the front of both chains; unlisted feeds keep their default order
   UPSTREAM_AIRPLANES_LIVE_ENABLED?: string; // DEAD no-op: airplanes.live is prohibited by operator (see airplanes_live.ts)
