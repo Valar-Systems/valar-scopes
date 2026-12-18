@@ -49,6 +49,38 @@ const DIRECT = "https://opendata.adsb.fi/api";
 const baseA = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE || DIRECT;
 const baseB = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE_B || "";
 
+// ---- THE PAID DATA API (the owner, 2026-12-17) -----------------------------------
+// adsb.fi enabled our two lookups (near-a-point and hex) on its paid Data API, under
+// the owner's existing key, with no strict rate limit. DATA MODE is on only when BOTH
+// halves are present on the Worker: the per-env var UPSTREAM_ADSB_FI_DATA_BASE (the
+// address lives in per-env settings, never as a default here) and the secret
+// ADSBFI_API_KEY. Either one missing -> relay mode, byte-identical to before
+// (test/adsbfi-data.test.ts holds both directions).
+//
+// In data mode:
+//   - adsb_fi goes STRAIGHT from the Worker to the Data API, not through the relays,
+//     so the key never passes a relay box, and our relay key (X-Relay-Key) is never
+//     sent to adsb.fi. The relays existed for the OPEN API's per-address limit.
+//   - the key travels in one header, `Authorization: Key <key>`, the same form the
+//     snapshot fetch uses (snapshot/core.ts). It is never logged: the chain's log
+//     lines carry the feed id and "HTTP <status>", never a URL or a header.
+//   - adsb_fi_b is OFF. relay-b only spread the open API's per-IP limit; left on,
+//     partitioning would keep about half the tiles on the open API and its 429s.
+//   - the 4xx hold is unchanged (ADSBFI_HOLD_MS). A wrong key answers 401, the hold
+//     takes the feed out for a minute and the chain falls to adsb.lol through the
+//     relays, so a device keeps a picture while the key is put right.
+//   - positions use the Data API's /v2 near-a-point path (the address adsb.fi gave
+//     us), and that is RIGHT for this API. adsb.fi's operator (2026-12-17): on the paid
+//     Data API, /v2 near-a-point answers the same format as /v3 on the open API,
+//     `{ac, now: <ms>}`; it is the OPEN API's /v2 that was the odd one, answering the
+//     old aircraft.json layout. So the "/v3, NOT /v2" pin at pointUrl below is the
+//     OPEN API's rule only: do not "fix" the data-mode route to /v3. The test server's
+//     real-answer check is the proof: an empty sky beside production's count is the tell.
+const dataBase = (env: Env): string => env.UPSTREAM_ADSB_FI_DATA_BASE || "";
+export function adsbFiDataMode(env: Env): boolean {
+  return dataBase(env).length > 0 && (env.ADSBFI_API_KEY ?? "").length > 0;
+}
+
 // One adapter shape, two instances (relay-a / relay-b) differing only by base URL
 // and id -- same pattern as adsb_lol.ts, so each gets its own circuit breaker.
 // BOTH gate on UPSTREAM_ADSB_FI_ENABLED: a source is a source regardless of which
@@ -56,12 +88,18 @@ const baseB = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE_B || "";
 // default-OFF (dev/test fall back to the direct URL) -- not because of any licence
 // doubt, but because an upstream that reaches a third party should never turn
 // itself on from an unset variable.
-function makeFeed(id: string, base: (env: Env) => string): UpstreamAircraftFeed {
+function makeFeed(id: string, base: (env: Env) => string, primary: boolean): UpstreamAircraftFeed {
+  // Data mode applies to the primary alone; the secondary is simply off in it.
+  const data = (env: Env): boolean => primary && adsbFiDataMode(env);
   return {
     id,
-    enabled: (env) => env.UPSTREAM_ADSB_FI_ENABLED === "true" && base(env).length > 0,
-    // POSITIONS: /v3, NOT /v2 -- and the /v2 failure mode is SILENT, which is why
-    // this is pinned by a test (test/upstreams.test.ts). adsb.fi's deprecated
+    enabled: (env) =>
+      env.UPSTREAM_ADSB_FI_ENABLED === "true" && (adsbFiDataMode(env) ? primary : base(env).length > 0),
+    // POSITIONS ON THE OPEN API (relay mode): /v3, NOT /v2. THIS PIN IS THE OPEN API'S
+    // ONLY. In data mode the paid Data API's /v2 near-a-point is correct and answers the
+    // /v3 format (see "THE PAID DATA API" above); leave that route on /v2.
+    // On the open API the /v2 failure mode is SILENT, which is why
+    // this is pinned by a test (test/upstreams.test.ts). adsb.fi's deprecated OPEN API
     // /v2/lat/lon/dist still returns HTTP 200 and valid JSON, but in the OLD
     // aircraft.json schema: `{now: <epoch SECONDS>, aircraft: [...]}`. Our chain
     // reads `json.ac`, which is simply absent there -- so /v2 yields an empty
@@ -69,16 +107,22 @@ function makeFeed(id: string, base: (env: Env) => string): UpstreamAircraftFeed 
     // would have been kinder. /v3 returns the readsb-standard {ac, now} shape
     // (now = epoch ms) that upstreamNowMs() already handles, and caps distance at
     // 250 NM (our largest R_BUCKETS_KM bucket is 160 km ~= 86 NM, never in play).
-    pointUrl: (env, lat, lon, distNm) => `${base(env)}/v3/lat/${lat}/lon/${lon}/dist/${distNm}`,
+    pointUrl: (env, lat, lon, distNm) =>
+      data(env)
+        ? `${dataBase(env)}/v2/lat/${lat}/lon/${lon}/dist/${distNm}`
+        : `${base(env)}/v3/lat/${lat}/lon/${lon}/dist/${distNm}`,
     // Hex is unversioned-stable: /v2/hex and /v2/icao are the same endpoint, and
     // adsb.fi documents no v3 hex endpoint. Use /v2/hex so the path matches
     // adsb.lol's and the relay's hex location block. (/v2/icao additionally
     // accepts comma-separated hexes -- a possible batched enrichment win.)
-    hexUrl: (env, hex) => `${base(env)}/v2/hex/${hex}`,
-    headers: (env) => ({ "User-Agent": USER_AGENT, ...relayHeaders(env) }),
+    hexUrl: (env, hex) => `${data(env) ? dataBase(env) : base(env)}/v2/hex/${hex}`,
+    headers: (env): Record<string, string> =>
+      data(env)
+        ? { "User-Agent": USER_AGENT, Authorization: `Key ${env.ADSBFI_API_KEY}` }
+        : { "User-Agent": USER_AGENT, ...relayHeaders(env) },
     holdOn4xxMs: ADSBFI_HOLD_MS,
   };
 }
 
-export const adsbFi = makeFeed("adsb_fi", baseA); // via relay-a (or direct when unset)
-export const adsbFiB = makeFeed("adsb_fi_b", baseB); // via relay-b (disabled unless set)
+export const adsbFi = makeFeed("adsb_fi", baseA, true); // the Data API in data mode; else via relay-a (or direct when unset)
+export const adsbFiB = makeFeed("adsb_fi_b", baseB, false); // via relay-b (disabled unless set, and in data mode)

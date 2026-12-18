@@ -103,6 +103,18 @@ class String
         for (char& c : s_) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     }
 
+    // For test_blips_truncated.cpp: CloudFeed::ParseBlips calls startsWith and toLowerCase, and ArduinoJson's String
+    // writer (serializeJson into a String, reached by as<String>() on a non-string) calls concat and reads its
+    // answer as success.
+    bool startsWith(const String& prefix) const { return s_.compare(0, prefix.s_.length(), prefix.s_) == 0; }
+
+    void toLowerCase()
+    {
+        for (char& c : s_) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+
+    bool concat(const char* c) { if (c) s_ += c; return true; }
+
   private:
     std::string s_;
 };
