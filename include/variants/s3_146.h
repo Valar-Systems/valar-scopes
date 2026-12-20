@@ -1,4 +1,5 @@
 #pragma once
+// G2 derivation run (g2-derive-1): a comment only, on a throwaway branch that is never merged.
 
 // Blipscope 1.46 -- Waveshare ESP32-S3-Touch-LCD-1.46B: ESP32-S3R8 + 1.46" round 412x412 IPS panel
 // driven by an SPD2010 over QSPI, with SPD2010 capacitive touch over I2C.
