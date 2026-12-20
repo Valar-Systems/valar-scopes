@@ -311,21 +311,23 @@ jobs:
           python-version: '3.12'
       - name: Install PlatformIO
         run: pip install --upgrade platformio pillow==12.3.0 pyelftools==0.33   # pillow: R0/R0b (A12.18), pinned: R0a' rests on its rasteriser; pyelftools: image-compare (#656)
+      # E15 (option (i)): ONLY the ubuntu-24.04 leg touches the PlatformIO cache. Main then holds the four 24.04 family
+      # keys plus its two web caches (9.49 GB measured 2026-12-20, under the 10 GB cap); ubuntu-26.04 runs cold, on push.
       - id: fam
         name: PlatformIO cache key (never on a release)
-        if: github.event_name != 'release'
+        if: github.event_name != 'release' && matrix.os == 'ubuntu-24.04'
         run: echo "fam=$(python3 scripts/ci_changes.py --macro-of blipscope-s3-128)" >> "$GITHUB_OUTPUT"
       - id: piocache
         name: Restore the PlatformIO packages (never on a release)
-        if: github.event_name != 'release'
+        if: github.event_name != 'release' && matrix.os == 'ubuntu-24.04'
         uses: actions/cache/restore@v4
         with:
           path: ~/.platformio
           key: pio-${{ matrix.os }}-${{ steps.fam.outputs.fam }}-${{ hashFiles('platformio.ini') }}
       - name: Build blipscope-s3-128 (installs the cross-compiler and the libraries)
         run: pio run -e blipscope-s3-128
-      - name: Save the PlatformIO packages (never on a release)
-        if: github.event_name != 'release' && steps.piocache.outputs.cache-hit != 'true'
+      - name: Save the PlatformIO packages (push to main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.os == 'ubuntu-24.04' && steps.piocache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.platformio
@@ -480,6 +482,9 @@ jobs:
       # THE PLATFORMIO PACKAGE CACHE NEVER TOUCHES A RELEASE: a release neither reads nor writes it, so a published
       # image is built from a clean download. Keyed by the row's board family (its variant macro) and platformio.ini;
       # .pio/ is never cached. scripts/check_ci_classes.py refuses a cache step without this `if:`.
+      # AND ONLY A PUSH TO MAIN SAVES (E15): GitHub scopes a pull request's cache to its merge ref, which only re-runs of
+      # that same PR can restore, so a PR save served nothing else and evicted the previous PR's set. A PR restores
+      # main's keys and never saves. check_ci_classes.py rule (g) refuses a save step without both conditions.
       - id: fam
         name: PlatformIO cache key for this row (never on a release)
         if: github.event_name != 'release'
@@ -493,8 +498,8 @@ jobs:
           key: pio-ubuntu-24.04-${{ steps.fam.outputs.fam }}-${{ hashFiles('platformio.ini') }}
       - name: Build ${{ matrix.env }}
         run: pio run -e ${{ matrix.env }}
-      - name: Save the PlatformIO packages (never on a release)
-        if: github.event_name != 'release' && steps.piocache.outputs.cache-hit != 'true'
+      - name: Save the PlatformIO packages (push to main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.piocache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.platformio

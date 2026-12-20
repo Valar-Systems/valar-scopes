@@ -10,13 +10,18 @@ build job's wiring, never the matrix (skus.py is the only parser of that). The r
   (a) build takes its matrix from needs.skus.outputs.build_matrix, and its job-level `if:` is the build_rows test;
   (b) the classifier (scripts/ci_changes.py) is called with --event "${{ github.event_name }}";
   (c) in firmware.yml (the workflow a release runs), every actions/cache step is the split restore/save form and
-      carries `github.event_name != 'release'` in its `if:` -- a release neither reads nor writes the cache; the
-      plain actions/cache form is refused outright, because its post-step saves with no `if:` of its own;
+      carries `github.event_name != 'release'` in its `if:` (a save step may carry `github.event_name == 'push'`
+      instead) -- a release neither reads nor writes the cache; the plain actions/cache form is refused outright,
+      because its post-step saves with no `if:` of its own;
   (d) strace and compiledb appear in the CODE of no workflow but ci-derive.yml;
   (e) ci-derive.yml triggers on pull_request only, and its first job is gated on a g2-derive branch;
   (f) THE FACTORY IMAGE'S KEYLESSNESS (firmware.yml's "no workflow here names CLOUD_FEED_KEY or
       PLATFORMIO_BUILD_FLAGS"): no workflow names either on any line that is not a whole-line comment. A trailing
       comment after YAML on the same line is refused too; that errs safe.
+  (g) E15: in firmware.yml every actions/cache/save step requires `github.event_name == 'push'` AND
+      `github.ref == 'refs/heads/main'` in its `if:` (a pull request's cache serves only re-runs of that PR, so a
+      PR restores main's keys and never saves), and every actions/cache step in host-tests-leg carries
+      `matrix.os == 'ubuntu-24.04'` (the ubuntu-26.04 leg neither restores nor saves: main stays under the cap).
 """
 import glob
 import os
@@ -80,7 +85,8 @@ def check(wf_dir):
                 bad.append(("c", "%s: the plain actions/cache form (its post-step saves on every event)" % name))
                 continue
             cond = re.search(r"^\s*if:\s*(.*)$", blk, re.M)
-            if not cond or "github.event_name != 'release'" not in cond.group(1):
+            c = cond.group(1) if cond else ""
+            if "github.event_name != 'release'" not in c and not (m.group(1) == "/save" and "github.event_name == 'push'" in c):
                 bad.append(("c", "%s: an actions/cache%s step without `github.event_name != 'release'` in its if:" % (name, m.group(1))))
     # (d)
     for name, t in texts.items():
@@ -111,6 +117,25 @@ def check(wf_dir):
             for w in KEY_WORDS:
                 if w in ln:
                     bad.append(("f", "%s:%d names %s outside a whole-line comment" % (name, i, w)))
+    # (g)
+    for blk in re.split(r"^\s*- ", fw, flags=re.M)[1:]:
+        if not re.search(r"uses:\s*actions/cache/save@", blk):
+            continue
+        cond = re.search(r"^\s*if:\s*(.*)$", blk, re.M)
+        c = cond.group(1) if cond else ""
+        if "github.event_name == 'push'" not in c or "github.ref == 'refs/heads/main'" not in c:
+            bad.append(("g", "firmware.yml: an actions/cache/save step whose if: does not require a push to refs/heads/main"))
+    h = job(fw, "host-tests-leg")
+    if h is None:
+        bad.append(("g", "no host-tests-leg job"))
+    else:
+        for st in steps_of(h):
+            m = re.search(r"uses:\s*actions/cache(/restore|/save)?@", st)
+            if not m:
+                continue
+            cond = re.search(r"^\s*if:\s*(.*)$", st, re.M)
+            if not cond or "matrix.os == 'ubuntu-24.04'" not in cond.group(1):
+                bad.append(("g", "host-tests-leg: an actions/cache%s step without matrix.os == 'ubuntu-24.04' in its if:" % (m.group(1) or "")))
     return bad
 
 
@@ -146,6 +171,19 @@ PLANTS = [
      "        run: pio run -e ${{ matrix.env }} --project-option=\"build_flags=-DCLOUD_FEED_KEY=x\"\n", "f"),
     ("P-key-4 the name in a trailing comment", "firmware.yml", "        run: pio run -e ${{ matrix.env }}\n",
      "        run: pio run -e ${{ matrix.env }}   # PLATFORMIO_BUILD_FLAGS unset here\n", "f"),
+    ("P15-1 a save without the ref", "firmware.yml",
+     "        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.piocache.outputs.cache-hit != 'true'\n"
+     "        uses: actions/cache/save@v4\n        with:\n          path: ~/.platformio\n          key: pio-ubuntu-24.04",
+     "        if: github.event_name == 'push' && steps.piocache.outputs.cache-hit != 'true'\n"
+     "        uses: actions/cache/save@v4\n        with:\n          path: ~/.platformio\n          key: pio-ubuntu-24.04", "g"),
+    ("P15-2 the 26.04 leg restores", "firmware.yml",
+     "        if: github.event_name != 'release' && matrix.os == 'ubuntu-24.04'\n        uses: actions/cache/restore@v4",
+     "        if: github.event_name != 'release'\n        uses: actions/cache/restore@v4", "g"),
+    ("P15-3 a save back to D5 as built (pull requests save)", "firmware.yml",
+     "        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.piocache.outputs.cache-hit != 'true'\n"
+     "        uses: actions/cache/save@v4\n        with:\n          path: ~/.platformio\n          key: pio-ubuntu-24.04",
+     "        if: github.event_name != 'release' && steps.piocache.outputs.cache-hit != 'true'\n"
+     "        uses: actions/cache/save@v4\n        with:\n          path: ~/.platformio\n          key: pio-ubuntu-24.04", "g"),
 ]
 
 
