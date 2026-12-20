@@ -158,6 +158,69 @@ def nvs_geometry(env: str) -> tuple[str, int]:
     die(f"could not find an nvs row in {csv_name}")
 
 
+def model_for_env(env: str, repo: Path = REPO) -> str:
+    """The X-Blip-Model this env's firmware sends, for the key check to send too.
+
+    The firmware sends variant::SLUG (src/CloudFeed.cpp), so this follows the
+    compiler's own chain: the env's -DBLIPSCOPE_VARIANT_* flag (through `extends`
+    and ${section.key}, as PlatformIO resolves them), Variant.h's #if map to a
+    header, and that header's SLUG. Parsed, not transcribed. And no default: a
+    hard-coded "s3-128" is how a 4-inch's mint was checked as a 1.28 (2026-12-09).
+    """
+    import configparser
+    cp = configparser.ConfigParser(inline_comment_prefixes=("#", ";"), interpolation=None)
+    cp.read(repo / "platformio.ini", encoding="utf-8")
+
+    def get(section: str, key: str, depth: int = 0) -> str | None:
+        if depth > 8 or not cp.has_section(section):
+            return None
+        if cp.has_option(section, key):
+            def ref(m):
+                v = get(m.group(1), m.group(2), depth + 1)
+                return m.group(0) if v is None else v
+            return re.sub(r"\$\{([^.}]+)\.([^}]+)\}", ref, cp.get(section, key))
+        parents = [p.strip() for p in cp.get(section, "extends", fallback="").split(",") if p.strip()]
+        if section.startswith("env:"):
+            parents.append("env")    # PlatformIO's base section, after anything extended
+        for p in parents:
+            v = get(p, key, depth + 1)
+            if v is not None:
+                return v
+        return None
+
+    if not cp.has_section(f"env:{env}"):
+        die(f"no [env:{env}] in platformio.ini")
+    flags = get(f"env:{env}", "build_flags") or ""
+    variants = set(re.findall(r"-D\s*BLIPSCOPE_VARIANT_(\w+)", flags))
+    variants -= set(re.findall(r"-U\s*BLIPSCOPE_VARIANT_(\w+)", flags))   # -U beats -D in any order
+    if len(variants) != 1:
+        die(f"[env:{env}] defines {len(variants)} BLIPSCOPE_VARIANT_* flags "
+            f"({', '.join(sorted(variants)) or 'none'}) -- cannot name its model for the key check")
+    variant = variants.pop()
+    vh = (repo / "include" / "variants" / "Variant.h").read_text(encoding="utf-8")
+    m = re.search(rf'defined\(\s*BLIPSCOPE_VARIANT_{variant}\s*\)\s*\n\s*#\s*include\s+"([^"]+)"', vh)
+    header = repo / "include" / m.group(1) if m else None
+    if not header or not header.is_file():
+        die(f"[env:{env}]: Variant.h maps no header for BLIPSCOPE_VARIANT_{variant}")
+    slugs = re.findall(r'constexpr\s+char\s+SLUG\[\]\s*=\s*"([^"]+)"', header.read_text(encoding="utf-8"))
+    if len(slugs) != 1:
+        die(f"[env:{env}]: {m.group(1)} declares {len(slugs)} SLUGs -- cannot name its model")
+    return slugs[0]
+
+
+def verify_request(base: str, key: str, dev_id: str, model: str):
+    """The key check: the board's model and NO X-Blip-FW. The proxy records any
+    X-Blip-FW once the key passes (proxy/src/metrics.ts) and reads a change in it
+    as an OTA (fleet.ts), so a version made up here would be a false firmware row."""
+    import urllib.request
+    # UA matters: Cloudflare 403s the default Python-urllib one at the edge,
+    # which is indistinguishable from a rejected key unless you know.
+    return urllib.request.Request(
+        base.rstrip("/") + "/v1/config",
+        headers={"X-Blip-Key": key, "X-Blip-Device": dev_id, "X-Blip-Model": model,
+                 "User-Agent": "Blipscope-Provisioner/1"})
+
+
 def pio_exe() -> str:
     """PlatformIO's launcher, by absolute path.
 
@@ -387,6 +450,7 @@ def main() -> None:
     print(f"\n=== provisioning [{args.env}] ===")
     salt = salt_from_sources(args.env)
     nvs_offset, nvs_size = nvs_geometry(args.env)
+    model = model_for_env(args.env) if args.verify_url else None   # refused here, before any write
     esptool_cmd, dashed = find_esptool()
 
     mac = read_mac(esptool_cmd, dashed, args.port)
@@ -427,12 +491,7 @@ def main() -> None:
     if args.verify_url:
         # Verifies the key end to end: the Worker that minted it must accept it.
         import urllib.request
-        # UA matters: Cloudflare 403s the default Python-urllib one at the edge,
-        # which is indistinguishable from a rejected key unless you know.
-        req = urllib.request.Request(
-            args.verify_url.rstrip("/") + "/v1/config",
-            headers={"X-Blip-Key": key, "X-Blip-Device": dev_id, "X-Blip-Model": "s3-128",
-                     "User-Agent": "Blipscope-Provisioner/1"})
+        req = verify_request(args.verify_url, key, dev_id, model)
         try:
             code = urllib.request.urlopen(req, timeout=30).status
         except Exception as e:
