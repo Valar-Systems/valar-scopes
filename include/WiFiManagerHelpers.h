@@ -11,6 +11,7 @@
 // there by an edit whose anchor matched exactly once -- in the wrong block.)
 #include "PortalTimeoutPolicy.h"
 #include "FactoryReset.h"      // REG-WIFI-HOST D5: the portal's /erase goes through Perform on a P4
+#include "PortalLockdown.h"    // v21: the setup network's upload/erase/info/reboot routes are refused
 #include "JoinFailure.h"       // the setup screen names the last failure
 #ifdef BLIPSCOPE_JOIN_DIAG
 #include "JoinDiagScreen.h"
@@ -506,6 +507,12 @@ namespace WiFiManagerHelpers
     {
         WiFiManager* const wmp = &wm;
         wm.setWebServerCallback([wmp]() {
+            // v21 (PortalLockdown.h): a 404 for each refused route, registered HERE because WiFiManager runs this
+            // callback before it registers its own routes, and the core takes the first handler that matches.
+            // No upload function: canUpload() is false, so not one byte of a POST /u reaches the library. (The
+            // middleware below cannot do this: the core has parsed the upload before any middleware runs.)
+            for (const char* p : portallock::kRefused)
+                wmp->server->on(p, HTTP_ANY, [wmp]() { wmp->server->send(404, "text/plain", "Not found"); });
             wmp->server->addMiddleware([wmp](WebServer& srv, Middleware::Callback next) -> bool {
                 // Captured BEFORE next(): WebServer::_handleRequest() clears the URI
                 // when the handler returns (WebServer.cpp: _currentUri = ""), and the
@@ -513,6 +520,14 @@ namespace WiFiManagerHelpers
                 // with no path -- unable to tell the captive page from /wifi's scan.
                 const String host = srv.hostHeader();
                 const String path = srv.uri();
+
+                // v21: a refused route is answered 404 by its handler above, and never reaches the P4 /erase hook
+                // below, which runs before any handler. The path printed is one of kRefused's five strings.
+                if (portallock::Refused(path.c_str())) {
+                    const bool r = next();
+                    Serial.printf("[portal] refused %s\n", path.c_str());
+                    return r;
+                }
 
                 // REG-WIFI-HOST D5: the path around factoryreset::Perform. WiFiManager's
                 // own "Erase WiFi config" (its info-page button, the /erase route)
@@ -573,6 +588,12 @@ namespace WiFiManagerHelpers
         // `[WiFi] DISCONNECTED reason=N` line, not WiFiManager's.
         wm.setDebugOutput(true, WM_DEBUG_NOTIFY);
         wm.setTitle("Blipscope - Setup WiFi");
+        // v21 (fe's Q1 ruling (b)): the setup menu is Configure WiFi alone -- no Info, Exit or Update buttons.
+        // This HIDES buttons only; the routes themselves are refused in TimePortalRequests (PortalLockdown.h).
+        const char* kSetupMenu[] = { "wifi" };
+        wm.setMenu(kSetupMenu, 1);
+        wm.setShowInfoErase(false);
+        wm.setShowInfoUpdate(false);
 
         /* ------------------------------------------------------------------
          * THE PORTAL IS THE FIRST SCREEN A CUSTOMER EVER SEES, and it was the
