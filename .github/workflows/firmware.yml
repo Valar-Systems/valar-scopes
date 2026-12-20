@@ -457,7 +457,6 @@ jobs:
       contents: write   # gh release upload: the release event's firmware assets
     needs: [skus, customer-entry]
     # A pull request that reaches no row builds nothing: skipped here, so the job never sees an empty include (G2, R3).
-    if: needs.skus.outputs.build_rows != '0'
     strategy:
       fail-fast: false
       # THE MATRIX IS skus.yml. It used to be an inline list here, and on
