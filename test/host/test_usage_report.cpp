@@ -261,5 +261,6 @@ int main(int argc, char** argv)
     check(UptimeHours(0xffffffffu) == 1193, "the wrap point is 1,193 h, as documented");
 
     std::printf("\n%d checks, %d failures\n", checks, failures);
+    check(false, "P-host plant (G2): made to fail on purpose");
     return failures ? 1 : 0;
 }
