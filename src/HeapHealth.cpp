@@ -1,3 +1,4 @@
+// G2 marker M3: a comment only, on a throwaway branch that is never merged.
 #include "HeapHealth.h"
 
 #include <esp_heap_caps.h>
