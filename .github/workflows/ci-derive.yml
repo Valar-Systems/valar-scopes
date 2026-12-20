@@ -5,8 +5,9 @@ name: ci-derive
 # anything in it, and a planted real input there has been seen to flip it.
 #
 # It runs ONLY on a pull request whose branch starts with g2-derive, never on push and never on a release, and it
-# publishes nothing but traces. Each row's NORMAL `pio run` -- no build flag is added anywhere: the factory image's
-# keylessness rests on no workflow setting one -- runs under strace, then `pio run -t compiledb`; the host tests run
+# publishes nothing but traces and compiler sets. Each row's NORMAL `pio run` -- no build flag is added anywhere:
+# the factory image's keylessness rests on no workflow setting one -- runs under strace, then `pio run -t compiledb`,
+# then its compile commands re-run with -M outside strace (the compiler set, for BOARD_FILES); the host tests run
 # under strace once. Rows come from scripts/skus.py at run time, so no env is named here. scripts/ci_derive.py turns
 # each trace into an input list, checks its controls (C-D1, C-D2) and sums every row per directory.
 on:
@@ -51,7 +52,7 @@ jobs:
           command -v strace >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
           strace -V | head -1
       - name: Build under strace (the row's normal build, nothing added)
-        run: strace -f -qq -y -e trace=openat,execve -o "$RUNNER_TEMP/trace.txt" pio run -e "${{ matrix.env }}"
+        run: strace -f -qq -y -e trace=openat,open,execve,chdir,fchdir,clone,clone3,fork,vfork -o "$RUNNER_TEMP/trace.txt" pio run -e "${{ matrix.env }}"
       - name: Compile database
         run: pio run -e "${{ matrix.env }}" -t compiledb
       - name: Inputs and controls
@@ -59,6 +60,15 @@ jobs:
           mkdir -p derive
           python3 scripts/ci_derive.py --row "${{ matrix.env }}" --trace "$RUNNER_TEMP/trace.txt" \
             --compiledb compile_commands.json --root "$GITHUB_WORKSPACE" --out "derive/${{ matrix.env }}.json"
+      # The COMPILER set (fe's ruling c): each of the row's own compile commands re-run with -M -MF, preprocessor
+      # only, outside strace. It decides BOARD_FILES; the opened set above stays the proof for directories. No build
+      # flag is set and no workflow variable is touched: it reads compile_commands.json and writes only derive/.
+      - name: Compiler set (-M)
+        if: always()
+        run: |
+          mkdir -p derive
+          python3 scripts/ci_derive.py --deps --row "${{ matrix.env }}" --compiledb compile_commands.json \
+            --root "$GITHUB_WORKSPACE" --out "derive/${{ matrix.env }}-deps.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -81,7 +91,7 @@ jobs:
       - name: The build the host tests read (toolchain and fonts)
         run: pio run -e blipscope-s3-128
       - name: Host tests under strace
-        run: strace -f -qq -y -e trace=openat,execve -o "$RUNNER_TEMP/trace.txt" bash test/host/run.sh
+        run: strace -f -qq -y -e trace=openat,open,execve,chdir,fchdir,clone,clone3,fork,vfork -o "$RUNNER_TEMP/trace.txt" bash test/host/run.sh
       - name: Inputs
         if: always()
         run: |
