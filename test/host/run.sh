@@ -3569,6 +3569,34 @@ exit "$rc"
 )
 note_block $? "P5 1b: the table blends against wxsweep::Blend and mapsweep::Blend"
 
+# v21 (include/PortalLockdown.h): the setup network refuses /update, /u, /erase, /info and /restart. The test proves which
+# paths Refused() takes; check_portal_lockdown.py proves the wiring in include/WiFiManagerHelpers.h, as text (L1-L5). Only
+# the bench proves the core honours it. Its plants (test/host/sabotage_portal_lockdown.py) run in the drivers' passes above.
+echo
+echo "== portal lockdown: the refused setup routes and their wiring =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_portal_lockdown.cpp" -o "$OUT/test_portal_lockdown.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the portal lockdown test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_portal_lockdown.exe"
+t=$?
+if [ "$t" -eq 127 ] || [ "$t" -ge 2 ]; then
+  echo "FAIL: the portal lockdown test did not run (exit $t). This is the RIG, not the code."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/check_portal_lockdown.py" "$ROOT"
+w=$?
+if [ "$w" -ge 2 ]; then
+  echo "FAIL: the portal lockdown wiring check could not read the tree (exit $w). This is the RIG, not the code."
+  exit 2
+fi
+[ "$t" -eq 0 ] && [ "$w" -eq 0 ] && exit 0
+exit 1
+)
+note_block $? "portal lockdown: the refused setup routes and their wiring"
+
 echo
 if [ -n "$RIG_BLOCKS$FAILED_BLOCKS" ]; then
   echo "FAILED BLOCKS:"
