@@ -1,4 +1,11 @@
 #pragma once
+#include "../../proxy/g2-flip.h"
+#include "../../dashboard/g2-flip.h"
+#include "../../relay/g2-flip.h"
+#include "../../tools/g2-flip.h"
+#include "../../docs/g2-flip.h"
+#include "../../hardware/g2-flip.h"
+#include "../../bench-logs/g2-flip.h"
 
 // Active hardware-variant selector.
 //
