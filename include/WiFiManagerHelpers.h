@@ -588,10 +588,11 @@ namespace WiFiManagerHelpers
         // `[WiFi] DISCONNECTED reason=N` line, not WiFiManager's.
         wm.setDebugOutput(true, WM_DEBUG_NOTIFY);
         wm.setTitle("Blipscope - Setup WiFi");
-        // v21 (fe's Q1 ruling (b)): the setup menu is Configure WiFi alone -- no Info, Exit or Update buttons.
+        // v21: the setup menu is the setup copy (the "custom" token, filled by setCustomMenuHTML below) above Configure
+        // WiFi -- no Info, Exit or Update buttons. No menu before v21 had the "custom" token, so the copy never showed.
         // This HIDES buttons only; the routes themselves are refused in TimePortalRequests (PortalLockdown.h).
-        const char* kSetupMenu[] = { "wifi" };
-        wm.setMenu(kSetupMenu, 1);
+        const char* kSetupMenu[] = { "custom", "wifi" };
+        wm.setMenu(kSetupMenu, 2);
         wm.setShowInfoErase(false);
         wm.setShowInfoUpdate(false);
 
@@ -661,15 +662,18 @@ namespace WiFiManagerHelpers
          * that a wrong password is a thing that happens, is survivable, and is
          * retried from this same page. WiFiManager says "If it fails reconnect
          * to AP to try again" only AFTER a save, in small text, on a page the
-         * phone has often already navigated away from. */
+         * phone has often already navigated away from.
+         * It shows from v21: the menu's "custom" token (kSetupMenu above) is
+         * what renders it, and no menu had that token before. The last line's
+         * wording is held by test/host/check_portal_lockdown.py's L6. */
         wm.setCustomMenuHTML(
             R"(<div class="msg" style="margin-bottom:1rem">)"
             R"(<b>Set up your Blipscope</b><br>)"
             R"(1. Tap <b>Configure WiFi</b> below<br>)"
             R"(2. Choose your home network and enter its password<br>)"
             R"(3. Give it about 30 seconds to join<br><br>)"
-            R"(If it doesn't join, the password is the usual reason &mdash; )"
-            R"(reconnect to this hotspot and try again.)"
+            R"(If it doesn't join, the password is the usual reason. )"
+            R"(Reconnect to this hotspot and try again.)"
             R"(</div>)");
 
         // unique DHCP/mDNS hostname so the router lists each board distinctly

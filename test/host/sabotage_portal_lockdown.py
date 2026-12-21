@@ -9,12 +9,13 @@ the scratch directory is left where it is (its path is printed).
   P6     a case-insensitive compare             -> T18 (/UPDATE)
   P7     a prefix compare                       -> T17 T19 T20 T21 (/update/ /u2 /info2 /erase?x=1)
   P8     Refused() never true                   -> T1-T5
-  check_portal_lockdown.py (L1-L5), planted in a copy of include/ + src/:
+  check_portal_lockdown.py (L1-L6), planted in a copy of include/ + src/:
   PL1    a second setWebServerCallback          -> L1
   PL2    the kRefused loop moved above the callback -> L2
   PL3    a P4-style hook above the refusal      -> L3
   PL4    the menu gains "info"                  -> L4
   PL5    the handler gains an upload function   -> L5
+  PL6    one word of the copy's last line changed -> L6
 
     python -I sabotage_portal_lockdown.py [<repo-root> <c++ compiler>]   exit 0 every sabotage as predicted, 1 otherwise,
                                                                           2 rig
@@ -99,11 +100,13 @@ LINT_PLANTS = [
                'factoryreset::Perform(factoryreset::Tier::Wifi, [wmp]() { wmp->resetSettings(); }); }\n' + REFUSE)],
      {"L3"}),
     ("PL4 the menu gains \"info\"",
-     [('        const char* kSetupMenu[] = { "wifi" };\n        wm.setMenu(kSetupMenu, 1);\n',
-       '        const char* kSetupMenu[] = { "wifi", "info" };\n        wm.setMenu(kSetupMenu, 2);\n')],
+     [('        const char* kSetupMenu[] = { "custom", "wifi" };\n        wm.setMenu(kSetupMenu, 2);\n',
+       '        const char* kSetupMenu[] = { "custom", "wifi", "info" };\n        wm.setMenu(kSetupMenu, 3);\n')],
      {"L4"}),
     ("PL5 the handler gains an upload function",
      [(HANDLER, '[wmp]() { wmp->server->send(404, "text/plain", "Not found"); }, []() {});')], {"L5"}),
+    ("PL6 one word of the copy's last line changed",
+     [('the password is the usual reason. )"', 'the password is the common reason. )"')], {"L6"}),
 ]
 
 

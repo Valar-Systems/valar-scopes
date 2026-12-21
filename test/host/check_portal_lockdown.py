@@ -1,7 +1,7 @@
 """The setup-network lockdown's WIRING, read off the real files (REG_SETUP_MENU, v21; include/PortalLockdown.h).
 
 test_portal_lockdown.cpp proves which paths are refused. It cannot see whether the firmware hands that decision to the
-web server the right way. That is five properties of include/WiFiManagerHelpers.h, checked here as text:
+web server the right way. That is six properties of include/WiFiManagerHelpers.h, checked here as text:
 
   L1 setWebServerCallback( is called EXACTLY ONCE in include/ and src/. WiFiManager keeps one callback, and a second call
      silently replaces the first (WiFiManager.cpp:2820), which would drop the refusals or the [portal] timing.
@@ -10,14 +10,17 @@ web server the right way. That is five properties of include/WiFiManagerHelpers.
      (WiFiManager.cpp:634-639), so the core picks these handlers first.
   L3 inside the middleware, portallock::Refused( comes BEFORE the first WIFI_CREDS_ON_HOST: the P4's /erase hook runs
      before any handler, so the refusal has to return ahead of it.
-  L4 ConfigureWiFiManager sets the menu to exactly {"wifi"} and calls setShowInfoErase(false) and setShowInfoUpdate(false).
+  L4 ConfigureWiFiManager sets the menu to exactly {"custom","wifi"} (the setup copy, then Configure WiFi) and calls
+     setShowInfoErase(false) and setShowInfoUpdate(false).
   L5 that loop's server->on( call has exactly 3 arguments: NO upload function, so canUpload() is false and no upload byte
      reaches the library.
+  L6 ConfigureWiFiManager has exactly one setCustomMenuHTML( call, made only of adjacent raw strings; joined, they hold
+     COPY_LAST_LINE exactly once and end with COPY_LAST_LINE + "</div>": the setup copy's last line, word for word.
 
 THESE ARE TEXT CHECKS. They prove the wiring is written, not that the core honours it; only the bench check (K0-K6)
 proves that. Comments are stripped before reading, so a rule cannot be satisfied by a comment.
 
-    python -I -B check_portal_lockdown.py [<repo-root>]   exit 0 all five hold, 1 one or more does not, 2 the rig
+    python -I -B check_portal_lockdown.py [<repo-root>]   exit 0 all six hold, 1 one or more does not, 2 the rig
 """
 import os
 import re
@@ -25,6 +28,8 @@ import sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HELPERS = os.path.join("include", "WiFiManagerHelpers.h")
+# The setup copy's last line, byte for byte as approved for v21 (a straight apostrophe). L6 holds it.
+COPY_LAST_LINE = "If it doesn't join, the password is the usual reason. Reconnect to this hotspot and try again."
 LOOP = re.compile(r"for\s*\(\s*const\s+char\s*\*\s*(\w+)\s*:\s*portallock::kRefused\s*\)\s*(\w+)->server->on\(")
 
 
@@ -97,6 +102,25 @@ def call_args(code, open_paren):
     raise ValueError("unbalanced call")
 
 
+def menu_copy(cfg):
+    """The setup copy: the joined raw strings of ConfigureWiFiManager's one setCustomMenuHTML( call. None if there is not
+    exactly one such call, or if its arguments are anything but adjacent raw strings."""
+    calls = [m.end() for m in re.finditer(r"\bwm\.setCustomMenuHTML\(", cfg)]
+    if len(calls) != 1:
+        return None
+    raw = re.compile(r'\s*R"\((.*?)\)"', re.S)
+    i, parts = calls[0], []
+    while True:
+        m = raw.match(cfg, i)
+        if not m:
+            break
+        parts.append(m.group(1))
+        i = m.end()
+    if not parts or not re.compile(r"\s*\)\s*;").match(cfg, i):
+        return None
+    return "".join(parts)
+
+
 def callback_count(root):
     n = 0
     for top in ("include", "src"):
@@ -132,9 +156,9 @@ def main():
 
     menu = re.search(r"const\s+char\s*\*\s*(\w+)\s*\[\]\s*=\s*\{([^}]*)\}\s*;", cfg)
     items = re.findall(r'"([^"]*)"', menu.group(2)) if menu else None
-    set_call = bool(menu) and re.search(r"\bwm\.setMenu\(\s*" + re.escape(menu.group(1)) + r"\s*,\s*1\s*\)", cfg)
-    results.append(("L4 the menu is exactly {\"wifi\"}, and both info buttons are hidden",
-                    items == ["wifi"] and bool(set_call)
+    set_call = bool(menu) and re.search(r"\bwm\.setMenu\(\s*" + re.escape(menu.group(1)) + r"\s*,\s*2\s*\)", cfg)
+    results.append(("L4 the menu is exactly {\"custom\",\"wifi\"}, and both info buttons are hidden",
+                    items == ["custom", "wifi"] and bool(set_call)
                     and re.search(r"\bwm\.setShowInfoErase\(\s*false\s*\)", cfg) is not None
                     and re.search(r"\bwm\.setShowInfoUpdate\(\s*false\s*\)", cfg) is not None))
 
@@ -147,10 +171,14 @@ def main():
         nargs = -1
     results.append(("L5 the loop's server->on( has exactly 3 arguments (no upload function)", nargs == 3))
 
+    copy = menu_copy(cfg)
+    results.append(("L6 the setup copy's last line is COPY_LAST_LINE, word for word",
+                    copy is not None and copy.count(COPY_LAST_LINE) == 1 and copy.endswith(COPY_LAST_LINE + "</div>")))
+
     for label, ok in results:
         print(f"{label}: {ok}")
     bad = sum(1 for _, ok in results if not ok)
-    print("PORTAL LOCKDOWN WIRING: all five hold" if bad == 0 else f"PORTAL LOCKDOWN WIRING: {bad} do not hold")
+    print("PORTAL LOCKDOWN WIRING: all six hold" if bad == 0 else f"PORTAL LOCKDOWN WIRING: {bad} do not hold")
     return 0 if bad == 0 else 1
 
 
