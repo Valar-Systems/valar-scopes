@@ -13,7 +13,11 @@ THE RULES, in the order they are applied:
      (read from `pio project config`, not typed).
   2. A path in BOARD_FILES builds the rows whose resolved build_flags carry that board's
      BLIPSCOPE_VARIANT_* macro, plus every row that carries no variant macro at all (a row this file
-     cannot place is built, never skipped).
+     cannot place is built, never skipped) -- UNLESS the pull request adds or removes an include line in
+     that header (E14a). PlatformIO's LDF follows include lines without evaluating #if, so a new include
+     can pull a library into EVERY row's build; such a header is built by every row. An include line is
+     read from the header's own zero-context diff, the way the scanners read it: a hash as its first
+     non-blank character, then include, include_next or import. A line commented out with // is not one.
   3. A path under a directory in NO_INPUT_DIRS builds nothing. The list is EMPTY until the derivation
      (.github/workflows/ci-derive.yml) proves a directory is read by no build row.
   4. ANYTHING ELSE -- including any path nobody has registered -- builds every row.
@@ -43,17 +47,21 @@ ALWAYS_SHARED = (
 )
 PARTITIONS = re.compile(r"^partitions[^/]*\.csv$")
 
-# FILES, each with the BLIPSCOPE_VARIANT_* macro that selects it. p4 confirms this list; the derivation
-# proves each entry is opened only by the rows carrying its macro, and an entry that fails comes out.
+# FILES, each with the BLIPSCOPE_VARIANT_* macro that selects it. The derivation's COMPILER set decided this
+# list (g2-derive-2, ci-derive run 50699790817): each header below is compiled by exactly the rows carrying its
+# macro (p4_40.h 3 rows, s3_175_amoled.h 1, s3_21.h 1, s3_146.h none). Every row's build still OPENS all four
+# (SCons scans them as text), which is why rule 2 refuses to narrow a header whose include lines change.
+# The three src/board/*.cpp files are NOT here: each is a translation unit compiled by 13 rows, its board
+# guard inside the file, so a change to one is a change to every row that compiles it (rule 4).
 BOARD_FILES = {
     "include/variants/s3_21.h": "S3_21",
-    "src/board/board_s3_touch21.cpp": "S3_21",
     "include/variants/s3_175_amoled.h": "S3_175_AMOLED",
     "include/variants/p4_40.h": "P4_40",
-    "src/board/board_p4_40.cpp": "P4_40",
     "include/variants/s3_146.h": "S3_146",
-    "src/board/board_s3_touch146.cpp": "S3_146",
 }
+
+# E14a: an include line as the scanners read it. Used on the + and - lines of a header's zero-context diff.
+INCLUDE_LINE = re.compile(r"^[ \t]*#[ \t]*(?:include_next|include|import)\b")
 
 # Directories proven to be read by no build row. EMPTY until the derivation's result is in and its
 # plants have gone red (G2 registration, D6). A typed entry here without that proof is a defect.
@@ -94,8 +102,23 @@ def resolve(config, rows):
     return macros, scripts
 
 
-def classify(event, paths, rows, macros, scripts, no_input_dirs=NO_INPUT_DIRS):
-    """Returns (class, rows to build, report lines)."""
+def include_lines_changed(diff_text):
+    """E14a: does this zero-context diff of ONE header add or remove an include line? Only lines inside a hunk
+    (after an @@ line) are content; the ---/+++ file headers above the first hunk are never read as one."""
+    hunk = False
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git"):
+            hunk = False
+        elif ln.startswith("@@"):
+            hunk = True
+        elif hunk and ln[:1] in ("+", "-") and INCLUDE_LINE.match(ln[1:]):
+            return True
+    return False
+
+
+def classify(event, paths, rows, macros, scripts, no_input_dirs=NO_INPUT_DIRS, include_changed=frozenset()):
+    """Returns (class, rows to build, report lines). include_changed: the BOARD_FILES paths whose own diff adds or
+    removes an include line (E14a); each of those is built by every row."""
     if event != "pull_request":
         return "full", list(rows), ["event %s: every row, no file read" % event]
     every = [r["env"] for r in rows]
@@ -107,8 +130,11 @@ def classify(event, paths, rows, macros, scripts, no_input_dirs=NO_INPUT_DIRS):
             got, rule = set(every), "always shared"
         elif p in BOARD_FILES:
             m = BOARD_FILES[p]
-            got = {e for e in every if m in macros[e] or not macros[e]}
-            rule = "board %s" % m
+            if p in include_changed:
+                got, rule = set(every), "board %s, include changed" % m
+            else:
+                got = {e for e in every if m in macros[e] or not macros[e]}
+                rule = "board %s" % m
         elif any(p.startswith(d.rstrip("/") + "/") for d in no_input_dirs):
             got, rule = set(), "proven no-input directory"
         else:
@@ -126,6 +152,21 @@ def changed_paths(base, head):
     if out.returncode != 0:
         raise Refused("git diff %s...%s failed: %s" % (base, head, out.stderr.decode(errors="replace").strip()))
     return [p for p in out.stdout.decode("utf-8").split("\0") if p]
+
+
+def include_changed_paths(base, head, paths):
+    """E14a on the real tree: each changed BOARD_FILES header's own merge-base diff, zero context, no renames."""
+    found = set()
+    for p in paths:
+        if p not in BOARD_FILES:
+            continue
+        out = subprocess.run(["git", "diff", "--no-renames", "-U0", "%s...%s" % (base, head), "--", p],
+                             capture_output=True)
+        if out.returncode != 0:
+            raise Refused("git diff of %s failed: %s" % (p, out.stderr.decode(errors="replace").strip()))
+        if include_lines_changed(out.stdout.decode("utf-8", errors="replace")):
+            found.add(p)
+    return found
 
 
 def pio_config(path=None):
@@ -172,7 +213,35 @@ CASES = [
     ("S11", "pull_request", ["docs/x.md"], ("docs",), "docs", []),
     # beyond the registered table: an extra_scripts entry read from the config, and a p4-only script
     ("S12", "pull_request", ["scripts/patch_lgfx_dsi_clk.py"], (), "shared", ALL5),
+    # E14a (G1 registration E17): a board header narrows only if its own diff changes no include line.
+    ("S13", "pull_request", ["include/variants/s3_175_amoled.h"], (), "shared", ALL5),
+    ("S14", "pull_request", ["include/variants/s3_175_amoled.h"], (), "shared", ALL5),
+    ("S15", "pull_request", ["include/variants/s3_175_amoled.h"], (), "shared", ALL5),
+    ("S16", "pull_request", ["include/variants/s3_175_amoled.h"], (), "boards", ["d-s3-175"]),
+    ("S17", "pull_request", ["include/variants/s3_175_amoled.h"], (), "boards", ["d-s3-175"]),
 ]
+
+
+def _fix_diff(path, body):
+    """A zero-context diff of one file, shaped as git prints it: file headers, then one hunk."""
+    return ("diff --git a/%s b/%s\nindex 1111111..2222222 100644\n--- a/%s\n+++ b/%s\n@@ -2,0 +3 @@\n%s\n"
+            % (path, path, path, path, body))
+
+
+# The fixture diff of each E14a case. A case with no entry changed no include line (S4, S5: a comment).
+_AM = "include/variants/s3_175_amoled.h"
+FIX_DIFFS = {
+    "S13": {_AM: _fix_diff(_AM, "+#include <string.h>")},
+    "S14": {_AM: _fix_diff(_AM, '-#include "Layout.h"')},
+    "S15": {_AM: _fix_diff(_AM, "+#  include <string.h>")},
+    "S16": {_AM: _fix_diff(_AM, "+// a comment only")},
+    "S17": {_AM: _fix_diff(_AM, "+// #include <string.h>")},
+}
+
+
+def fixture_includes(cid, paths):
+    diffs = FIX_DIFFS.get(cid, {})
+    return frozenset(p for p in paths if p in BOARD_FILES and include_lines_changed(diffs.get(p, "")))
 
 
 def rename_view(paths):
@@ -186,7 +255,8 @@ def run_cases(rows, config, cases, show=True):
     macros, scripts = resolve(config, rows)
     failed = []
     for cid, ev, paths, dirs, want_cls, want_envs in cases:
-        cls, built, _ = classify(ev, rename_view(paths), rows, macros, scripts, dirs)
+        pv = rename_view(paths)
+        cls, built, _ = classify(ev, pv, rows, macros, scripts, dirs, fixture_includes(cid, pv))
         got = (cls, [r["env"] for r in built])
         ok = got == (want_cls, want_envs)
         if not ok:
@@ -228,6 +298,11 @@ PLANTS = [
            '    if paths and paths[0] == "RENAME":\n        return paths[2:]', ["S9"]),
     ("X5", "if p in ALWAYS_SHARED or PARTITIONS.match(p) or p in scripts:",
            "if PARTITIONS.match(p) or p in scripts:", ["S10"]),
+    # E14a (G1 registration E17): the parser, its blanks, the wiring, and over-matching.
+    ("X6", "and INCLUDE_LINE.match(ln[1:]):", "and False:", ["S13", "S14", "S15"]),
+    ("X7", r"#[ \t]*(?:include", r"#(?:include", ["S15"]),
+    ("X8", "            if p in include_changed:\n", "            if False:\n", ["S13", "S14", "S15"]),
+    ("X9", r'r"^[ \t]*#', r'r".*#', ["S17"]),
 ]
 
 
@@ -305,7 +380,8 @@ def main(argv):
                 print("  row %-32s macros %s" % (r["env"], ",".join(sorted(macros[r["env"]])) or "NONE"))
             for cid, ev, paths, dirs, _, _ in CASES:
                 macros, scripts = resolve(config, rows)
-                cls, built, _l = classify(ev, rename_view(paths), rows, macros, scripts, dirs)
+                pv = rename_view(paths)
+                cls, built, _l = classify(ev, pv, rows, macros, scripts, dirs, fixture_includes(cid, pv))
                 print("  %-4s %-13s %-55s -> %s %d of %d" % (cid, ev, ",".join(paths)[:55], cls, len(built), len(rows)))
             return 0
         if a.event != "pull_request":
@@ -313,7 +389,9 @@ def main(argv):
         else:
             config = pio_config(a.config)
             macros, scripts = resolve(config, rows)
-            cls, built, lines = classify(a.event, changed_paths(a.base, a.head), rows, macros, scripts)
+            paths = changed_paths(a.base, a.head)
+            cls, built, lines = classify(a.event, paths, rows, macros, scripts,
+                                         include_changed=include_changed_paths(a.base, a.head, paths))
     except (Refused, ValueError, KeyError) as e:
         print("ci_changes REFUSED: %s" % e, file=sys.stderr)
         return 1
