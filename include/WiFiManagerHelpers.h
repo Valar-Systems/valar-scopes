@@ -11,6 +11,7 @@
 // there by an edit whose anchor matched exactly once -- in the wrong block.)
 #include "PortalTimeoutPolicy.h"
 #include "FactoryReset.h"      // REG-WIFI-HOST D5: the portal's /erase goes through Perform on a P4
+#include "PortalLockdown.h"    // v21: the setup network's upload/erase/info/reboot routes are refused
 #include "JoinFailure.h"       // the setup screen names the last failure
 #ifdef BLIPSCOPE_JOIN_DIAG
 #include "JoinDiagScreen.h"
@@ -506,6 +507,12 @@ namespace WiFiManagerHelpers
     {
         WiFiManager* const wmp = &wm;
         wm.setWebServerCallback([wmp]() {
+            // v21 (PortalLockdown.h): a 404 for each refused route, registered HERE because WiFiManager runs this
+            // callback before it registers its own routes, and the core takes the first handler that matches.
+            // No upload function: canUpload() is false, so not one byte of a POST /u reaches the library. (The
+            // middleware below cannot do this: the core has parsed the upload before any middleware runs.)
+            for (const char* p : portallock::kRefused)
+                wmp->server->on(p, HTTP_ANY, [wmp]() { wmp->server->send(404, "text/plain", "Not found"); });
             wmp->server->addMiddleware([wmp](WebServer& srv, Middleware::Callback next) -> bool {
                 // Captured BEFORE next(): WebServer::_handleRequest() clears the URI
                 // when the handler returns (WebServer.cpp: _currentUri = ""), and the
@@ -513,6 +520,14 @@ namespace WiFiManagerHelpers
                 // with no path -- unable to tell the captive page from /wifi's scan.
                 const String host = srv.hostHeader();
                 const String path = srv.uri();
+
+                // v21: a refused route is answered 404 by its handler above, and never reaches the P4 /erase hook
+                // below, which runs before any handler. The path printed is one of kRefused's five strings.
+                if (portallock::Refused(path.c_str())) {
+                    const bool r = next();
+                    Serial.printf("[portal] refused %s\n", path.c_str());
+                    return r;
+                }
 
                 // REG-WIFI-HOST D5: the path around factoryreset::Perform. WiFiManager's
                 // own "Erase WiFi config" (its info-page button, the /erase route)
@@ -573,6 +588,13 @@ namespace WiFiManagerHelpers
         // `[WiFi] DISCONNECTED reason=N` line, not WiFiManager's.
         wm.setDebugOutput(true, WM_DEBUG_NOTIFY);
         wm.setTitle("Blipscope - Setup WiFi");
+        // v21: the setup menu is the setup copy (the "custom" token, filled by setCustomMenuHTML below) above Configure
+        // WiFi -- no Info, Exit or Update buttons. No menu before v21 had the "custom" token, so the copy never showed.
+        // This HIDES buttons only; the routes themselves are refused in TimePortalRequests (PortalLockdown.h).
+        const char* kSetupMenu[] = { "custom", "wifi" };
+        wm.setMenu(kSetupMenu, 2);
+        wm.setShowInfoErase(false);
+        wm.setShowInfoUpdate(false);
 
         /* ------------------------------------------------------------------
          * THE PORTAL IS THE FIRST SCREEN A CUSTOMER EVER SEES, and it was the
@@ -640,15 +662,18 @@ namespace WiFiManagerHelpers
          * that a wrong password is a thing that happens, is survivable, and is
          * retried from this same page. WiFiManager says "If it fails reconnect
          * to AP to try again" only AFTER a save, in small text, on a page the
-         * phone has often already navigated away from. */
+         * phone has often already navigated away from.
+         * It shows from v21: the menu's "custom" token (kSetupMenu above) is
+         * what renders it, and no menu had that token before. The last line's
+         * wording is held by test/host/check_portal_lockdown.py's L6. */
         wm.setCustomMenuHTML(
             R"(<div class="msg" style="margin-bottom:1rem">)"
             R"(<b>Set up your Blipscope</b><br>)"
             R"(1. Tap <b>Configure WiFi</b> below<br>)"
             R"(2. Choose your home network and enter its password<br>)"
             R"(3. Give it about 30 seconds to join<br><br>)"
-            R"(If it doesn't join, the password is the usual reason &mdash; )"
-            R"(reconnect to this hotspot and try again.)"
+            R"(If it doesn't join, the password is the usual reason. )"
+            R"(Reconnect to this hotspot and try again.)"
             R"(</div>)");
 
         // unique DHCP/mDNS hostname so the router lists each board distinctly
