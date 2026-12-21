@@ -18,8 +18,10 @@ THE RULES, in the order they are applied:
      can pull a library into EVERY row's build; such a header is built by every row. An include line is
      read from the header's own zero-context diff, the way the scanners read it: a hash as its first
      non-blank character, then include, include_next or import. A line commented out with // is not one.
-  3. A path under a directory in NO_INPUT_DIRS builds nothing. The list is EMPTY until the derivation
-     (.github/workflows/ci-derive.yml) proves a directory is read by no build row.
+  3. A path under a directory in NO_INPUT_DIRS builds nothing. The derivation (.github/workflows/ci-derive.yml)
+     proved each listed directory is read by no build row, and that it would see one that was; that proof holds
+     at one commit, so scripts/check_ci_classes.py rule (h) fails any pull request in which a build input
+     references a path inside one of them.
   4. ANYTHING ELSE -- including any path nobody has registered -- builds every row.
 The verdict is the UNION of the paths' rows. Changed paths come from the merge-base diff of the WHOLE pull
 request with --no-renames, so a move lists both its old and its new path and the old one is classified too.
@@ -63,9 +65,13 @@ BOARD_FILES = {
 # E14a: an include line as the scanners read it. Used on the + and - lines of a header's zero-context diff.
 INCLUDE_LINE = re.compile(r"^[ \t]*#[ \t]*(?:include_next|include|import)\b")
 
-# Directories proven to be read by no build row. EMPTY until the derivation's result is in and its
-# plants have gone red (G2 registration, D6). A typed entry here without that proof is a defect.
-NO_INPUT_DIRS = ()
+# Directories proven to be read by no build row (G2 registration, D6). ci-derive run 50699790817 (g2-derive-2):
+# each of these 0 opened, listed or probed in all 15 rows. ci-derive run 50714355827 (P-flip, one real input planted
+# in each): each went to opened 1 and listed 1 in all 15 rows, so the derivation sees a directory that IS read.
+# The proof is a snapshot; scripts/check_ci_classes.py rule (h) keeps it true by failing any pull request in which
+# a build input references a path inside one of these. A typed entry here without that proof is a defect, and
+# (h)'s selftest fails until a plant exercises every entry.
+NO_INPUT_DIRS = ("proxy", "dashboard", "relay", "tools", "docs", "hardware", "bench-logs")
 
 VARIANT = re.compile(r"-DBLIPSCOPE_VARIANT_([A-Z0-9_]+)\b")
 
@@ -219,6 +225,10 @@ CASES = [
     ("S15", "pull_request", ["include/variants/s3_175_amoled.h"], (), "shared", ALL5),
     ("S16", "pull_request", ["include/variants/s3_175_amoled.h"], (), "boards", ["d-s3-175"]),
     ("S17", "pull_request", ["include/variants/s3_175_amoled.h"], (), "boards", ["d-s3-175"]),
+    # The real list (rule 3): one path in each of the seven builds nothing; a name that only STARTS with one is not inside it.
+    ("S18", "pull_request", ["proxy/src/x.ts", "dashboard/x.js", "relay/x.sh", "tools/x.py", "docs/x.md", "hardware/x.3mf",
+                             "bench-logs/x.log"], NO_INPUT_DIRS, "docs", []),
+    ("S19", "pull_request", ["proxyx/a.ts"], NO_INPUT_DIRS, "shared", ALL5),
 ]
 
 
@@ -292,7 +302,7 @@ def _selftest():
 # ---- sabotage: each plant must turn EXACTLY its own rows red ----------------------------------------
 PLANTS = [
     ("X1", 'if event != "pull_request":\n        return "full"', 'if False:\n        return "full"', ["S6", "S7"]),
-    ("X2", 'got, rule = set(every), "unregistered: every row"', 'got, rule = set(), "unregistered: every row"', ["S1", "S2", "S3", "S8", "S9"]),
+    ("X2", 'got, rule = set(every), "unregistered: every row"', 'got, rule = set(), "unregistered: every row"', ["S1", "S2", "S3", "S8", "S9", "S19"]),
     ("X3", "        want |= got\n", "        want = got\n", ["S8", "S9"]),
     ("X4", '    if paths and paths[0] == "RENAME":\n        return paths[1:]',
            '    if paths and paths[0] == "RENAME":\n        return paths[2:]', ["S9"]),
@@ -303,6 +313,9 @@ PLANTS = [
     ("X7", r"#[ \t]*(?:include", r"#(?:include", ["S15"]),
     ("X8", "            if p in include_changed:\n", "            if False:\n", ["S13", "S14", "S15"]),
     ("X9", r'r"^[ \t]*#', r'r".*#', ["S17"]),
+    # Rule 3 (G2 registration, G2-h-pred): its "/" boundary, and the rule itself.
+    ("X10", 'p.startswith(d.rstrip("/") + "/")', 'p.startswith(d.rstrip("/"))', ["S19"]),
+    ("X11", 'got, rule = set(), "proven no-input directory"', 'got, rule = set(every), "proven no-input directory"', ["S11", "S18"]),
 ]
 
 

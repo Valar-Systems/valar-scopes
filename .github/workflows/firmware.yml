@@ -145,7 +145,8 @@ jobs:
       # decision is proved here, both directions, on fixtures: a step, so no job is added.
       - name: Prove ship-alert's decision, both directions
         run: python3 scripts/ship-alert.py --selftest
-      # G2's wiring and the factory image's keylessness (scripts/check_ci_classes.py), each rule first made to refuse.
+      # G2's wiring, the factory image's keylessness, and no build input reaching a NO_INPUT_DIRS directory (rule (h))
+      # (scripts/check_ci_classes.py), each rule first made to refuse.
       - name: Prove the CI-class check refuses each violation
         run: python3 scripts/check_ci_classes.py --selftest
       - name: The build-cost cut is wired as registered; no workflow sets a build flag or names the feed key
