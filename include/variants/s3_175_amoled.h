@@ -1,4 +1,5 @@
 #pragma once
+// G2 marker M2: a comment only, on a throwaway branch that is never merged.
 
 // Blipscope Pro 1.75 -- Waveshare ESP32-S3-Touch-AMOLED-1.75: ESP32-S3R8 + 1.75" round 466x466
 // AMOLED driven by a CO5300 over QSPI, with FT3168 capacitive touch over I2C, a QMI8658 IMU, an
