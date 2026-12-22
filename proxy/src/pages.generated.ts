@@ -9,7 +9,7 @@ export const indexHtml = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Valar Scopes</title>
-<meta name="description" content="Desk instruments built on one open firmware. Live surfaces for each edition.">
+<meta name="description" content="Desk instruments that share one firmware. Live surfaces for each edition.">
 <style>
   @font-face{font-family:'Inter';font-style:normal;font-weight:400 700;
     font-display:swap;src:url(/fonts/inter.woff2) format('woff2')}
@@ -74,7 +74,7 @@ export const indexHtml = `<!DOCTYPE html>
   <header>
     <div class="eyebrow">Valar Systems</div>
     <h1>Valar Scopes</h1>
-    <p class="rule">Small desk instruments built from one open firmware. Each edition
+    <p class="rule">Small desk instruments that share one firmware. Each edition
        watches something different and shows it on a round screen.</p>
   </header>
 
@@ -128,12 +128,12 @@ export const indexHtml = `<!DOCTYPE html>
   </div>
 
   <footer>
-    <!-- LAUNCH: restore this link. The product page is DRAFT and 404s until
-         the store opens, and a dead "Order a kit" on the support page is
-         worse than no link at all. See RELEASING.md launch checklist. -->
+    <a href="https://valarsystems.com/products/blipscope-diy-kit">The DIY Kit</a>
+    or <a href="https://valarsystems.com/products/blipscope">assembled</a>
+    <span class="sep">·</span>
     <a href="mailto:support@valarsystems.com">Contact us</a>
     <span class="sep">·</span>
-    <a href="https://github.com/Valar-Systems/valar-scopes">Source</a>
+    <a href="https://github.com/Valar-Systems/valar-scopes">GitHub</a>
     <span class="sep">·</span>
     <a href="/credits">Photo credits</a>
   </footer>
@@ -721,25 +721,31 @@ export const supportHtml = `<!DOCTYPE html>
     <h2 id="setup">Setting it up</h2>
     <p>Your Blipscope is already running; a DIY Kit is too, once it's
        <a href="#kit">assembled</a>. It needs two things from you: your Wi-Fi, and
-       where you are.</p>
+       where you are. Your Wi-Fi must be 2.4 GHz; it cannot see a network that is
+       5 GHz only.</p>
 
     <h3>First boot</h3>
     <ol>
-      <li>Plug it in over USB-C. It broadcasts its own Wi-Fi hotspot, named
-          something like <code>Blipscope-A1B2C3</code> — <b>the exact name is shown
-          on the screen</b>.</li>
-      <li>Connect to that hotspot from a phone or laptop. A configuration page
-          should open automatically; if it doesn't, open a browser.</li>
+      <li>Plug it in over USB-C. For three seconds it shows TOUCH &amp; HOLD — leave
+          the screen alone and it carries on. It then broadcasts its own Wi-Fi
+          hotspot, named something like <code>Blipscope-A1B2C3</code> — <b>the exact
+          name is shown on the screen</b>.</li>
+      <li>Connect to that hotspot from a phone or laptop — your phone's camera can
+          also join it from the QR code on the screen. A setup page should open
+          automatically; if it doesn't, open a browser and go to
+          <code>http://192.168.4.1</code>.</li>
       <li>Enter your Wi-Fi name and password, then save. The device restarts and
           joins your network.</li>
     </ol>
 
     <h3>The config page</h3>
-    <p>Once it is on your network, the config page is reachable from any device on
-       the same network at the address shown on screen —
-       <code>http://&lt;device-name&gt;.local</code>, for example
-       <code>http://blipscope-a1b2c3.local</code>. It stays available whenever the
-       device is on Wi-Fi, so you can change settings any time.</p>
+    <p>Once it is on your network, a new Blipscope opens its Connect screen: a QR
+       code and an address like <code>http://192.168.1.23</code> (yours will differ).
+       Scan the code with your phone, or type the address into a browser on the same
+       network. You can return to Connect any time by swiping left three times. The
+       Stats screen also shows a name like <code>blipscope-a1b2c3.local</code>, which
+       works in most browsers. The config page stays available whenever the device is
+       on Wi-Fi, so you can change settings any time.</p>
 
     <h3>Setting your location</h3>
     <p>This is the one setting that matters most: it is the centre of your radar,
@@ -749,10 +755,11 @@ export const supportHtml = `<!DOCTYPE html>
           Blipscope saves it straight away.</li>
       <li>If that doesn't work, find your numbers at
           <a href="https://www.gps-coordinates.org">gps-coordinates.org</a>, paste them into
-          <b>Location</b>, and save.</li>
+          <b>Latitude</b> and <b>Longitude</b>, and save.</li>
     </ol>
-    <p>Then set <b>Radar radius</b> — how far out the scope reaches. It is capped at
-       about 222 km / 138 mi to stay inside the data rate limits.</p>
+    <p>Then set <b>Radius</b> — how far out the scope reaches, in miles, kilometres
+       or nautical miles. It is capped at about 222 km / 138 mi to stay inside the
+       data rate limits.</p>
   </section>
 
   <section class="blk">
@@ -763,12 +770,16 @@ export const supportHtml = `<!DOCTYPE html>
   somewhere before the Wi-Fi came up.
 </p>
 <p>
-  <strong>It has not forgotten your Wi-Fi.</strong> It keeps retrying your saved
-  network in the background while that setup screen is up, roughly every five
-  minutes, and joins on its own the moment the network is back.
+  <strong>It has not forgotten your Wi-Fi.</strong> Each time the setup screen
+  times out, it restarts and tries your saved network again: about every 4½
+  minutes at first, and about every 17 minutes once three tries in a row have
+  failed. When the network is back, it joins on its next try. It waits while a
+  phone is connected to its setup hotspot, so make sure your phone has left that
+  hotspot.
 </p>
 <p>
-  <strong>Give it up to five minutes before doing anything.</strong> You only
+  <strong>Give it up to five minutes before doing anything, or up to 20 if the
+  network was down for more than about ten minutes.</strong> You only
   need to run setup again if you are moving it to a genuinely different network
   — a new name or a new password.
 </p>
@@ -796,26 +807,29 @@ export const supportHtml = `<!DOCTYPE html>
 
     <div class="fix">
       <div class="q">The setup hotspot never appears</div>
-      <p>Give it a moment — it is not instant. If it still hasn't shown up after
-         about 30 seconds, leave your phone's Wi-Fi settings screen and go back
-         into it to force a refresh. Devices cache the network list more
-         aggressively than you would expect.</p>
+      <p>Give it a moment — it is not instant. A new Blipscope shows it within
+         about 10 seconds. One that already has a saved network tries that network
+         first, for up to a minute and a half, with "Connecting to Wi-Fi..." on the
+         screen. If it still hasn't shown up after that, leave your phone's Wi-Fi
+         settings screen and go back into it to force a refresh. Devices cache the
+         network list more aggressively than you would expect.</p>
     </div>
 
     <div class="fix">
       <div class="q">I can't reach <code>http://&lt;device-name&gt;.local</code></div>
       <p>That address relies on mDNS, which some networks and some Android
-         versions don't resolve. Check the screen — the device shows its address
-         once it has joined — and try the numeric IP from your router's client
-         list instead. A guest network or client isolation will also block it:
+         versions don't resolve. Use the numeric address instead: swipe left three
+         times to Connect, where the screen shows it (http:// and a number) with a
+         QR code to scan. A guest network or client isolation will also block it:
          your phone and the device must be on the <b>same</b> network segment.</p>
     </div>
 
     <div class="fix">
       <div class="q">The radar looks empty, or the aircraft aren't moving</div>
-      <p><b>Check your location first.</b> A blank or mistyped
-         latitude/longitude points the scope at empty sky, and that looks exactly
-         like a broken feed. See <a href="#setup">Setting your location</a>.</p>
+      <p><b>Check your location first.</b> A mistyped latitude/longitude points
+         the scope at empty sky, and that looks exactly like a broken feed. With no
+         location at all, the screen says SET YOUR LOCATION instead. See
+         <a href="#setup">Setting your location</a>.</p>
       <p>If the location is right, <b>read the banner at the top of the radar</b>.
          Blipscope tells you when the picture has stopped being live rather than
          letting you believe a stale one:</p>
@@ -843,7 +857,7 @@ export const supportHtml = `<!DOCTYPE html>
       <div class="q">I need to move it to a different Wi-Fi network</div>
       <p>Two ways, depending on whether you can still reach the screen's menus.</p>
       <p><b>From the Connect screen.</b> Swipe left three times to Connect, tap
-         <code>[ Reset ]</code>, choose <b>Reset Wi-Fi</b>, then tap again to confirm.
+         <code>[ Reset ]</code>, choose <b>Reset Wi-Fi</b>, then tap <b>CONFIRM</b>.
          The confirm step is there so a stray touch can't wipe your network.</p>
       <p><b>At boot, if the screen isn't cooperating.</b> Unplug it, plug it back
          in, then <b>TOUCH &amp; HOLD for three seconds</b> — the screen prompts you
@@ -902,11 +916,11 @@ export const supportHtml = `<!DOCTYPE html>
        optional subscription. Every Blipscope on our list of earlier devices, frozen
        on November 25, 2026, keeps the cloud service with no end date.
        <a href="https://valarscopes.com/blipscope/cloud/">How the cloud service works</a></p>
-    <p>Behind it we aggregate the community ADS-B networks —
-       <a href="https://adsb.fi">adsb.fi</a> and
-       <a href="https://adsb.lol">adsb.lol</a> — through our own relay, so your
-       device makes one request to us instead of competing for a public feed. We
-       sponsor both because the data is theirs and volunteers pay for it.</p>
+    <p>Behind it, our own server gathers live aircraft from the community ADS-B
+       networks, so your device makes one request to us instead of competing for a
+       public feed. We sponsor <a href="https://adsb.fi">adsb.fi</a> and
+       <a href="https://adsb.lol">adsb.lol</a> because the data is theirs and
+       volunteers pay for it.</p>
     <p>Aircraft types and operators come from the
        <a href="https://github.com/Mictronics/aircraft-database">Mictronics aircraft
        database</a> (ODC-By 1.0) and
@@ -1077,7 +1091,9 @@ export const supportHtml = `<!DOCTYPE html>
        on a connection the device was already using.
        Each report is kept against the device's identifier, so the counts are tied to the device that sent them.
        That identifier is a fixed code made from the device's hardware
-       address (never the address itself), the same one the leaderboard uses.</p>
+       address, the same one the leaderboard uses. It is not the address itself, but
+       it is not anonymous either: the recipe is public, so anyone who knows the
+       device's hardware address can work out the code.</p>
     <p>This changed in firmware 9. Earlier versions collected none of it and said so
        here; we would rather say plainly that it changed than quietly reword the old
        promise. If you would prefer not to send it, run the device against your own
@@ -1090,12 +1106,11 @@ export const supportHtml = `<!DOCTYPE html>
        for a detail card, the aircraft's code, its callsign, its position at the time
        (rounded the same way) and the direction it was heading; for a photo, which photo.
        It does not include the network address it came from. Activating a Blipscope
-       no longer records the country or network Cloudflare reports. Those recorded
-       before this change stay in the request log for up to seven days, and a
-       Blipscope last activated before it still has them in our records until we
-       delete them. Requests logged before this changed
-       on 23 November also held the address and Cloudflare's estimate of its location,
-       and the last of those are deleted by 1 December. Your
+       no longer records the country or network Cloudflare reports. A Blipscope last
+       activated before this change still has them in our records until we delete
+       them. Until 23 November, requests in the log also held the address and
+       Cloudflare's estimate of its location; the last of those were gone by
+       1 December. Your
        browser's visits to these pages are logged too. Cloudflare keeps these logs for
        up to seven days. Our records that a device checked in, and on which model and
        firmware, also name the device and are kept for three months. Neither ever holds
@@ -1152,17 +1167,10 @@ export const supportHtml = `<!DOCTYPE html>
     <div class="lede">For tinkerers</div>
     <h2 id="building">Building it yourself</h2>
     <p>Nothing below is needed to use a Blipscope you bought — it updates itself,
-       and opening it is not part of owning one. This is here because the firmware
-       is open source and some people would rather build their own.</p>
-    <p>Install <a href="https://code.visualstudio.com/">VS Code</a> with the
-       PlatformIO extension, open
-       <a href="https://github.com/Valar-Systems/valar-scopes">the repository</a>,
-       connect a board over USB-C and hit upload. If a board doesn't reboot into new
-       firmware by itself, hold <b>BOOT</b>, press <b>RESET</b> once, then release
-       <b>BOOT</b> — those buttons are on the bare board, not on an assembled unit.</p>
-    <p>Assembling a DIY Kit is covered <a href="#kit">above</a>. The
-       <a href="https://github.com/Valar-Systems/valar-scopes/wiki">wiki</a> covers
-       the build variants and the per-edition guides.</p>
+       and opening it is not part of owning one. The build guide and the printable
+       case files are free on
+       <a href="https://github.com/Valar-Systems/valar-scopes">GitHub</a>.</p>
+    <p>Assembling a DIY Kit is covered <a href="#kit">above</a>.</p>
   </section>
 
   <footer>
@@ -1170,9 +1178,9 @@ export const supportHtml = `<!DOCTYPE html>
     <span class="sep">·</span>
     <a href="/blipscope/leaderboard">Leaderboard</a>
     <span class="sep">·</span>
-    <!-- LAUNCH: restore this link. The product page is DRAFT and 404s until
-         the store opens, and a dead "Order a kit" on the support page is
-         worse than no link at all. See RELEASING.md launch checklist. -->
+    <a href="https://valarsystems.com/products/blipscope-diy-kit">The DIY Kit</a>
+    or <a href="https://valarsystems.com/products/blipscope">assembled</a>
+    <span class="sep">·</span>
     <a href="mailto:support@valarsystems.com">Contact us</a>
     <span class="sep">·</span>
     <a href="/credits">Photo credits</a>
