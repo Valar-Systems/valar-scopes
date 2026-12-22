@@ -735,13 +735,18 @@ void setup()
   // BootTouchToForget for why the window is that shape (the touch has to ARRIVE
   // after tft.init(), because tft.init() erases one that was already there).
   //
-  // STILL A PRESS-AND-HOLD, AND SCHEDULED FOR REMOVAL. The CST816D may report
-  // no change interrupt under a static contact, which is what COM119 is
-  // currently measuring; this gesture is on the wrong side of that. It stays
-  // ONLY because it is presently the sole recovery path when touch works but
-  // the network is unreachable, and deleting it before the five-power-cycle
-  // failsafe is proven on hardware would leave that gap open. Removal is gated
-  // on that evidence, not on the replacement merely being written.
+  // STILL A PRESS-AND-HOLD. The CST816D may report no change interrupt under a
+  // static contact, which is what COM119 is currently measuring; this gesture is
+  // on the wrong side of that.
+  //
+  // CORRECTED 2026-12-22: this comment used to say the hold waits on a
+  // "five-power-cycle failsafe" being proven on hardware. NO SUCH FAILSAFE EXISTS
+  // in the tree; nothing was ever written to replace this gesture. Nor is the hold
+  // the sole way out when saved Wi-Fi cannot be reached: the setup hotspot comes
+  // up, its screen says so (SetupTitle.h, "CAN'T REACH WI-FI"), and joining it
+  // picks a new network. The hold is the way to forget the saved network without
+  // joining anything. Do not remove it until a replacement exists and is proven
+  // on hardware.
   if (WiFiManagerHelpers::BootTouchToForget(tft, backbuffer)) {
     factoryreset::Perform(factoryreset::Tier::Wifi, [&wm]() { wm.resetSettings(); });
     DrawSplash(tft, backbuffer, "Wi-Fi cleared", "Restarting into setup...");
