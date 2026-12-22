@@ -434,7 +434,7 @@ async function route(
   // airport routes read together.
   const airportMatch = api.suffix.match(/^airport\/([^/]+)$/);
   if (airportMatch) return handleAirportByCode(env, airportMatch[1] as string);
-  if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env);
+  if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env, auth.deviceId);   // the verified id, never the body
   const enrichMatch = api.suffix.match(/^enrich\/([^/]+)$/);
   // Santa may answer first, and only here (src/santa/santa.ts): the screen service calls handleEnrich without him.
   if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta, santaEnrich);

@@ -40,7 +40,7 @@ ANSWER_CARRIES = "        res->place = req->place;"
 MARKS_ASKED = ("    newestPictureT = pictureage::MarkFor(newestPictureT, mergedPlace, res->place);\n"
                "    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);\n")
 OVERHEAD_ASKS = ("    if (!PictureFreshForAlert(tracked))\n        return false;\n"
-                 "    auto [aLat, aLon] = tracked.GetDisplayPosition();")
+                 "    return CentreDistanceKm(tracked) <= (float)overheadKm;")
 
 # (label, file, [(old, new)], the cases that must go red: test ids for the header, W ids for the source)
 PLANTS = [
@@ -60,7 +60,7 @@ PLANTS = [
     ("S4 a future t moves the mark", HEADER, [(SLACK, "    if (!ClockSynced(nowEpoch))")], {"P8"}),
     ("S7 the lag wraps", HEADER, [(SATURATE, "    return (uint32_t)ms;")], {"L4"}),
     ("S5 the merge does not ask", SOURCE, [(MERGE_ASKS, "    if (false) {")], {"W1", "W7"}),
-    ("S6 IsOverhead does not ask", SOURCE, [(OVERHEAD_ASKS, "    auto [aLat, aLon] = tracked.GetDisplayPosition();")],
+    ("S6 IsOverhead does not ask", SOURCE, [(OVERHEAD_ASKS, "    return CentreDistanceKm(tracked) <= (float)overheadKm;")],
      {"W2"}),
     ("S11 the merge does not check age", SOURCE, [(MERGE_LIMIT_ASKS, "    if (false && pictureage::RefuseTooOld(")], {"W6"}),
     ("S12 the old place's mark is kept", HEADER, [(MARK_FOR, "    (void)markPlace; (void)answerPlace; return mark;")],

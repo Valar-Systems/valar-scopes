@@ -6,7 +6,9 @@ The runner defines STEP before exec'ing this file (see README.md):
           'fade': {fullPathName: opacity},                # optional see-through parts
           'dir': (x, y, z), 'up': (0, 1, 0), 'zoom': 1.0, # camera direction from the focus centre
           'focus': [fullPathName, ...],                   # parts the camera frames (default: all shown)
-          'hide': [fullPathName, ...]}                    # optional children of shown parts to hide
+          'hide': [fullPathName, ...],                    # optional children of shown parts to hide
+          'model': 'Blipscope V5',                        # optional: the document the step renders from
+          'occ_colour': [component name, ...]}            # optional: colour these per occurrence (see below)
 Roles: 'natural' keeps the part's own look, 'ctx' neutral gray, 'new' blue, 'screw' red,
 'bearing' green, 'nut' orange, 'spring' purple, 'rope' yellow, 'gray'.
 
@@ -59,6 +61,8 @@ def run(_context: str):
     if not STEP:
         print('define STEP before running stage.py'); return
     app = adsk.core.Application.get()
+    if STEP.get('model') and app.activeDocument.name != STEP['model']:
+        print('WRONG MODEL: %s renders from %r, the active document is %r' % (STEP.get('name'), STEP['model'], app.activeDocument.name)); return
     design = adsk.fusion.Design.cast(app.activeProduct)
     root = design.rootComponent
     STATE = state_path(app)
@@ -83,7 +87,11 @@ def run(_context: str):
             want = None if role == 'natural' else guide_appearance(design, app, role)
             if (o.appearance.name if o.appearance else None) != (want.name if want else None):
                 o.appearance = want
-            if role not in ('natural', 'ctx'):
+            # a role colour normally goes on the component's bodies too, because printed parts carry
+            # their own body appearance, which beats an occurrence's; that colours every instance alike.
+            # STEP['occ_colour'] names components (the case screws) whose instances need different
+            # roles in one view: they keep their body look and are coloured per occurrence only
+            if role not in ('natural', 'ctx') and o.component.name not in STEP.get('occ_colour', []):
                 comp_role[o.component.name] = role
     # children of shown assemblies stay on, except the paths in STEP['hide']
     hide = set(STEP.get('hide', []))

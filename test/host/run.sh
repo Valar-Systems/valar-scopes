@@ -150,6 +150,54 @@ fi
 note_block $? "ConfigMigration"
 
 echo
+echo "== the auto card (#427): which contact, when it opens, when it closes (AutoCard.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS $INCLUDES \
+      "$ROOT/test/host/test_autocard.cpp" \
+      -o "$OUT/test_autocard.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the auto card tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_autocard.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+elif [ "$rc" -ne 0 ]; then
+  fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card (#427): AutoCard.h"
+
+echo
+echo "== the auto card's switch: on for existing owners, no migration (#427) =="
+(
+  fail=0
+# The fixture is the v20 page's checkbox vocabulary, generated from the v20 TAG (gen_v20_form_checkboxes.py; its
+# --check runs below, where python is found). Exit 2 from the binary means it could not read the fixture: the rig.
+if ! "$CXX" $FLAGS $INCLUDES \
+      "$ROOT/test/host/test_autocard_settings.cpp" \
+      -o "$OUT/test_autocard_settings.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the auto card switch tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_autocard_settings.exe" "$ROOT/test/host/fixtures/v20_form_checkboxes.txt"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run, or could not read its fixture (exit $rc). This is the RIG, not the code."
+  exit 2
+elif [ "$rc" -ne 0 ]; then
+  fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card's switch (#427): ResolveToggle + the v20 vocabulary"
+
+echo
 echo "== FollowState + FollowGeometry =="
 (
   fail=0
@@ -2621,6 +2669,36 @@ fi
 )
 note_block $? "Config save: a setting that was not stored is said"
 
+echo
+echo "== the auto card (#427): a silent open, the idle close spares it, and the v20 fixture =="
+(
+  fail=0
+# S1/S3/S4 read AircraftManager.cpp: the auto open makes no claim, count, tone, ntfy, MQTT or NVS write, Update()'s
+# 3-minute idle close spares an untouched auto card, and the card asks "Look up!"'s age rule (each with a CONTROL; exit
+# 2 = the rig). The fixture check compares against the v20 tag where it resolves, else against the fixture's pinned sha
+# (CI's checkout carries no tags).
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the auto card's source checks cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/check_autocard_open.py" "$ROOT"
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+  # Each rule broken once, here and in AutoCard.h: exactly the named checks go red.
+  "$PY" -I "$ROOT/test/host/sabotage_autocard.py" "$ROOT" "$CXX"
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" -I "$ROOT/test/host/gen_v20_form_checkboxes.py" "$ROOT" --check
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card (#427): silent open, idle close spares it, v20 fixture"
+
 # WD5e's bench analysis (scripts/wx-fb-check.py; docs/wx-device.md, WD5 addendum 4) is graded here on synthetic
 # frames, one verdict each, so it is known to fail, refuse and go blind before it ever reads a real capture.
 echo
@@ -3452,6 +3530,55 @@ fi
 )
 note_block $? "GameConfig (the served /config, through ParseGameConfig)"
 
+# A cut-off blips body is never a smaller sky (map-client's truncated-body answer). Every prefix of a real-shaped body,
+# through two readers, the REAL parse gate and the REAL ParseBlips -- both cut out of the firmware by
+# extract_blips_parse.py -- must be refused, and the whole body must give its 5 aircraft; then the arm order in
+# RunFetchTask and the merge under res->ok are read from the source. ArduinoJson from .pio/libdeps (JSON_INCLUDES),
+# pin-checked by the test. Its sabotages: sabotage_truncated_body.py.
+echo
+echo "== a cut-off blips body: every prefix refused, the whole body parsed, the order wired =="
+(
+  fail=0
+if [ -z "$JSON_INCLUDES" ]; then
+  echo "  BLIND: no ArduinoJson under .pio/libdeps (run pio run once)"
+  echo "FAIL: the truncated-body test could not be built (BLIND)"
+  exit 2
+fi
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the parser and the gate cannot be cut out."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/extract_blips_parse.py" "$ROOT" "$OUT/blips_parse_real.inc"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL: the truncated-body test could not see what it checks (exit $rc)"
+  exit 2
+fi
+if ! "$CXX" $FLAGS -DFEATURE_CLOUD_FEED -DARDUINOJSON_ENABLE_ARDUINO_STRING=1 -I"$ROOT/test/host/arduino_shim" \
+      -I"$ROOT/src" -I"$ROOT/include" $JSON_INCLUDES -I"$OUT" "$ROOT/test/host/test_blips_truncated.cpp" \
+      -o "$OUT/test_blips_truncated.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the truncated-body test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_blips_truncated.exe" "$AJSON_PIN"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the truncated-body test did not run, or could not trust its inputs (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+"$PY" -I -B "$ROOT/test/host/check_truncated_body_wired.py" "$ROOT"
+rc=$?
+if [ "$rc" -ge 2 ]; then
+  echo "FAIL: the truncated-body wiring check could not read the source (exit $rc). This is the RIG."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "a cut-off blips body: every prefix refused, the whole body parsed, the order wired"
+
 # Weatherscope's reference controls (docs/weatherscope-stage3.md A12.18): ref35.py's R0 against the reviewer's 3.5a
 # mockups and geo35.py's R0b against the Bend mockups, from the pinned fixtures in test/fixtures/wx/r0/. Pillow is
 # required (R0a' rests on its polygon rasteriser, pinned in CI); a missing Pillow or a refused pin is the RIG (exit 2),
@@ -3660,6 +3787,34 @@ fi
 exit "$rc"
 )
 note_block $? "P5 1b: the table blends against wxsweep::Blend and mapsweep::Blend"
+
+# v21 (include/PortalLockdown.h): the setup network refuses /update, /u, /erase, /info and /restart. The test proves which
+# paths Refused() takes; check_portal_lockdown.py proves the wiring in include/WiFiManagerHelpers.h, as text (L1-L5). Only
+# the bench proves the core honours it. Its plants (test/host/sabotage_portal_lockdown.py) run in the drivers' passes above.
+echo
+echo "== portal lockdown: the refused setup routes and their wiring =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_portal_lockdown.cpp" -o "$OUT/test_portal_lockdown.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the portal lockdown test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_portal_lockdown.exe"
+t=$?
+if [ "$t" -eq 127 ] || [ "$t" -ge 2 ]; then
+  echo "FAIL: the portal lockdown test did not run (exit $t). This is the RIG, not the code."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/check_portal_lockdown.py" "$ROOT"
+w=$?
+if [ "$w" -ge 2 ]; then
+  echo "FAIL: the portal lockdown wiring check could not read the tree (exit $w). This is the RIG, not the code."
+  exit 2
+fi
+[ "$t" -eq 0 ] && [ "$w" -eq 0 ] && exit 0
+exit 1
+)
+note_block $? "portal lockdown: the refused setup routes and their wiring"
 
 echo
 if [ -n "$RIG_BLOCKS$FAILED_BLOCKS" ]; then

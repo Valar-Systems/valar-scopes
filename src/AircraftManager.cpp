@@ -18,6 +18,7 @@
 #include "Registration.h"
 #include "LabelLines.h"
 #include "CardLayout.h"       // the detail card's vertical layout, graded on the host (#670)
+#include "PhotoCaption.h"     // the photo page's caption names the photo's type (pure, host-tested)
 
 #include <algorithm>
 #include <cmath>
@@ -239,15 +240,14 @@ constexpr int FULLBLEED_HINT_Y  = SCREEN_SIZE - 22; // "tap: details", size 1
 // THE ROW THAT DECIDES IS THE LOWEST ONE, NOT THE FIRST. A disc narrows across
 // the height of a glyph, so a string can begin comfortably inside the circle and
 // lose its first and last characters where it ends. Measured on the s3-128:
-// "representative photo" is 120 px at size 1; the chord at the caption's top row
+// "representative photo" (the caption until v21) is 120 px at size 1; the chord at the caption's top row
 // (y=218) is 138 px and at its bottom row (y=226) only 112 px. It fit where it
 // started and was clipped where it finished -- which is why it read as a font or
 // centring problem rather than a geometry one.
 //
-// MEASURED, NOT SHORTENED FOR EVERYBODY. The 412 and 480 panels have room for the
-// full phrase; picking the short string globally would spend their geometry on the
-// 240's problem. Same rule as everywhere else here -- no hardcoded 240, ask
-// Layout.h (see the multi-SKU section of CLAUDE.md).
+// THE ROOM TODAY (tests PC4): 104 px at 240, 138 at 412, 150 at 480. The caption is
+// "stock photo: " and a type of up to four letters, at most 102 px, so every panel
+// shows it whole. It's still measured on the panel it's on, never assumed.
 //
 // Only the caption is chosen this way. Text is NOT truncated to fit: a caption
 // clipped by software looks identical to one clipped by the bezel, and the whole
@@ -1484,6 +1484,11 @@ void AircraftManager::Initialise()
     double lookupDist = configServer.GetStoredString("lookup-dist").toDouble();
     if (lookupDist <= 0.0) lookupDist = 3.0;
     overheadKm = units::ToKm(lookupDist, cfgUnit);
+    // The auto card (#427): its own switch, ON for everyone unless the owner unticked it. Read through ResolveToggle,
+    // as the config page reads it, so a key no page ever wrote (every device before this release) resolves ON with no
+    // migration -- test_autocard_settings.cpp proves no older page can have written it.
+    autoCardEnabled = configmigration::ResolveToggle(configServer.GetStoredString("lookup-card").c_str(),
+                                                     autocard::DEFAULT_ON);
 
     // Home Assistant / MQTT publishing (off by default).
     mqttEnabled = configServer.GetStoredString("mqtt") == "true";
@@ -1918,8 +1923,12 @@ void AircraftManager::Update()
     // `now`, and (unsigned)(now - newer) underflows to ~2^32 -- which fired this
     // auto-close on the first frame of every press while a card was open (closing
     // cards at press via the idle path, killing the photo-page flip and swipe-to-pin).
+    // NOT an untouched auto card (#427): it opens only after a quiet spell, usually far longer than 3 min, so this
+    // clock would shut it on its first frame. It closes by its own rule (UpdateAutoCard, below). Once touched it is
+    // the owner's card, and this idle clock runs from that touch as for any card.
     constexpr unsigned long CARD_IDLE_CLOSE_MS = 3UL * 60UL * 1000UL;
-    if (inDetail && (long)(now - lastTouchActivityMs) >= (long)CARD_IDLE_CLOSE_MS) {
+    if (inDetail && !(autoCardOpen && !autoCard.touched) &&
+        (long)(now - lastTouchActivityMs) >= (long)CARD_IDLE_CLOSE_MS) {
         Serial.println("[card] idle 3 min; auto-closing detail card");
         ExitDetail();
     }
@@ -1931,6 +1940,11 @@ void AircraftManager::Update()
     if (zoomIdx < zoomLadder.Top() &&
         radarzoom::IdleExpired(now, lastTouchActivityMs, ZOOM_IDLE_MS))
         ApplyZoom(zoomLadder.Top(), radarzoom::Edge::None, "idle");
+
+    // THE AUTO CARD (#427), before the inDetail return below: an open auto card must be able to close itself, and that
+    // return is exactly where every frame with a card up ends. Opening one also lands here, so a card it opens this
+    // frame pauses the feed from this frame on, as a tapped card does.
+    UpdateAutoCard(now);
 
     // While the detail card is open the radar isn't visible and the user is
     // interacting, so skip the radar's background network work below (metadata
@@ -1944,8 +1958,14 @@ void AircraftManager::Update()
     // ProcessDetailLookups()/ConsumeEnrichResults() above, and normal fetching
     // resumes the instant the card closes (lastFetch is already stale, so the next
     // Update() refreshes immediately).
-    if (inDetail)
+    // THE PHONE ALERTS CARRY ON BEHIND A CARD THAT OPENED BY ITSELF (#427; the owner, 2026-12-10). It opens on "Look up!"'s own
+    // trigger, so stopping here held the owner's alert back until it closed, or lost it. The alert is queued to the
+    // enrichment task, so it costs this loop nothing. A card the owner tapped, or touched, still pauses them, as before.
+    if (inDetail) {
+        if (autoCardOpen && !autoCard.touched)
+            ProcessAlerts();
         return;
+    }
 
     // Merge a completed background fetch into trackedAircraft. The blocking GET +
     // JSON decode already ran on the fetch task; this is just a fast map merge.
@@ -2134,12 +2154,22 @@ AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
     return IsDataStale() ? StaleStage::Stale : StaleStage::Live;
 }
 
+// WHETHER THE STALE LINE SHOWS, in any of its wordings: STALE DATA, STALE 2m, NO DATA, or NEEDS VERIFY, which takes the
+// same place. One question with two askers: StaleBanner, which paints the line, and the auto card (#427), which does not
+// open while it shows (the owner, 2026-12-10). The board's state, not the screen's: only the radar paints the line.
+bool AircraftManager::StaleLineShows() const
+{
+    return NeedsReverify() || CurrentStaleStage() != StaleStage::Live;
+}
+
 // WHAT THE BANNER SHOWS, AND ITS BOX -- one computation (REG_STALEGLOW W5). DrawStaleIndicator paints exactly this, and
 // whatever must stay out of the banner's space (the badge placement's keep-out) reads exactly this, so the box a tag is
 // kept out of is the box that is painted. False when nothing shows. Leaves the canvas at the banner's text size.
 // No String anywhere: a fixed stack buffer keeps the render path allocation-free (it runs every frame while degraded).
 bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const
 {
+    if (!StaleLineShows())
+        return false;
     stalelook::Family family = stalelook::Family::Verify;
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION OUTRANKS STALENESS, and shares this one banner slot
@@ -2160,9 +2190,6 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
 #endif
     {
         const StaleStage stage = CurrentStaleStage();
-        if (stage == StaleStage::Live)
-            return false;
-
         const unsigned long ageS = DataAgeMs() / 1000UL;
         // The wording and its box family live in StaleLook.h (rule 4); the colour is the rung's: amber while stale,
         // red at NO DATA.
@@ -10751,6 +10778,14 @@ void AircraftManager::SeedLogbookFromTracked()
 
 void AircraftManager::ExitDetail()
 {
+    // THE AUTO CARD'S GAP STARTS HERE, whoever closes it: its own timer, its contact leaving, the owner's tap or swipe,
+    // or the idle close of a touched one. One place, so no closing path can skip it (CLAUDE.md, second paths); the one
+    // path that clears inDetail without coming here (OpenFollowFromCard) is caught in UpdateAutoCard.
+    if (autoCardOpen) {
+        autoCardOpen = false;
+        haveLastAutoCard = true;
+        lastAutoCardEndMs = millis();
+    }
     inDetail = false;
     detailPage = 0;
 #ifdef CARD_BENCH
@@ -10835,7 +10870,7 @@ void AircraftManager::HandleTap(int tx, int ty)
             // tap. Let the flip/close below have it rather than swallowing it.
         }
 
-        const bool hasPhoto = photoReady && photoIcao == selectedIcao && photoSprite.getBuffer() != nullptr;
+        const bool hasPhoto = PhotoHeld(selectedIcao);
         Serial.printf("[touch] tap-in-detail hasPhoto=%d page=%d -> %s\n",
                       (int)hasPhoto, detailPage, (hasPhoto && detailPage == 0) ? "flip-to-data" : "CLOSE");
         if (hasPhoto && detailPage == 0)
@@ -11288,12 +11323,20 @@ bool AircraftManager::HandleResetMenuTap(int tx, int ty)
     return true;
 }
 
+bool AircraftManager::PhotoHeld(const String& icao) const
+{
+    return photoReady && photoIcao == icao && photoSprite.getBuffer() != nullptr;
+}
+
 void AircraftManager::ProcessDetailLookups()
 {
-    if (!inDetail)
-        return;
+    if (inDetail)
+        LoadDetails(selectedIcao);
+}
 
-    auto it = trackedAircraft.find(selectedIcao);
+void AircraftManager::LoadDetails(const String& icao)
+{
+    auto it = trackedAircraft.find(icao);
     if (it == trackedAircraft.end())
         return;
     TrackedAircraft& tracked = it->second;
@@ -11305,7 +11348,7 @@ void AircraftManager::ProcessDetailLookups()
 
     // Same for a leaderboard submit that is already due -- but the check MUST be
     // here, at the top, and not left to the Request* calls below. This function
-    // commits state BEFORE it enqueues ("photoIcao = selectedIcao" is marked
+    // commits state BEFORE it enqueues ("photoIcao = icao" is marked
     // attempted regardless of outcome, with no retry; metadataState goes to
     // Fetching). A deferral swallowed inside RequestPhoto would therefore burn
     // the single attempt and the card would never load its photo -- the exact
@@ -11330,7 +11373,7 @@ void AircraftManager::ProcessDetailLookups()
     // through to adsbdb here would silently substitute a third party for the
     // source the user actually picked.
     if (useLocalSource && !UseCloudEnrich()) {
-        photoIcao = selectedIcao;   // mark resolved so the card stops saying "Loading"
+        photoIcao = icao;   // mark resolved so the card stops saying "Loading"
         photoResolved = true;
         return;
     }
@@ -11354,7 +11397,7 @@ void AircraftManager::ProcessDetailLookups()
             // fleet's failed type lookups when measured (2026-08-12), so this is
             // real traffic removed, not a micro-optimisation. The card shows
             // exactly what it would have shown anyway.
-            if (SpecialAircraft::IsNonIcaoAddress(selectedIcao)) {
+            if (SpecialAircraft::IsNonIcaoAddress(icao)) {
                 // MEASURING THE FEATURE BEFORE BUILDING IT. Many of these relayed
                 // contacts broadcast their REGISTRATION as the callsign, and a tail
                 // resolves perfectly well -- N998JS did, by hand, after its hex came
@@ -11377,14 +11420,14 @@ void AircraftManager::ProcessDetailLookups()
             // The LRU keeps the last few enrichments across aircraft eviction, so
             // re-inspecting a contact that flapped out of range is instant and
             // network-free. On a hit, fall through to the photo step below.
-            if (const CloudFeed::Enrichment* cached = enrichCache.Find(selectedIcao)) {
+            if (const CloudFeed::Enrichment* cached = enrichCache.Find(icao)) {
                 ApplyEnrichment(tracked, *cached, EnrichOutcome::Cached);
             } else {
                 String callsign = tracked.state.callsign;
                 callsign.trim();
                 auto [acLat, acLon] = tracked.GetDisplayPosition();
                 tracked.metadataState = TrackedAircraft::MetadataState::Fetching;
-                RequestCloudEnrich(selectedIcao, callsign, acLat, acLon,
+                RequestCloudEnrich(icao, callsign, acLat, acLon,
                                tracked.state.trueTrack, tracked.state.velocity > 1.0f);
                 return;
             }
@@ -11396,12 +11439,12 @@ void AircraftManager::ProcessDetailLookups()
         // authenticated with the cloud key (the /api/v1/blipscope/photo route requires it).
         // photoUrl is the absolute proxy URL ApplyEnrichment built from `p`, or
         // "" when the library has no image (-> silhouette, as before).
-        if (photoIcao != selectedIcao) {
-            photoIcao = selectedIcao; // mark attempted regardless of outcome (no retry)
+        if (photoIcao != icao) {
+            photoIcao = icao; // mark attempted regardless of outcome (no retry)
             photoReady = false;
             if (!tracked.photoUrl.isEmpty()) {
                 photoResolved = false; // a fetch is coming; card shows "Loading..." until it lands
-                RequestPhoto(selectedIcao, tracked.photoUrl, cloudKey);
+                RequestPhoto(icao, tracked.photoUrl, cloudKey);
             } else {
                 photoResolved = true;  // no licensed image: resolved now, card shows the silhouette
             }
@@ -11440,7 +11483,7 @@ void AircraftManager::ProcessDetailLookups()
             cs.trim();
             tracked.metadataState = TrackedAircraft::MetadataState::Fetching;
             auto [dLat, dLon] = tracked.GetDisplayPosition();
-            RequestCloudEnrich(selectedIcao, cs, dLat, dLon,
+            RequestCloudEnrich(icao, cs, dLat, dLon,
                                tracked.state.trueTrack, tracked.state.velocity > 1.0f);
         }
 #endif
@@ -11454,12 +11497,12 @@ void AircraftManager::ProcessDetailLookups()
     //    lookup existed only because adsbdb had two endpoints.
 
     // 3. photo, once per aircraft
-    if (photoIcao != selectedIcao) {
-        photoIcao = selectedIcao; // mark attempted regardless of outcome (no retry)
+    if (photoIcao != icao) {
+        photoIcao = icao; // mark attempted regardless of outcome (no retry)
         photoReady = false;
         if (!tracked.photoUrl.isEmpty()) {
             photoResolved = false; // a fetch is coming; the card shows "Loading..." until it lands
-            RequestPhoto(selectedIcao, tracked.photoUrl);
+            RequestPhoto(icao, tracked.photoUrl);
         } else {
             photoResolved = true;  // adsbdb has none: resolved now, so the card shows the silhouette
         }
@@ -11907,6 +11950,14 @@ AircraftManager::WatchClass AircraftManager::ClassifyWatchlist(const TrackedAirc
     return category ? WatchClass::Category : WatchClass::None;
 }
 
+float AircraftManager::CentreDistanceKm(const TrackedAircraft& tracked) const
+{
+    auto [aLat, aLon] = tracked.GetDisplayPosition();
+    const float dLatKm = (aLat - (float)lat) * 111.0f;
+    const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
+    return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm);
+}
+
 bool AircraftManager::IsOverhead(const TrackedAircraft& tracked) const
 {
     if (tracked.state.onGround)
@@ -11916,10 +11967,151 @@ bool AircraftManager::IsOverhead(const TrackedAircraft& tracked) const
     // way, CentreDistanceKm + autocard::Pick, so it carries the same check itself.)
     if (!PictureFreshForAlert(tracked))
         return false;
-    auto [aLat, aLon] = tracked.GetDisplayPosition();
-    const float dLatKm = (aLat - (float)lat) * 111.0f;
-    const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
-    return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm) <= (float)overheadKm;
+    return CentreDistanceKm(tracked) <= (float)overheadKm;
+}
+
+// THE AUTO CARD (#427). The rule is include/AutoCard.h (host-tested); this only gathers its inputs and acts on its
+// answer. Called every frame from Update(), before the inDetail return.
+void AircraftManager::UpdateAutoCard(unsigned long now)
+{
+    constexpr uint32_t AUTO_CARD_CHECK_MS = 500;   // the open check; the close check runs every frame
+
+    if (autoCardOpen) {
+        // A CARD CAN CLOSE BY A PATH THAT IS NOT ExitDetail (OpenFollowFromCard sets inDetail = false itself, on
+        // purpose). The auto card ends with the card whatever closed it, and its gap starts then: without this, a
+        // stale autoCardOpen would later time out the OWNER's next tapped card.
+        if (!inDetail) {
+            Serial.println("[autocard] ended: the card closed by another path");
+            autoCardOpen = false;
+            haveLastAutoCard = true;
+            lastAutoCardEndMs = now;
+            return;
+        }
+        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touch sample after it opened (lastTouchActivityMs is the one
+        // touch clock). The logbook claim a tap would have made at open is made now; nothing here closes it again.
+        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {
+            autoCard.touched = true;
+            Serial.println("[autocard] touched: now the owner's card");
+            auto sel = trackedAircraft.find(selectedIcao);
+            if (sel != trackedAircraft.end())
+                ClaimTappedAircraft(sel->second);
+            return;
+        }
+        if (autoCard.touched)
+            return;
+        const bool present = trackedAircraft.find(selectedIcao) != trackedAircraft.end();
+        if (autocard::ShouldClose(autoCard, (uint32_t)now, present)) {
+            Serial.printf("[autocard] close: %s\n", present ? "dwell" : "contact gone");
+            ExitDetail();
+        }
+        return;
+    }
+
+    if (inDetail)
+        return;   // a card the owner opened: never ours
+    if (autocard::Since((uint32_t)now, lastAutoCardCheckMs) < (int32_t)AUTO_CARD_CHECK_MS)
+        return;
+    lastAutoCardCheckMs = (uint32_t)now;
+    if (screen == Screen::Connect)
+        return;   // A14: never over the set-up screen
+    if (visualAlertActive)
+        return;   // A18: an emergency / military edge ring or flash comes first (docs/v17-overhead-card.md rule 5)
+
+    autocard::Gate g{};
+    const time_t utc = time(nullptr);
+    g.enabled = autoCardEnabled;
+    g.clockSynced = utc > 1600000000;   // the same "NTP has set the clock" test the dimming uses
+    // The dimming's own night: solar night at the radar centre, the bench override applied the same way.
+    g.night = nightoverride::Resolve(g.clockSynced && isNightNow(lat, lon, utc));
+    g.cardOpen = inDetail;
+    g.menuOpen = resetMenu != ResetMenu::Closed;
+    g.followOnScreen = screen == Screen::Follow;
+#ifdef FEATURE_CLOUD_FEED
+    g.cloudSource = useCloudSource;     // v21: no card on an own-receiver or OpenSky board (the owner, 2026-12-10)
+#endif
+    g.staleLine = StaleLineShows();     // ... nor while the STALE line shows
+    g.nowMs = (uint32_t)now;
+    g.lastTouchMs = (uint32_t)lastTouchActivityMs;
+    g.haveLastCard = haveLastAutoCard;
+    g.lastCardEndMs = lastAutoCardEndMs;
+
+    // The photo it was loading has had its answer and is not there: none for this contact this session. The slot is freed, so
+    // that a tap on it asks again.
+    if (!autoCardLoading.isEmpty() && photoIcao == autoCardLoading && photoResolved && !photoReady) {
+        auto failed = trackedAircraft.find(autoCardLoading);
+        if (failed != trackedAircraft.end())
+            failed->second.autoCardNoPhoto = true;
+        Serial.println("[autocard] no photo: no card");
+        photoIcao = "";
+        photoResolved = false;
+    }
+
+    // One candidate per tracked contact, in map order, and every one of them: MAX_AIRCRAFT bounds one answer, not the map,
+    // which also holds contacts that have left the feed and are kept for a while (75 at once, 2026-12-07). A list kept
+    // between checks, as the radar's own records are; only the loop task comes here. 8 B each.
+    // IN PSRAM, NEVER IN FAST MEMORY (the owner's 1.28 running sum, 2026-12-12): as a std::vector reserved at 2 x MAX_AIRCRAFT
+    // it was 960 B, under ALWAYSINTERNAL's 4,096 B, so internal, and held for good: ~980 B off the 1.28's lowest free fast
+    // memory. The block grows only when the map outgrows it; with no PSRAM block to be had, this check picks nothing.
+    static autocard::Candidate* cand = nullptr;
+    static size_t candCap = 0;
+    if (trackedAircraft.size() > candCap) {
+        const size_t cap = std::max(trackedAircraft.size(), (size_t)(2 * MAX_AIRCRAFT));
+        void* grown = heap_caps_malloc(cap * sizeof(autocard::Candidate), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (grown == nullptr)
+            return;
+        if (cand != nullptr)
+            heap_caps_free(cand);
+        cand = (autocard::Candidate*)grown;
+        candCap = cap;
+    }
+    int n = 0;
+    int loading = -1;
+    for (const auto& kv : trackedAircraft) {
+        if (kv.first == autoCardLoading)
+            loading = n;
+        cand[n++] = {CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired,
+                     !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)};
+    }
+    const autocard::Choice choice = autocard::Pick(g, cand, n, (float)overheadKm, loading);
+    if (choice.index < 0) {
+        autoCardLoading = "";
+        return;
+    }
+    auto it = std::next(trackedAircraft.begin(), choice.index);   // the map has not changed since the loop above
+    autoCardLoading = choice.open ? String() : it->first;
+    if (choice.open)
+        AutoOpenCard(it->second, it->first, now);
+    else
+        LoadDetails(it->first);   // the card's own lookups, one step a check; the screen stays as it is
+}
+
+// What the auto card may count on (AutoCard.h, Photo). Ready is the very test the card draws by, so a card that opens by itself
+// shows its photo on its first frame. A library photo of the aircraft's TYPE counts: the card captions it.
+autocard::Photo AircraftManager::AutoCardPhoto(const String& icao, const TrackedAircraft& tracked) const
+{
+    if (PhotoHeld(icao))
+        return autocard::Photo::Ready;
+    if (tracked.autoCardNoPhoto)
+        return autocard::Photo::None;
+    if (tracked.metadataState == TrackedAircraft::MetadataState::Fetched && tracked.photoUrl.isEmpty())
+        return autocard::Photo::None;      // the details are here and name no photo
+    if (tracked.metadataState == TrackedAircraft::MetadataState::NotFetched && millis() < tracked.metadataRetryAfter)
+        return autocard::Photo::None;      // the lookup failed and is waiting; the next nearest gets its turn
+    return autocard::Photo::Unknown;
+}
+
+// SILENT, AND NOT THE OWNER'S ACTION (A7): no logbook claim, no usage count, no tone, no ntfy, no MQTT, no NVS write.
+// check_autocard_open.py (S1) reads this body and refuses any of them. It opens the card exactly as a tap does
+// otherwise, so the card itself, its photo and its lookups are the tapped card's.
+void AircraftManager::AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now)
+{
+    tracked.autoCardFired = true;   // once per pass
+    selectedIcao = icao;
+    inDetail = true;
+    detailPage = 0;
+    autoCardOpen = true;
+    autoCard = autocard::Open{(uint32_t)now, false};
+    Serial.printf("[autocard] open d=%.1f km (within %.1f)\n", CentreDistanceKm(tracked), overheadKm);
 }
 
 bool AircraftManager::PictureFreshForAlert(const TrackedAircraft& tracked) const
@@ -12697,10 +12889,11 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
     //   !hasPhoto  -- no photo at all: the slot layout, silhouette or "Loading...",
     //                 with full telemetry beneath it
     //   otherwise  -- the data page, tapped over from a full-bleed photo
-    const bool hasPhoto = photoReady && photoIcao == selectedIcao && photoSprite.getBuffer() != nullptr;
+    const bool hasPhoto = PhotoHeld(selectedIcao);
     const bool showPhoto = hasPhoto && detailPage == 0;
     const bool photoSettled = photoIcao == selectedIcao && photoResolved; // we now know there's no photo
     const bool useSlot = !hasPhoto;                                       // silhouette / loading layout
+    const bool stockPhoto = photocaption::Shows(tracked.photoRepresentative, tracked.typeCode.c_str());   // both pages
 
     // ---- FULL-BLEED PHOTO PAGE ---------------------------------------------
     // The photo fills the disc and the only text over it is the callsign.
@@ -12786,11 +12979,15 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
         // is the most redundant text on the card -- every other screen teaches
         // the tap, and a customer learns it once. A per-airframe photo (pk:"hex")
         // IS that aircraft, so it keeps the hint and stays uncaptioned.
+        //
+        // IT NAMES THE TYPE (the owner, 2026-12-10): "stock photo: B739", so an
+        // Alaska flight over a Delta jet reads as a picture of that type of plane.
+        // The photo's own type, from its address (include/PhotoCaption.h).
         backbuffer.setTextSize(1);
         backbuffer.setTextColor(lgfx::color888(0, 150, 0));
-        centered(CaptionForDisc(backbuffer,
-                                tracked.photoRepresentative ? "representative photo" : "tap: details",
-                                tracked.photoRepresentative ? "stock photo" : "tap: details"),
+        char stock[photocaption::SIZE];
+        photocaption::Write(stock, tracked.photoUrl.c_str());
+        centered(stockPhoto ? CaptionForDisc(backbuffer, stock, photocaption::PLAIN) : "tap: details",
                  FULLBLEED_HINT_Y);
         // The one exception to "nothing else belongs over the photograph", and
         // it earns the pixels: this is page 0, the page a card OPENS on, so it
@@ -12853,7 +13050,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
         backbuffer.setTextSize(2);
         centered(title, cardlayout::DATA_TITLE_Y);
         y = cardlayout::DATA_FLOW_Y;
-        if (tracked.photoRepresentative) {
+        if (stockPhoto) {
             // Provenance for the stock library: this is a generic shot of the TYPE,
             // not this airframe (a per-hex override is uncaptioned). It moved here
             // from the photo page with the other category-descriptive fields --
@@ -12861,7 +13058,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
             // fact as "Type:" and belongs beside it.
             backbuffer.setTextSize(1);
             backbuffer.setTextColor(lgfx::color888(0, 130, 0));
-            centered("representative photo", cardlayout::DATA_CAPTION_Y);
+            centered(photocaption::PLAIN, cardlayout::DATA_CAPTION_Y);
             backbuffer.setTextColor(lgfx::color888(0, 200, 0));
         }
     }

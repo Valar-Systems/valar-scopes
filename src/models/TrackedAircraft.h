@@ -11,7 +11,7 @@ struct TrackedAircraft {
     unsigned long lastSeen;
     // How old the picture that last carried this contact already was when it arrived (the merge's dataLagAtMergeMs;
     // 0 for a source with no snapshot time). "Look up!" and the auto card read it: a contact from a picture older than
-    // pictureage::MAX_PICTURE_AGE_S on arrival cannot fire (include/PictureAge.h, the ghosts rule).
+    // pictureage::ALERT_MAX_PICTURE_AGE_S on arrival cannot fire (include/PictureAge.h, the ghosts rule).
     uint32_t pictureLagMs = 0;
 
     // blending state
@@ -67,6 +67,8 @@ struct TrackedAircraft {
                                     // or not; its own flag so the flash can wait without it
     bool emgNotified = false;       // an emergency-squawk ntfy alert has been sent this session
     bool overheadToneFired = false; // the overhead alert tone has sounded this session (HAS_AUDIO)
+    bool autoCardFired = false;     // its auto card (#427) has opened this session: once per pass (AutoCard.h)
+    bool autoCardNoPhoto = false;   // ... its photo was asked for and did not arrive or decode: no auto card this session
     // MQTT event dedupe (Home Assistant "events, not state"): one bit per event
     // class already fired for this contact this session, so an automation fires
     // once per aircraft, not every poll. Bit0 watchlist, 1 emergency, 2 military,
@@ -86,7 +88,7 @@ struct TrackedAircraft {
     String operatorName = "";
     String registration = "";
     String photoUrl = "";    // adsbdb url_photo_thumbnail (BYO) or the proxy stock photo (cloud); fetched/decoded on inspect
-    bool photoRepresentative = false; // cloud stock photo is a generic type shot -> card captions "representative photo"
+    bool photoRepresentative = false; // cloud stock photo is a generic type shot -> card captions "stock photo" (include/PhotoCaption.h)
 
     // Flight route, looked up by callsign from adsbdb only when the aircraft is
     // inspected (detail view). routeCallsign records the callsign the route was
