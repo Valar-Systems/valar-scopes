@@ -2,10 +2,11 @@
 include/HighlightColors.h or test/host/test_highlight_colors.cpp and requires the test to turn red in exactly the checks
 named. The tree is never touched: the two files' sha256 are read before and after, and a change is the RIG.
 
-  KS1  TABLE[3] made a copy of TABLE[0]      -> X5 X6 X7
-  KS2  TABLE[0] and TABLE[1] swapped         -> X6
-  KS3  D = 1 in the test (the control can no longer fail) -> X0
-       (registered: {X0} because the rule took one each from red, blue, teal and gold)
+  KS1  TABLE[0] made the rule's red C2, not his teal C8         -> X6 X8
+  KS2  TABLE[0] made watchlist amber 255,140,0 (a taken color) -> X1 X6 X7 X8
+  KS3  D = 1 in the test (the control can no longer fail)       -> X0
+       (registered: {X0} because the rule still takes one each from red, blue, teal and gold, and teal is still C8)
+  (REG_HIGHLIGHT 2026-12-22T20:20:05Z, teal only: the table holds one color, his pick on the glass.)
 
 KS1 and KS2 are color plants, so each goes through sabotage_common.prove_colour: a plant whose colors share an RGB565
 value would plant nothing the panel can see, and is refused.
@@ -33,18 +34,16 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 HEADER = os.path.join("include", "HighlightColors.h")
 TEST = os.path.join("test", "host", "test_highlight_colors.cpp")
 SOURCES = (HEADER, TEST)
-TEST_COUNT = 8
+TEST_COUNT = 6
 
-ROW0 = "    {230, 30, 110},  // C2, the red family's pick\n"
-ROW1 = "    {90, 60, 255},   // C6, blue\n"
-ROW3 = "    {190, 120, 60},  // C12, gold\n"
+ROW0 = "    {40, 200, 140},  // C8, teal: his pick on the glass (22 Dec)\n"
 
 # (label, file, old, new, is a color plant, the checks that must go red)
 PLANTS = [
-    ("KS1 TABLE[3] a copy of TABLE[0]", HEADER, ROW3, "    {230, 30, 110},  // C12, gold\n", True,
-     {"X5", "X6", "X7"}),
-    ("KS2 TABLE[0] and TABLE[1] swapped", HEADER, ROW0 + ROW1,
-     "    {90, 60, 255},  // C2, the red family's pick\n    {230, 30, 110},   // C6, blue\n", True, {"X6"}),
+    ("KS1 TABLE[0] the rule's red C2", HEADER, ROW0,
+     "    {230, 30, 110},  // C8, teal: his pick on the glass (22 Dec)\n", True, {"X6", "X8"}),
+    ("KS2 TABLE[0] watchlist amber, a taken color", HEADER, ROW0,
+     "    {255, 140, 0},  // C8, teal: his pick on the glass (22 Dec)\n", True, {"X1", "X6", "X7", "X8"}),
     ("KS3 D = 1: the control cannot fail", TEST, "static const double D = 25.0;\n",
      "static const double D = 1.0;\n", False, {"X0"}),
 ]

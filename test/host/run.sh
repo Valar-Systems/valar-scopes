@@ -2463,8 +2463,9 @@ exit "$fail"
 note_block $? "highlight is never an alert"
 
 # The highlight colors (include/HighlightColors.h) are chosen by this test's written rule, not by hand: each at least
-# delta-E 25 from every color the radar already uses, and the table exactly the rule's choice. Its control, watchlist
-# amber vs military orange, must be refused. -I include for this binary only: the header comes by -I so
+# delta-E 25 from every color the radar already uses, and the table exactly his pick from the rule's choice (teal alone,
+# his word of 22 Dec), with an unset hl-color rendering teal. Its control, watchlist amber vs military orange, must be
+# refused. -I include for this binary only: the header comes by -I so
 # sabotage_highlight_colors.py (the full-driver pass) can swap in a planted copy.
 echo
 echo "== highlight colors: far from every taken color, chosen by the rule (HighlightColors.h) =="
@@ -2488,7 +2489,7 @@ exit "$fail"
 note_block $? "highlight colors"
 
 echo
-echo "== highlight page: the tick rule, the stored form, the custom box, the color index, one airline table =="
+echo "== highlight page: the tick rule, the stored form, the custom box, the color index, one airline table, no color choice =="
 (
   fail=0
 if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_highlight_page.cpp" \
@@ -2497,7 +2498,7 @@ if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_highlight_page.cpp" \
   cat "$OUT/build.log"
   exit 2
 fi
-"$OUT/test_highlight_page.exe"
+"$OUT/test_highlight_page.exe" "$ROOT/src/ConfigurationWebServer.cpp"
 rc=$?
 if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."

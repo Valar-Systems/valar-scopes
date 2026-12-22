@@ -33,7 +33,7 @@
 #include "WxSweep.h"  // the sweep over the weather, looks 3 and 4 (pure; WD6)
 #include "MarkerShape.h" // the aircraft marker and its black edge, kept as a finished shape (pure)
 #include "PrefixMatch.h"     // "Color these aircraft": the list rule, refused whole over its limits (pure)
-#include "HighlightColors.h" // "Color these aircraft": the four colors, hl-color an index into them (pure)
+#include "HighlightColors.h" // "Color these aircraft": the colour, hl-color an index into the table (pure)
 // THE MAP FETCH BEGIN
 // The map package under the radar (docs/blipscope-map-client-steps.md, step A). BUILT ONLY UNDER THE ONE SWITCH, like
 // the weather (WxLayerSwitch.h: weather and maps ship together), and NEVER INTO THE WEB RENDERER: the website draws no

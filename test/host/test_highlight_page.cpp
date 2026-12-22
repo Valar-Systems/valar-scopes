@@ -5,9 +5,14 @@
 //   C  the stored form: trimmed, ", "-joined, an exact duplicate kept once (fe default 4)
 //   U  the custom box: the stored entries no box stands for
 //   N  the entry a refusal names: Parse's bad index -> the entry, as typed
-//   I  hl-color: "" is 0, one digit 0..3 is itself, anything else refused, never coerced (fe default 2)
+//   I  hl-color: "" and "0" are 0, the one color (teal); anything else refused, never coerced (fe default 2). The table
+//      holds one color since the owner's word of 22 Dec ("teal only"), so "1", "2" and "3" are refused too
 //   A  the 48 airlines: ONE table read by the page's markup and by the code (HighlightAirlines.h)
-// Last line "27 checks, <f> failures"; a failure prints "  FAIL <id> ...". Exit 1 on any failure.
+//   P  the page offers NO color choice (the owner, 22 Dec: "Take the color choice off the settings page for now"): in
+//      the page source given as argv[1], name="hl-color" and the %HLC_/%HLS_ placeholders occur 0 times. P0 is their
+//      control: the same read finds the list's own field, name="hl-custom", or a P1/P2 pass means nothing
+// Usage: test_highlight_page <src/ConfigurationWebServer.cpp>. No argument or an unreadable file: exit 2 (the RIG).
+// Last line "32 checks, <f> failures"; a failure prints "  FAIL <id> ...". Exit 1 on any failure.
 #include <stdio.h>
 #include <string.h>
 
@@ -85,11 +90,35 @@ void Named(const char* id, const char* text, prefixmatch::ParseResult wantR, int
     check(r == wantR && bad == wantBad && found && entry == wantEntry, id, d);
 }
 
+bool ReadFile(const char* path, std::string& out) {
+    FILE* f = fopen(path, "rb");
+    if (f == nullptr) return false;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+    const bool ok = ferror(f) == 0;
+    fclose(f);
+    return ok && !out.empty();
+}
+
+int Count(const std::string& hay, const char* needle) {
+    int n = 0;
+    const size_t len = strlen(needle);
+    for (size_t at = hay.find(needle); at != std::string::npos; at = hay.find(needle, at + len)) ++n;
+    return n;
+}
+
 #define HL_TEST_LABEL(code, label) label,
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    std::string page;
+    if (argc != 2 || !ReadFile(argv[1], page)) {
+        printf("RIG: give the page source (src/ConfigurationWebServer.cpp) as the one argument; it could not be read\n");
+        return 2;
+    }
+
     Tick("T1", "skw ", "SKW", true);
     Tick("T2", "XSKW", "SKW", false);
     Tick("T3", "SkW", "SKW", true);
@@ -111,12 +140,14 @@ int main() {
 
     Color("I1", "", true, 0);
     Color("I2", "0", true, 0);
-    Color("I3", "3", true, 3);
+    Color("I3", "3", false, 0);
     Color("I4", "4", false, 0);
     Color("I5", "01", false, 0);
     Color("I6", " 1", false, 0);
     Color("I7", "a", false, 0);
     Color("I8", "-1", false, 0);
+    Color("I9", "1", false, 0);
+    Color("I10", "2", false, 0);
 
     static const char* const codes[] = {HL_AIRLINES(HL_CODE)};
     static const char* const labels[] = {HL_AIRLINES(HL_TEST_LABEL)};
@@ -145,6 +176,13 @@ int main() {
     int placeholders = 0;
     for (const char* p = strstr(html, "%HLA_"); p != nullptr; p = strstr(p + 1, "%HLA_")) ++placeholders;
     check(placeholders == 48, "A5", "\"%HLA_\" in the page's boxes: " + Num(placeholders));
+
+    const int custom = Count(page, "name=\"hl-custom\"");
+    check(custom >= 1, "P0", "control: name=\"hl-custom\" in the page source: " + Num(custom));
+    const int radios = Count(page, "name=\"hl-color\"");
+    check(radios == 0, "P1", "name=\"hl-color\" in the page source: " + Num(radios));
+    const int hlc = Count(page, "%HLC_"), hls = Count(page, "%HLS_");
+    check(hlc == 0 && hls == 0, "P2", "\"%HLC_\" in the page source: " + Num(hlc) + ", \"%HLS_\": " + Num(hls));
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

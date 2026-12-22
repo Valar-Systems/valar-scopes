@@ -35,7 +35,7 @@
 #include <memory>
 #include "Logbook.h"              // radar-only; serves the spotting lifelist as /logbook.json
 #include "PrefixMatch.h"          // "Color these aircraft": the list rule /save applies before it stores hl-list
-#include "HighlightColors.h"      // "Color these aircraft": the four colors and hl-color's one rule
+#include "HighlightColors.h"      // "Color these aircraft": the colour and hl-color's one rule
 #include "HighlightAirlines.h"    // "Color these aircraft": the 48 boxes, one table for the page and the processor
 #endif
 #ifdef FEATURE_WEATHERSCOPE
@@ -941,7 +941,6 @@ R"(
                     %DISPSPEED%
                 </fieldset>
                 <fieldset><legend>Color these aircraft</legend>
-                    <style>.hlc input{width:1.05rem;height:1.05rem;padding:0;margin:0;flex:none}.hlc span{display:inline-block;width:2.5rem;height:1rem;border-radius:3px}</style>
                     <div class="grid3">)" HL_AIRLINES(HL_BOX_HTML) R"(</div>
                     <span class="hint">Flights sold as United Express, Delta Connection or American Eagle carry the code of the airline that flies them, so tick that airline (for example SkyWest).</span>
                     <label class="stack"><span>Also color (callsign / tail / ICAO / type, comma-separated):</span><textarea name="hl-custom" rows="2">%HL_CUSTOM%</textarea></label>
@@ -974,12 +973,6 @@ R"(
     // grades it against PrefixMatch.h, through this very script lifted out by test/host/highlight_count_page.mjs.
     R"(
                     <span class="hint">A callsign or ICAO hex code colors an aircraft as soon as it appears. A tail number or aircraft type colors it only once the aircraft's details have been looked up, so it can take a while, and some aircraft never get them.</span>
-                    <div class="grid4 hlc">
-                        <label class="check"><input name="hl-color" type="radio" value="0" %HLC_0%><span style="background:%HLS_0%"></span></label>
-                        <label class="check"><input name="hl-color" type="radio" value="1" %HLC_1%><span style="background:%HLS_1%"></span></label>
-                        <label class="check"><input name="hl-color" type="radio" value="2" %HLC_2%><span style="background:%HLS_2%"></span></label>
-                        <label class="check"><input name="hl-color" type="radio" value="3" %HLC_3%><span style="background:%HLS_3%"></span></label>
-                    </div>
                 </fieldset>
                 %WXSECTION%
                 %MAPSECTION%
@@ -2915,7 +2908,6 @@ void ConfigurationWebServer::Initialise() {
         // "Color these aircraft": read RAW, because the boxes tick on the stored text (prefixmatch::HasEntry); only the
         // custom box's text reaches the page, and it is escaped there (HL_CUSTOM below).
         const String hlListStored = prefs.isKey("hl-list") ? prefs.getString("hl-list", "") : String();
-        const String hlColorStored = prefs.isKey("hl-color") ? prefs.getString("hl-color", "") : String();
         const String ntfyTopic = HtmlEscape(prefs.getString("ntfy-topic", ""));
         // isKey() guards keep the not-yet-saved reads from logging NVS NOT_FOUND
         const String milShow = HtmlEscape(prefs.isKey("mil-show") ? prefs.getString("mil-show", "true") : "true");
@@ -3310,7 +3302,7 @@ void ConfigurationWebServer::Initialise() {
         AsyncWebServerResponse* response = request->beginResponse(
             200, "text/html",
             (const uint8_t*)CONFIG_HTML, sizeof(CONFIG_HTML) - 1,
-            [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, hlListStored, hlColorStored, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, lookupCard, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
+            [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, hlListStored, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, lookupCard, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
 #ifdef FEATURE_CLOUD_FEED
              , cloudUrlCfg, cloudKeyCfg, enrolled, refused, deviceIdCfg
 #endif
@@ -3436,22 +3428,10 @@ void ConfigurationWebServer::Initialise() {
                 if (var == "DISPSPEED")      return "";   // no switch in this image, so no field
 #endif
                 // "Color these aircraft". HLA_<code>: the box is ticked when the stored list holds its code as an
-                // entry (trim + case: prefixmatch::HasEntry). HLC_i: the stored color's radio (one checked by
-                // ColorIndexOf's rule; a stored color it refuses checks none). HLS_i: the swatch, from the one table.
-                // HL_CUSTOM: the stored list minus the boxes' codes, escaped, since the owner typed it.
+                // entry (trim + case: prefixmatch::HasEntry). HL_CUSTOM: the stored list minus the boxes' codes,
+                // escaped, since the owner typed it. No color choice on the page (the owner, 22 Dec: teal only).
                 if (var.startsWith("HLA_"))
                     return prefixmatch::HasEntry(hlListStored.c_str(), var.c_str() + 4) ? "checked" : "";
-                if (var.length() == 5 && var.startsWith("HLC_")) {
-                    uint8_t hlIndex = 0;
-                    const bool ok = hlcolor::ColorIndexOf(hlColorStored.c_str(), hlIndex);
-                    return ok && var[4] == (char)('0' + hlIndex) ? "checked" : "";
-                }
-                if (var.length() == 5 && var.startsWith("HLS_") && var[4] >= '0' && var[4] < '0' + hlcolor::COUNT) {
-                    // Concatenated, not formatted: a '%' literal anywhere in a processor is refused by
-                    // scripts/check-config-form.py (the processor would eat it).
-                    const hlcolor::Rgb& c = hlcolor::TABLE[var[4] - '0'];
-                    return String("rgb(") + (unsigned int)c.r + "," + (unsigned int)c.g + "," + (unsigned int)c.b + ")";
-                }
                 if (var == "HL_CUSTOM") {
                     static const char* const kHlCodes[] = { HL_AIRLINES(HL_CODE) };
                     String custom;
@@ -3998,7 +3978,7 @@ void ConfigurationWebServer::Initialise() {
                     prefs.putString("hl-color", hlColor->value());
                 } else {
                     hlBadColor = true;
-                    Serial.println("[POST] rejected hl-color: not 0 to 3");
+                    Serial.println("[POST] rejected hl-color: not a colour this firmware has");
                 }
             }
         }

@@ -1,9 +1,13 @@
 // The highlight colors (include/HighlightColors.h): each one far enough from every color the radar already gives a
 // meaning to that an owner can tell a colored aircraft from a watched one, a military one, a NEW one, and so on.
 //
-// THE TABLE IS CHOSEN BY THIS TEST, NOT BY HAND (fe's ruling, 17 Dec). A pool of candidates and a written rule are fixed
-// below; the test runs the rule and requires the header to hold exactly its choice (X6). The values are PROVISIONAL: the
-// owner picks from a bench frame before merge, and nothing merges on these.
+// THE CANDIDATES ARE CHOSEN BY THIS TEST, NOT BY HAND (fe's ruling, 17 Dec). A pool of candidates and a written rule are
+// fixed below; the test runs the rule over RULE_N = 4 families and gets four colors. The owner then looked at those four
+// on the glass (22 Dec) and kept one: "highlight colour: teal. On the glass, red reads pink like the FAST/HIGH/NEAR tags,
+// gold reads orange like military, and blue is too dark to read." and "1. teal only. Take the color choice off the
+// settings page for now. It can come back later with colors that pass the same test on the glass." PICK names his
+// choice; the header must hold exactly PICK, each one a color the rule chose (X6), and an unset hl-color must render
+// teal (X8).
 //
 // Distance: CIE76 delta-E in CIELAB (sRGB, D65), taken on each color's RGB565 round trip, because 565 is what the panel
 // holds. D = 25.
@@ -16,11 +20,13 @@
 // row names its line). It cannot see a color added to the radar later; whoever adds one adds it here.
 //
 //   g++ -std=c++11 -Wall -Wextra -Werror -I include test_highlight_colors.cpp
-// Prints "  FAIL <id> ..." per failed check and ends "8 checks, <f> failures". Exit 0 all pass, 1 any failed.
+// Prints "  FAIL <id> ..." per failed check and ends "6 checks, <f> failures" (X0, X1 per table entry, X5, X6, X7, X8).
+// Exit 0 all pass, 1 any failed.
 
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <vector>
 
@@ -77,6 +83,13 @@ const Candidate POOL[] = {
     {"C10", 5, 230, 140, 255}, {"C14", 5, 160, 40, 200},
 };
 const int POOL_N = (int)(sizeof(POOL) / sizeof(POOL[0]));
+
+// The rule always chooses four (one per family, in family order), whatever the header holds: the choice he looked at.
+const int RULE_N = 4;
+
+// His pick from the rule's four, in the header's order (chat20 18c94a7ae244, chat21 225ef7e97a73, 22 Dec).
+const char* const PICK[] = {"C8"};
+const int PICK_N = (int)(sizeof(PICK) / sizeof(PICK[0]));
 
 struct Lab {
     double L, a, b;
@@ -149,7 +162,7 @@ int main() {
                TAKEN[near].name, m >= D ? "PASS" : "refused");
     }
     std::vector<const Candidate*> chosen;
-    for (int f = 0; f < FAMILY_N && (int)chosen.size() < hlcolor::COUNT; ++f) {
+    for (int f = 0; f < FAMILY_N && (int)chosen.size() < RULE_N; ++f) {
         const Candidate* best = nullptr;
         double bestValue = -1.0;
         for (int i = 0; i < POOL_N; ++i) {
@@ -207,15 +220,20 @@ int main() {
         Check(ok, "X5", "two table entries are closer than D to each other");
     }
 
-    // ---- X6: the table is the rule's choice, in order --------------------------------------------------------------
+    // ---- X6: the table is his pick from the rule's four, in order --------------------------------------------------
     {
-        bool ok = (int)chosen.size() == hlcolor::COUNT;
-        for (int i = 0; ok && i < hlcolor::COUNT; ++i) {
+        bool ok = (int)chosen.size() == RULE_N && hlcolor::COUNT == PICK_N;
+        for (int i = 0; ok && i < PICK_N; ++i) {
+            const Candidate* p = nullptr;
+            for (const Candidate* ch : chosen)
+                if (strcmp(ch->id, PICK[i]) == 0) p = ch;
             const hlcolor::Rgb& t = hlcolor::TABLE[i];
-            ok = t.r == chosen[i]->r && t.g == chosen[i]->g && t.b == chosen[i]->b;
+            ok = p != nullptr && t.r == p->r && t.g == p->g && t.b == p->b;
         }
-        snprintf(what, sizeof(what), "TABLE is not the rule's choice (%d chosen; the header must hold them in order)",
-                 (int)chosen.size());
+        snprintf(what, sizeof(what),
+                 "TABLE is not his pick from the rule's four (rule chose %d, COUNT %d, PICK %d; the header must hold "
+                 "exactly PICK, in order)",
+                 (int)chosen.size(), hlcolor::COUNT, PICK_N);
         Check(ok, "X6", what);
     }
 
@@ -233,6 +251,19 @@ int main() {
                 if (pa == To565(TAKEN[k].r, TAKEN[k].g, TAKEN[k].b)) ok = false;
         }
         Check(ok, "X7", "two colors share an RGB565 value on the panel");
+    }
+
+    // ---- X8: an unset hl-color renders teal (his word, 22 Dec) -------------------------------------------------------
+    {
+        uint8_t idx = 99;
+        const bool parsed = hlcolor::ColorIndexOf("", idx);
+        const bool inTable = parsed && idx < hlcolor::COUNT;
+        const hlcolor::Rgb t = inTable ? hlcolor::TABLE[idx] : hlcolor::Rgb{0, 0, 0};
+        const bool ok = inTable && idx == 0 && t.r == 40 && t.g == 200 && t.b == 140;
+        snprintf(what, sizeof(what), "an unset hl-color does not render teal 40,200,140 (C8): %s, index %d, %s %d,%d,%d",
+                 parsed ? "parsed" : "refused", parsed ? (int)idx : -1, inTable ? "renders" : "no table entry", t.r,
+                 t.g, t.b);
+        Check(ok, "X8", what);
     }
 
     printf("%d checks, %d failures\n", g_checks, g_failures);

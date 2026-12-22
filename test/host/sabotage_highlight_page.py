@@ -1,15 +1,18 @@
-"""The settings page's list rules' sabotages (registration REG_HIGHLIGHT 2026-12-17T20:46:19Z, H3). Each plants ONE
-change into a copy of a header and requires test_highlight_page.cpp to turn red in exactly the checks named. The tree is
-never touched: the files' sha256 are read before and after, and a change is the RIG.
+"""The settings page's list rules' sabotages (registration REG_HIGHLIGHT 2026-12-17T20:46:19Z, H3; teal only,
+2026-12-22T20:20:05Z). Each plants ONE change into a copy of a header or of the page source and requires
+test_highlight_page.cpp to turn red in exactly the checks named. The test reads the page source from its argument: each
+run is given its own tree's copy. The tree is never touched: the files' sha256 are read before and after, and a
+change is the RIG.
 
   P1  HasEntry tests a prefix, not equality            -> T5
   P2  HasEntry compares case-sensitively               -> T1 T3 T4
   P3  Canonical drops duplicates with case folded       -> C1
-  P5  ColorIndexOf accepts COUNT (the "4")             -> I4
+  P5  ColorIndexOf accepts COUNT (the "1")             -> I9
   P6  ColorIndexOf refuses ""                          -> I1
   P7  NthToken returns the (n+1)-th entry              -> N1 N2
   P8  HL_BOX_HTML without its %HLA_ placeholder        -> A5
   P9  CustomOnly compares case-sensitively             -> U1
+  P10 one hl-color radio put back on the page          -> P1 P2
 
     python -I sabotage_highlight_page.py [<repo-root> <c++ compiler>]   exit 0 as predicted, 1 otherwise, 2 the rig
 """
@@ -35,8 +38,9 @@ MATCH = os.path.join("include", "PrefixMatch.h")
 COLORS = os.path.join("include", "HighlightColors.h")
 AIRLINES = os.path.join("include", "HighlightAirlines.h")
 TEST = os.path.join("test", "host", "test_highlight_page.cpp")
-SOURCES = (MATCH, COLORS, AIRLINES, TEST)
-TEST_COUNT = 27
+PAGE = os.path.join("src", "ConfigurationWebServer.cpp")
+SOURCES = (MATCH, COLORS, AIRLINES, TEST, PAGE)
+TEST_COUNT = 32
 
 # (label, file, old, new, the checks that must go red)
 PLANTS = [
@@ -63,7 +67,7 @@ PLANTS = [
     ("P5 ColorIndexOf accepts COUNT", COLORS,
      "    if (s[1] != '\\0' || s[0] < '0' || s[0] >= '0' + COUNT) return false;\n",
      "    if (s[1] != '\\0' || s[0] < '0' || s[0] > '0' + COUNT) return false;\n",
-     {"I4"}),
+     {"I9"}),
     ("P6 ColorIndexOf refuses the empty text", COLORS,
      "        out = 0;\n        return true;\n",
      "        return false;\n",
@@ -80,6 +84,11 @@ PLANTS = [
      "        for (int c = 0; c < n && !skip; ++c) skip = SameFolded(start, len, codes[c]);\n",
      "        for (int c = 0; c < n && !skip; ++c) skip = SameExact(start, len, codes[c], strlen(codes[c]));\n",
      {"U1"}),
+    ("P10 a color radio back on the page", PAGE,
+     "                </fieldset>\n                %WXSECTION%\n",
+     '                    <label class="check"><input name="hl-color" type="radio" value="0" %HLC_0%><span style="background:%HLS_0%"></span></label>\n'
+     "                </fieldset>\n                %WXSECTION%\n",
+     {"P1", "P2"}),
 ]
 
 
@@ -94,7 +103,7 @@ def build_and_run(src_root, tmp, tag):
     if c.returncode != 0:
         print(f"  RIG {tag}: the test did not compile\n{c.stderr[-600:]}")
         raise sc.Rig()
-    return subprocess.run([exe], capture_output=True, text=True)
+    return subprocess.run([exe, os.path.join(src_root, PAGE)], capture_output=True, text=True)
 
 
 def shas():
@@ -148,7 +157,7 @@ def main():
     if shas() != before:
         print("  RIG: a tree file's bytes changed during the run")
         return 2
-    print("  the tree's four files: the same bytes after as before")
+    print("  the tree's five files: the same bytes after as before")
     print("HIGHLIGHT PAGE SABOTAGES AS PREDICTED" if bad == 0 and not rigs.names
           else f"HIGHLIGHT PAGE SABOTAGES: {bad} NOT AS PREDICTED")
     return rigs.close(0 if bad == 0 else 1)

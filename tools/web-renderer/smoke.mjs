@@ -15,8 +15,9 @@
 //   R6  an off-base URL: answered locally (404), no request
 //   R7  wx-layer on: the module stops at the shim's setBuffer, an abort with the shim's own line (docs/wx-device.md,
 //       AB1). --r7-only runs it alone; its sabotage (sabotage_setbuffer.mjs) removes the abort and requires it red
-//   R8  "Color these aircraft": mounted with hl-list "SKW" and hl-color "1", the SKW contacts' callsigns are drawn in
-//       color 1 and no other text is; mounted without either key, color 1 is never drawn. --r8-only runs it alone;
+//   R8  "Color these aircraft": mounted with hl-list "SKW" and hl-color UNSET, the SKW contacts' callsigns are drawn
+//       in TABLE[0] (teal, the one color since the owner's word of 22 Dec) and no other text is; mounted without
+//       either key, that color is never drawn. --r8-only runs it alone;
 //       its sabotage (sabotage_highlight_web.mjs) makes MatchesHighlight false and requires it red
 // Exit 0 when every check holds, 1 when one does not, 2 when the instrument could not run, 3 (OUTSIDE) when a check the
 // run must hold never ran: R8a, R8b and R8c in a full run and in --r8-only.
@@ -136,24 +137,26 @@ async function r8run(label, extra, color, seconds) {
   return { inColor, texts };
 }
 
-// R8 (REG_HIGHLIGHT H6): "Color these aircraft" on the website. The page mounts hl-list and hl-color like any other key
+// R8 (REG_HIGHLIGHT H6; teal only, 2026-12-22T20:20:05Z): "Color these aircraft" on the website. The page mounts hl-list
+// (and hl-color, when a stored one exists) like any other key
 // (render.js start() hands every config entry to web_config_set), and the firmware's own Initialise and DrawRadar do the
 // rest. Two fresh modules over the same scene: one mounted with the keys, one without. The scene's SKW contacts are
 // SKW5412 and SKW3307; a highlighted contact's always-on label is its callsign, drawn in the highlight color.
 async function r8() {
-  const color = highlightColor(1);
-  if (color === null) { console.log("INSTRUMENT: hlcolor::TABLE[1] could not be read (include/HighlightColors.h)"); process.exit(2); }
-  console.log(`R8: color 1 as the shim draws it: 0x${color.toString(16).padStart(6, "0")}`);
-  const on = await r8run("R8 keys", { "hl-list": "SKW", "hl-color": "1" }, color, 12);
+  // hl-color is left UNSET: the owner's word of 22 Dec is that an unset value renders teal, TABLE[0].
+  const color = highlightColor(0);
+  if (color === null) { console.log("INSTRUMENT: hlcolor::TABLE[0] could not be read (include/HighlightColors.h)"); process.exit(2); }
+  console.log(`R8: TABLE[0] as the shim draws it: 0x${color.toString(16).padStart(6, "0")}`);
+  const on = await r8run("R8 keys", { "hl-list": "SKW" }, color, 12);
   const off = await r8run("R8 control", {}, color, 12);
   const skw = on.texts.filter((s) => s.startsWith("SKW"));
   const other = on.texts.filter((s) => !s.startsWith("SKW"));
   check("R8", skw.length >= 1,
-        `hl-list "SKW", hl-color "1": SKW callsigns drawn in color 1: ${skw.length} (${[...new Set(skw)].join(" ") || "none"})`,
+        `hl-list "SKW", hl-color unset: SKW callsigns drawn in TABLE[0]: ${skw.length} (${[...new Set(skw)].join(" ") || "none"})`,
         "R8a");
   check("R8", other.length === 0,
-        `no other text in color 1: ${other.length}${other.length ? " (" + [...new Set(other)].join(" ") + ")" : ""}`, "R8b");
-  check("R8", off.inColor === 0, `the control, mounted without either key: color 1 drawn ${off.inColor} times`, "R8c");
+        `no other text in TABLE[0]: ${other.length}${other.length ? " (" + [...new Set(other)].join(" ") + ")" : ""}`, "R8b");
+  check("R8", off.inColor === 0, `the control, mounted without either key: TABLE[0] drawn ${off.inColor} times`, "R8c");
 }
 
 // R7 (docs/wx-device.md, AB1): wx-layer on must stop the module at the shim's setBuffer -- the per-pixel weather layer

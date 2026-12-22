@@ -1187,7 +1187,7 @@ void AircraftManager::Initialise()
             hlList->hlColor = hlIndex;
         } else {
             hlList->list.n = 0;
-            Serial.println("[hl] stored hl-color is not 0 to 3: nothing is colored");
+            Serial.println("[hl] stored hl-color is not a colour this firmware has: nothing is colored");
         }
     }
 
