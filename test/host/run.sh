@@ -2528,6 +2528,30 @@ fi
 )
 note_block $? "Config save: a setting that was not stored is said"
 
+# v21: a Wi-Fi or factory reset clears the persisted join failure (REG_RESET_JOIN, 2026-12-22). The REAL
+# src/FactoryReset.cpp on a namespaced made-up store (test/host/reset_shim/), and the REAL SetupTitle.h choosing the
+# setup title from what is left; the plants are test/host/sabotage_reset_join.py, run by the sabotage passes below.
+# C++17 for this block only: FactoryReset.cpp uses `if constexpr`, which a compiler older than GCC 7 cannot compile
+# (MinGW 5.1.0 is one). That failure is the compiler's, never a pass; CI's g++ builds it.
+echo
+echo "== Reset: a Wi-Fi or factory reset clears the join failure (FactoryReset.cpp) =="
+(
+if ! "$CXX" $FLAGS -std=c++17 -I"$ROOT/test/host/reset_shim" -I"$ROOT/include" "$ROOT/test/host/test_reset_join.cpp" \
+      "$ROOT/src/FactoryReset.cpp" -o "$OUT/test_reset_join.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the reset-join test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_reset_join.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the reset-join test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "Reset: a Wi-Fi or factory reset clears the join failure"
+
 echo
 echo "== the auto card (#427): a silent open, the idle close spares it, and the v20 fixture =="
 (
