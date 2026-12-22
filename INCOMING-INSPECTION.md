@@ -21,9 +21,9 @@ Both are caught below. **Run this before the boards go anywhere near production 
 
 ## 0. Before you start — three gotchas that look like faults
 
-- **The left-side POWER LATCH button must be LONG-PRESSED to power the SoC.** USB alone does
-  *not* boot it. A flashing red LED is the charger reporting "no battery" — **that is normal**,
-  not a fault. Expect to think the first board is DOA. It isn't.
+- **A production 1.28 board turns on by itself when USB power is plugged in** (the owner,
+  2026-12-22). A flashing red LED is the charger reporting "no battery" — **that is normal**,
+  not a fault.
 - **`esptool` STUB bulk-reads die on this board's USB-JTAG** ("Packet content transfer stopped")
   at any baud. Use `--no-stub` for `read_flash`. Stub **writes** are fine and fast — normal
   flashing needs no workaround.
