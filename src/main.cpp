@@ -658,10 +658,10 @@ void setup()
         // Full TX power (chip default) for best range. Both setters require a started STA,
         // which is exactly what this event signals.
         WiFi.setTxPower(WIFI_POWER_19_5dBm);
-        Serial.printf("[WiFi] STA started; hostname=%s, TX 19.5dBm\n", DeviceIdentity::Name().c_str());
+        Serial.printf("[WiFi] STA started; TX 19.5dBm\n");
         break;
       case ARDUINO_EVENT_WIFI_STA_CONNECTED:
-        Serial.printf("[WiFi] Associated with \"%s\", waiting for IP...\n", WiFi.SSID().c_str());
+        Serial.printf("[WiFi] Associated, waiting for IP...\n");
 #ifdef BLIPSCOPE_JOIN_DIAG
         joindiag::RecordAssociated(WiFi.SSID().c_str()); // POD write only
 #endif
