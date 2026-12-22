@@ -128,9 +128,9 @@ export const indexHtml = `<!DOCTYPE html>
   </div>
 
   <footer>
-    <!-- LAUNCH: restore this link. The product page is DRAFT and 404s until
-         the store opens, and a dead "Order a kit" on the support page is
-         worse than no link at all. See RELEASING.md launch checklist. -->
+    <a href="https://valarsystems.com/products/blipscope-diy-kit">The DIY Kit</a>
+    or <a href="https://valarsystems.com/products/blipscope">assembled</a>
+    <span class="sep">·</span>
     <a href="mailto:support@valarsystems.com">Contact us</a>
     <span class="sep">·</span>
     <a href="https://github.com/Valar-Systems/valar-scopes">GitHub</a>
@@ -1178,9 +1178,9 @@ export const supportHtml = `<!DOCTYPE html>
     <span class="sep">·</span>
     <a href="/blipscope/leaderboard">Leaderboard</a>
     <span class="sep">·</span>
-    <!-- LAUNCH: restore this link. The product page is DRAFT and 404s until
-         the store opens, and a dead "Order a kit" on the support page is
-         worse than no link at all. See RELEASING.md launch checklist. -->
+    <a href="https://valarsystems.com/products/blipscope-diy-kit">The DIY Kit</a>
+    or <a href="https://valarsystems.com/products/blipscope">assembled</a>
+    <span class="sep">·</span>
     <a href="mailto:support@valarsystems.com">Contact us</a>
     <span class="sep">·</span>
     <a href="/credits">Photo credits</a>
