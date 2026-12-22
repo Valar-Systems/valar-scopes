@@ -125,7 +125,8 @@ def read_registry():
     if inside_git_tree(p):
         raise NoRegistry('the board registry %s is inside a git working tree; it must live outside every repo' % p)
     try:
-        text = open(p, encoding='ascii').read()
+        with open(p, encoding='ascii') as f:
+            text = f.read()
     except FileNotFoundError:
         raise NoRegistry('the board registry %s is missing. Create it, one name=SERIAL per line, or set '
                          'BLIPSCOPE_BOARDS_FILE (CLAUDE.md, "Bench boards").' % p)

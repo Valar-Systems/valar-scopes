@@ -125,12 +125,35 @@ def list_esp_ports() -> list[str]:
         import json
         out = subprocess.run([pd.pio_exe(), "device", "list", "--json-output"],
                              capture_output=True, text=True, timeout=60).stdout
-        return sorted(d["port"] for d in json.loads(out) if "303A" in (d.get("hwid") or "").upper())
+        return bench_filter(sorted(d["port"] for d in json.loads(out) if "303A" in (d.get("hwid") or "").upper()))
     except Exception as e:
         if not _discovery_complained:
             _discovery_complained = True
             say(f"  !! port discovery failing ({type(e).__name__}: {e}) -- no boards will be seen")
         return []
+
+
+_excluded: set[str] = set()
+
+
+def bench_filter(ports: list[str]) -> list[str]:
+    """Discovery sees EVERY Espressif board on this PC, bench boards included. Drop each
+    port the bench-board guard refuses (pd.bench_refusal: one reader of one fact), with
+    no waiting -- the watch loop must never stall on an unlisted port. Each refusal is
+    said ONCE per port, and a port is forgotten when it leaves the list (as busy is)."""
+    global _excluded
+    keep, refused = [], {}
+    for p in ports:
+        why = pd.bench_refusal(p, wait=0)
+        if why:
+            refused[p] = why
+        else:
+            keep.append(p)
+    _excluded &= set(refused)
+    for p in sorted(set(refused) - _excluded):
+        say(f"  [{p}] excluded: {refused[p]}")
+    _excluded |= set(refused)
+    return keep
 
 
 def already_done(log_path: Path) -> set[str]:
@@ -151,12 +174,22 @@ verify = po.verify  # kept importable under its old name
 def provision_one(port: str, cfg, state) -> tuple[str, str, str]:
     """Returns (port, status, detail). Never raises: a board that fails must not
     take the batch down with it."""
+    # (b) again, right before read_mac resets the chip: the port may have waited in the
+    # queue, or its COM number been reused, since discovery screened it.
+    why = pd.bench_refusal(port)
+    if why:
+        return port, "FAIL", why
     try:
         mac = pd.read_mac(cfg.esptool_cmd, cfg.dashed, port)
     except SystemExit:
         return port, "FAIL", "could not read MAC (bad cable, or hold BOOT + tap RESET)"
     except Exception as e:
         return port, "FAIL", f"could not read MAC: {e}"
+    # (c): the MAC the chip just gave, before it is printed, and before the factory
+    # write and the mint.
+    why = pd.bench_refusal(port, mac)
+    if why:
+        return port, "FAIL", why
 
     with state.lock:
         if mac in state.done and not cfg.force:
@@ -244,6 +277,7 @@ def main() -> None:
     print(f"provision token present: {token is not None}")   # a boolean, never the value
     if not token:
         pd.die(f"no provisioning token at {args.token_file} -- set it once from the password manager")
+    pd.require_bench_list()   # the bench-board guard's list must be usable before any board is seen
 
     print(f"\n=== batch provisioning [{args.env}] ===")
     salt = pd.salt_from_sources(args.env)
