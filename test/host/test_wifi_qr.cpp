@@ -228,6 +228,36 @@ int main(int argc, char** argv)
               "W11 the wiring: the Save is marked once and the setup watcher asks setuptitle::Current once (" +
                   std::to_string(count("wm.setPreSaveConfigCallback(")) + ", " +
                   std::to_string(count("setuptitle::Current(")) + ")");
+
+        // THE LATCH (screen's review of bb503802). A rejected password is followed by our own disconnects --
+        // arduino-esp32's one retry and WiFiManager's failure path both call WiFi.disconnect() -- and each records
+        // ASSOC_LEAVE (8), which classifies as nothing. Naming the LATEST reason ended a mistyped password on
+        // COULD NOT CONNECT and persisted it. The first CLASSIFIED reason since the Save now holds, and it is held where
+        // every reason is recorded, because a 15 and an 8 can land inside one 100 ms watcher poll.
+        const uint8_t leave = 8;   // WIFI_REASON_ASSOC_LEAVE: classifies as Unknown
+        auto afterSave = [&](std::initializer_list<uint8_t> reasons) {
+            joinfail::MarkSave();
+            const uint32_t at = joinfail::ReasonSeq();
+            for (uint8_t r : reasons) joinfail::RecordReason(r);
+            return Current(false, 0, true, at, joinfail::ReasonSeq(), joinfail::HeldReason());
+        };
+        check(is(afterSave({ pw, leave }), "WRONG PASSWORD", true, true),
+              "W12 Save, 15, then our own disconnect's 8: WRONG PASSWORD stays");
+        check(is(afterSave({ leave, pw }), "WRONG PASSWORD", true, true),
+              "W13 Save, 8, then 15: an unclassified first reason does not latch");
+        check(is(afterSave({ pw, weak }), "WRONG PASSWORD", true, true),
+              "W14 Save, 15, then 204: the FIRST classified cause holds");
+        afterSave({ pw });
+        check(is(afterSave({ gone }), "NETWORK NOT FOUND", true, true),
+              "W15 a second Save releases the latch: Save, 15; Save, 201 -> NETWORK NOT FOUND");
+        check(is(Current(false, 0, true, 5, 6, 0), "SETUP", false, false),
+              "W16 a reason counted since the Save but none held for it: the pre-save title stays");
+        check(count("joinfail::MarkSave(") == 1 && count("joinfail::HeldReason(") == 1 &&
+                  count("joinfail::LastReason(") == 0,
+              "W17 the latch's wiring: the Save calls joinfail::MarkSave once, the watcher names joinfail::HeldReason "
+              "once and LastReason never (" + std::to_string(count("joinfail::MarkSave(")) + ", " +
+                  std::to_string(count("joinfail::HeldReason(")) + ", " +
+                  std::to_string(count("joinfail::LastReason(")) + ")");
     }
 
     // ---- inputs from the other side ---------------------------------------------

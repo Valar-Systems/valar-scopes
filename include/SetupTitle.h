@@ -53,11 +53,15 @@ inline bool Amber(Kind k) { return k != Kind::Setup; }
 ///
 /// A password typed at the setup page that fails used to change nothing on the glass: WiFiManager keeps the portal open
 /// and calls nothing on a failed join (its save callback runs only after a successful one), so the buyer who mistyped saw
-/// "SETUP" and no reason. The setup watcher now asks this every poll. Once a Save has been made, the first join-failure
-/// reason recorded AFTER it replaces the title, and the portal stays open so they can retype at once.
+/// "SETUP" and no reason. The setup watcher now asks this every poll. Once a Save has been made, a join failure recorded
+/// AFTER it replaces the title, and the portal stays open so they can retype at once.
 ///
 /// "AFTER" is the whole rule. A reason recorded before the Save -- the boot join that put the unit here, a background
 /// retry of a saved network -- is what the title already says, and must never repaint it.
+///
+/// WHICH failure: the one JoinFailure.h HOLDS for this Save -- the first classified reason since it (else the latest
+/// unclassified one). Not the latest reason: our own disconnects after a rejected password record ASSOC_LEAVE (8), and
+/// naming that turned WRONG PASSWORD into COULD NOT CONNECT (screen's review of bb503802).
 struct Shown {
     const char* title;     ///< a string literal (the setup watcher keeps the pointer)
     bool amber;
@@ -71,10 +75,13 @@ inline bool FailedSinceSave(bool saveSeen, uint32_t seqAtSave, uint32_t seqNow)
     return saveSeen && seqNow != seqAtSave;
 }
 
+/// heldReason is joinfail::HeldReason(). It is 0 in one narrow race -- a reason whose count lands after the Save but was
+/// held under the previous one -- and then the pre-save title stays until the next reason, rather than naming reason 0.
 inline Shown Current(bool saved, uint8_t persistedReason, bool saveSeen, uint32_t seqAtSave, uint32_t seqNow,
-                     uint8_t lastReason)
+                     uint8_t heldReason)
 {
-    if (FailedSinceSave(saveSeen, seqAtSave, seqNow)) return { Text(Kind::LastFailure, lastReason), true, true };
+    if (FailedSinceSave(saveSeen, seqAtSave, seqNow) && heldReason != 0)
+        return { Text(Kind::LastFailure, heldReason), true, true };
     const Kind k = Choose(saved, persistedReason);
     return { Text(k, persistedReason), Amber(k), false };
 }

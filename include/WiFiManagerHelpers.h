@@ -432,18 +432,20 @@ namespace WiFiManagerHelpers
         uint32_t zeroSince = 0;
         while (!w.stop) {
             // A SAVE THAT FAILED SAYS WHY, AND THE PORTAL STAYS OPEN (the owner's fix 2). WiFiManager calls nothing on a
-            // failed join, so this poll is the only place that can see it: the first join-failure reason recorded after a
-            // Save replaces the title, on the QR screen, at once -- whether or not a phone is still connected, because the
-            // QR and the line are what the buyer needs next. The reason is persisted too, so a later reboot still says it
-            // (cleared by the next successful join, RecordJoinOutcome). The sequence is read before the reason: the event
-            // task writes it last, so a moved sequence comes with its reason; a torn read corrects itself next poll.
+            // failed join, so this poll is the only place that can see it: a join failure recorded after a Save replaces
+            // the title, on the QR screen, at once -- whether or not a phone is still connected, because the QR and the
+            // line are what the buyer needs next. The reason named is the one JoinFailure.h HOLDS for this Save (the first
+            // classified one), never the latest: our own disconnects record ASSOC_LEAVE after a rejected password. It is
+            // persisted too, so a later reboot still says it (cleared by the next successful join, RecordJoinOutcome).
+            // The sequence is read before the hold: the event task writes it last, so a moved sequence comes with its
+            // reason; a torn read corrects itself next poll.
             {
                 // Read in the reverse of the write order, into locals (argument order is unspecified): the Save marker
-                // writes the sequence then the flag, the event task the reason then the sequence.
+                // writes the mark, the sequence, then the flag; the event task the hold, then the sequence.
                 const bool saveSeen = SaveSeenRef();
                 const uint32_t seqAtSave = SeqAtSaveRef();
                 const uint32_t seqNow = joinfail::ReasonSeq();
-                const uint8_t reason = joinfail::LastReason();
+                const uint8_t reason = joinfail::HeldReason();
                 const setuptitle::Shown s = setuptitle::Current(w.saved, w.persistedReason, saveSeen, seqAtSave,
                                                                 seqNow, reason);
                 if (strcmp(s.title, w.title) != 0) {
@@ -451,8 +453,9 @@ namespace WiFiManagerHelpers
                     w.fg = s.amber ? lgfx::color888(255, 176, 0) : lgfx::color888(0, 255, 0);
                     if (s.failedSinceSave) PersistJoinFailure(reason);
                     DrawSetupQrScreen(*w.tft, *w.fb, w.fg, w.title, WiFiManagerName().c_str());
-                    Serial.printf("[setup] t=%lu screen -> QR titled \"%s\" (a join failed after a Save; reason %u)\n",
-                                  (unsigned long)millis(), w.title, (unsigned)reason);
+                    Serial.printf("[setup] t=%lu screen -> QR titled \"%s\" (%s; reason %u)\n", (unsigned long)millis(),
+                                  w.title, s.failedSinceSave ? "a join failed after a Save" : "a new Save, no failure yet",
+                                  (unsigned)reason);
                 }
             }
             const int n = SetupStationCount();
@@ -818,9 +821,10 @@ namespace WiFiManagerHelpers
         // PortalProvisioned() for why the restart is not optional.
         // MARK THE SAVE (the owner's fix 2). The pre-save callback runs when the setup page's form arrives, before the
         // join is tried (WiFiManager.cpp:1872, then connect=true at :1899), so every reason recorded after this moment
-        // belongs to that attempt. The setup watcher turns the first one into the title. (The save callback below runs
-        // only after a SUCCESSFUL join, which is why it could never carry a failure.)
+        // belongs to that attempt. The setup watcher turns the one JoinFailure.h holds for it into the title. (The save
+        // callback below runs only after a SUCCESSFUL join, which is why it could never carry a failure.)
         wm.setPreSaveConfigCallback([]() {
+            joinfail::MarkSave();   // first: a reason recorded from here on is held for this Save
             SeqAtSaveRef() = joinfail::ReasonSeq();
             SaveSeenRef() = true;
         });
