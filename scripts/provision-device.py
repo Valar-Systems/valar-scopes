@@ -237,7 +237,10 @@ def find_nvs_gen() -> Path:
 #
 # NOT CLAIMED: the port list is the HOST's word ("a port list is never a
 # board-present signal"), so (b) is a host-side screen; the MAC check is the
-# backstop for writes and mints, not for read_mac's own reset. On provision_one's
+# backstop for writes and mints, not for read_mac's own reset. A bench board reached
+# through its USB-UART bridge (a CH343 port, whose serial is not the MAC) passes (b);
+# only (c) stops it, after read_mac has reset it -- a by-hand path (the batch sees
+# native USB ports only). Registering each bridge's serial is a later item. On provision_one's
 # CLI path the MAC is the caller's argument, not read off the board, so there the
 # port's identity rests on (b) and on valar-flasher's own two refusals upstream.
 # ---------------------------------------------------------------------------
