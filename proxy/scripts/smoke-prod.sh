@@ -339,6 +339,15 @@ printf '\n===== /healthz site feed, malformed flags =====\n'
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sitefeed-line.sh"
 sitefeed_line "$HEALTH_BODY"
 
+# Santa (src/santa/santa.ts; his registration, section 8), from the /healthz body fetched above (no new request): his
+# envelope state, the kill read and the clock offset. A non-zero offsetS is a FAIL -- the staging rehearsal's clock
+# must never reach production, and this is the check on the running system, not the config -- and so is a field
+# present but unreadable. A Worker from before Santa has no field: WARN, information only. Graded by
+# santa-line.selftest.sh in CI.
+printf '\n===== /healthz santa =====\n'
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/santa-line.sh"
+santa_line "$HEALTH_BODY" || fail=$((fail+1))
+
 # The rt: route mirror's age (docs/route-mirror-age.md), from the /healthz body fetched above (no new request). The
 # limit is the body's own maxAgeDays: 10 days (the owner, 2026-11-13; docs/route-age-alert.md). FAIL mode since the
 # approved refresh of 2026-11-13 landed and was verified: a PASS counts as a pass and anything else -- stale, no age, no
@@ -481,7 +490,7 @@ chain_ac_total=0
 chain_ac_tiles=0
 chain_ok=0
 printf '\n===== upstream chain (freshness + both relays serving) =====\n'
-printf 'expect: every tile fresh within %ss, and >1 distinct relay across the probes\n' "$MAX_AGE_S"
+printf 'expect: every tile fresh within %ss, and >1 distinct relay across the probes (data mode: adsb_fi on every tile)\n' "$MAX_AGE_S"
 for t in $CHAIN_TILES; do
   tlat="${t%%,*}"; tlon="${t##*,}"
   hdrs="$(mktemp)"; body="$(curl -s -D "$hdrs" --max-time 25 \
@@ -589,17 +598,16 @@ elif [ "$chain_ac_total" -lt "$CHAIN_AC_FLOOR" ] || [ "$chain_ac_tiles" -lt 2 ];
 fi
 
 printf 'relays seen across %d tiles:%s (%s distinct)\n' "$chain_n" "$CHAIN_UPSTREAMS" "$CHAIN_DISTINCT"
-if [ "$chain_fail" -gt 0 ]; then
-  printf 'RESULT: FAIL -- %d of %d tiles were stale or errored.\n' "$chain_fail" "$chain_n"
-  fail=$((fail+1))
-elif [ "${CHAIN_DISTINCT:-0}" -lt 2 ]; then
-  printf 'RESULT: FAIL -- only one relay answered. Either its partner is down (check the\n'
-  printf '        other relay directly) or partitioning is off (check UPSTREAM_FEED_ORDER).\n'
-  printf '        Serving is FINE right now -- this is the failover leg being unproven.\n'
-  fail=$((fail+1))
-else
-  printf 'RESULT: PASS\n'
+# The verdict lives in chain-verdict.sh (graded by chain-verdict.selftest.sh in CI). In RELAY mode it is the rule
+# this block always had, word for word: two distinct relays, or FAIL. In DATA mode (adsb.fi's paid Data API, read
+# from /healthz's adsb_fi row) one source is the design, so the question becomes: did adsb_fi answer every tile?
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/chain-verdict.sh"
+CHAIN_MODE="$(chain_mode "$HEALTH_BODY")"
+printf 'mode, from /healthz: %s\n' "$CHAIN_MODE"
+if chain_verdict "$CHAIN_MODE" "$chain_fail" "$chain_n" "$CHAIN_UPSTREAMS"; then
   pass=$((pass+1))
+else
+  fail=$((fail+1))
 fi
 
 # 2c. ENRICH ON A FIXED HEX. Section 2's row follows the sky and grades the status only, so a deploy's before-run and

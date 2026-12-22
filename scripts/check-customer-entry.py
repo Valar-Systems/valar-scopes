@@ -286,7 +286,9 @@ def selftest():
     plants = [
         ("CONTROL: the real firmware.yml", real, 0),
         ("the gate removed from build's needs", re.sub(r"(^  build:\s*\n(?:.*\n)*?    needs:\s*)\[skus, customer-entry\]", r"\1skus", real, count=1, flags=re.M), 1),
-        ("customer-entry without full history", real.replace("fetch-depth: 0", "fetch-depth: 1", 1), 1),
+        # Scoped to customer-entry's own block: another job (G2's skus) also fetches full history, and a plant on the
+        # FIRST fetch-depth in the file changed the text in the wrong job and read as a failed check (G2 E9).
+        ("customer-entry without full history", re.sub(r"(^  customer-entry:\s*\n(?:.*\n)*?\s*)fetch-depth: 0\b", r"\1fetch-depth: 1", real, count=1, flags=re.M), 1),
     ]
     for name, text, want in plants:
         if not name.startswith("CONTROL") and text == real:

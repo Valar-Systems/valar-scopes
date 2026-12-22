@@ -13,6 +13,7 @@ import { MAX_PICTURE_AGE_S, pictureTooOld } from "./pictureage";
 import { fetchPointChain } from "./upstreams/chain";
 import { errorResponse, intEnv, jsonResponse } from "./util";
 import { bendWriter, type OnFetched } from "./sitefeed/bend"; // Bend site feed -- removable (README)
+import { addSanta } from "./santa/santa"; // Santa, 24-25 Dec 2026 -- dormant all year (src/santa/santa.ts)
 
 // Freshness window: a cached tile younger than this is served as-is (HIT).
 // Older entries serve immediately as STALE while one background revalidation
@@ -123,9 +124,18 @@ async function buildFresh(
 // board keeps its current picture on any non-2xx (AircraftManager.cpp's fetch
 // result branch); a 200 with an empty list would be merged as a fresh, empty sky.
 // What is fetched, stored and revalidated is unchanged: only what is SERVED is.
-function served(body: string, cacheState: "HIT" | "STALE" | "MISS", upstream: string, maxAgeS: number): Response {
+//
+// `addTo` runs second, on a body that has passed: what it adds (Santa's row) can feed no age decision, and a refused
+// body never reaches it.
+async function served(
+  body: string,
+  cacheState: "HIT" | "STALE" | "MISS",
+  upstream: string,
+  maxAgeS: number,
+  addTo: (body: string) => Promise<string>,
+): Promise<Response> {
   if (pictureTooOld(body, Date.now(), maxAgeS)) return errorResponse(503, "no_fresh_picture", { "Retry-After": "5" });
-  return jsonResponse(body, 200, { "X-Cache": cacheState, "X-Upstream": upstream });
+  return jsonResponse(await addTo(body), 200, { "X-Cache": cacheState, "X-Upstream": upstream });
 }
 
 async function revalidate(
@@ -179,6 +189,12 @@ export async function handleBlips(
   const deadlineMs = intEnv(env.BLIPS_SERVE_DEADLINE_MS, DEFAULT_SERVE_DEADLINE_MS);
   const maxAgeS = intEnv(env.BLIPS_MAX_PICTURE_AGE_S, MAX_PICTURE_AGE_S);
 
+  // Every 200 body leaves through here. Santa is added at SERVE time, with this request's own position and range, and
+  // never in buildFresh: no cached tile, site-feed handoff or other reuse of a stored body can contain him. Outside
+  // his envelope the body goes out as the same string (src/santa/santa.ts).
+  const serve = (body: string, cacheState: "HIT" | "STALE" | "MISS", upstream: string): Promise<Response> =>
+    served(body, cacheState, upstream, maxAgeS, (b) => addSanta(b, env, lat, lon, r));
+
   const stored = await caches.default.match(cacheKey);
   if (stored) {
     const fetchedAt = Number(stored.headers.get("X-Fetched-At") ?? 0);
@@ -187,7 +203,7 @@ export async function handleBlips(
     const age = Date.now() - fetchedAt;
     if (age <= freshTtlMs) {
       meta.cache = "HIT";
-      return served(body, "HIT", upstream, maxAgeS);
+      return serve(body, "HIT", upstream);
     }
 
     // Very stale: the background path isn't keeping up (see DEFAULT_STALE_SERVE_MS).
@@ -206,7 +222,7 @@ export async function handleBlips(
         await caches.default.put(cacheKey, winner.stored);
         inflightRevalidations.delete(cacheKey.url);
         meta.cache = "MISS";
-        return served(winner.body, "MISS", winner.stored.headers.get("X-Upstream") ?? upstream, maxAgeS);
+        return serve(winner.body, "MISS", winner.stored.headers.get("X-Upstream") ?? upstream);
       }
       ctx.waitUntil(
         buildPromise
@@ -217,7 +233,7 @@ export async function handleBlips(
           .finally(() => inflightRevalidations.delete(cacheKey.url)),
       );
       meta.cache = "STALE";
-      return served(body, "STALE", upstream, maxAgeS);
+      return serve(body, "STALE", upstream);
     }
 
     // Moderately stale: answer immediately with the old picture -- its body still
@@ -229,7 +245,7 @@ export async function handleBlips(
       ctx.waitUntil(revalidate(env, cacheKey, latQ, lonQ, bucketKm, limit, siteFeed));
     }
     meta.cache = "STALE";
-    return served(body, "STALE", upstream, maxAgeS);
+    return serve(body, "STALE", upstream);
   }
 
   meta.cache = "MISS";
@@ -254,5 +270,5 @@ export async function handleBlips(
 
   if (!winner) return errorResponse(503, "upstream_unavailable", { "Retry-After": "10" });
   await caches.default.put(cacheKey, winner.stored);
-  return served(winner.body, "MISS", meta.upstream ?? "", maxAgeS);
+  return serve(winner.body, "MISS", meta.upstream ?? "");
 }

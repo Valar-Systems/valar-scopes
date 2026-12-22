@@ -64,6 +64,12 @@ entrypoint = "SiteFeed"
 binding = "ENRICH_KV"
 id = "8b6e92ed802a4192b6b6c1399fdf96aa"
 
+# Phase 3, weather: the boards' radar bucket (proxy/wrangler.toml's WX), READ here only, through src/screen/weather.ts's
+# read-only view; written only by blipscope-wx-ingest. check-screen.ts P-W1 holds it bound, once, in each env.
+[[env.staging.r2_buckets]]
+binding = "WX"
+bucket_name = "blipscope-wx"
+
 [[env.staging.durable_objects.bindings]]
 name = "SCREEN_DETAILS"
 class_name = "ScreenDetailsDO"
@@ -84,6 +90,10 @@ TYPE_ADSBDB_ENABLED = "false"
 UPSTREAM_ADSB_FI_BASE = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_ENABLED = "true"
+# adsb.fi's paid Data API base, equal to proxy/wrangler.toml's in this env (check-screen.ts P-K2: the screen runs
+# the boards' enrich path with the boards' vars). Data mode also needs ADSBFI_API_KEY, which this Worker does not
+# hold, so the screen stays in relay mode.
+UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
 UPSTREAM_ADSB_LOL_BASE = "https://relay-a.valarsystems.com"
 UPSTREAM_ADSB_LOL_BASE_B = "https://relay-b.valarsystems.com"
 
@@ -117,6 +127,10 @@ entrypoint = "SiteFeed"
 binding = "ENRICH_KV"
 id = "733bf90056104f56be9492e62450a0bf"
 
+[[env.production.r2_buckets]]
+binding = "WX"
+bucket_name = "blipscope-wx"
+
 [[env.production.durable_objects.bindings]]
 name = "SCREEN_DETAILS"
 class_name = "ScreenDetailsDO"
@@ -137,6 +151,10 @@ TYPE_ADSBDB_ENABLED = "false"
 UPSTREAM_ADSB_FI_BASE = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_ENABLED = "true"
+# adsb.fi's paid Data API base, equal to proxy/wrangler.toml's in this env (check-screen.ts P-K2: the screen runs
+# the boards' enrich path with the boards' vars). Data mode also needs ADSBFI_API_KEY, which this Worker does not
+# hold, so the screen stays in relay mode.
+UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
 UPSTREAM_ADSB_LOL_BASE = "https://relay-a.valarsystems.com"
 UPSTREAM_ADSB_LOL_BASE_B = "https://relay-b.valarsystems.com"
 
@@ -178,6 +196,10 @@ entrypoint = "SiteFeed"
 binding = "ENRICH_KV"
 id = "733bf90056104f56be9492e62450a0bf"
 
+[[env.production-fulllogs.r2_buckets]]
+binding = "WX"
+bucket_name = "blipscope-wx"
+
 [[env.production-fulllogs.durable_objects.bindings]]
 name = "SCREEN_DETAILS"
 class_name = "ScreenDetailsDO"
@@ -198,6 +220,10 @@ TYPE_ADSBDB_ENABLED = "false"
 UPSTREAM_ADSB_FI_BASE = "https://relay-a.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_BASE_B = "https://relay-b.valarsystems.com/fi"
 UPSTREAM_ADSB_FI_ENABLED = "true"
+# adsb.fi's paid Data API base, equal to proxy/wrangler.toml's in this env (check-screen.ts P-K2: the screen runs
+# the boards' enrich path with the boards' vars). Data mode also needs ADSBFI_API_KEY, which this Worker does not
+# hold, so the screen stays in relay mode.
+UPSTREAM_ADSB_FI_DATA_BASE = "https://data.adsb.fi/api"
 UPSTREAM_ADSB_LOL_BASE = "https://relay-a.valarsystems.com"
 UPSTREAM_ADSB_LOL_BASE_B = "https://relay-b.valarsystems.com"
 

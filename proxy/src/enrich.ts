@@ -564,12 +564,20 @@ function maybeFloat(v: string | null): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** Something that may answer an enrich request before the normal path, or say null and let it run. */
+export type AnswerFirst = (env: Env, hex: string, cs: string, meta: RequestMetric, request: Request) => Promise<Response | null>;
+
+/**
+ * `answerFirst` is the CALLER's choice, and this file names no source of one. The boards' route passes theirs
+ * (index.ts); the screen service's details pass nothing, so what it answers is neither run nor bundled there.
+ */
 export async function handleEnrich(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
   hexRaw: string,
   meta: RequestMetric,
+  answerFirst?: AnswerFirst,
 ): Promise<Response> {
   const hex = hexRaw.toLowerCase();
   // 6 hex digits, optionally readsb's "~" prefix for non-ICAO (TIS-B) addresses.
@@ -589,6 +597,11 @@ export async function handleEnrich(
   const url = new URL(request.url);
   const csRaw = (url.searchParams.get("cs") ?? "").trim().toUpperCase();
   const cs = /^[A-Z0-9]{2,8}$/.test(csRaw) ? csRaw : "";
+
+  // After the hex, the non-ICAO and the callsign checks, and before any KV read.
+  const first = answerFirst ? await answerFirst(env, hex, cs, meta, request) : null;
+  if (first) return first;
+
   // Optional live position: feeds the route plausibility check.
   const lat = maybeFloat(url.searchParams.get("lat"));
   const lon = maybeFloat(url.searchParams.get("lon"));
