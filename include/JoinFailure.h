@@ -120,12 +120,41 @@ inline Advice AdviceFor(Cause c)
  */
 inline volatile uint8_t& LastReasonRef() { static volatile uint8_t r = 0; return r; }
 inline volatile bool&    HaveReasonRef() { static volatile bool h = false; return h; }
+/// Moves by one per recorded reason (v21, the owner's fix 2): the setup watcher compares it with the value taken at a
+/// Save to know a reason arrived AFTER that Save. Written last, so a reader that sees it move also sees the new reason.
+inline volatile uint32_t& ReasonSeqRef() { static volatile uint32_t s = 0; return s; }
+
+/* ---- the latch (v21 fix 2; screen's review of bb503802) --------------------
+ * After a Save at the setup page, the screen names the FIRST CLASSIFIED reason since that Save, not the latest one. A
+ * rejected password is followed by our own disconnects -- arduino-esp32 retries once with WiFi.disconnect(), and
+ * WiFiManager's failure path calls WiFi_Disconnect() -- and each can record ASSOC_LEAVE (8), which classifies as
+ * nothing. Naming the latest reason ended a mistyped password on COULD NOT CONNECT, and persisted it.
+ *
+ * HELD HERE, NOT IN THE WATCHER. The setup watcher polls every 100 ms; a 15 and the retry's 8 can both land inside one
+ * poll, and a watcher-side latch would never see the 15. RecordReason sees every reason.
+ *
+ * One writer each: MarkRef by the loop task (MarkSave), the hold by the event task (RecordReason). A hold belongs to the
+ * mark it was recorded under; HeldReason() answers 0 for a hold from an earlier Save.
+ */
+inline volatile uint32_t& MarkRef()       { static volatile uint32_t m = 0; return m; }
+inline volatile uint8_t&  HeldReasonRef() { static volatile uint8_t r = 0; return r; }
+inline volatile uint32_t& HeldMarkRef()   { static volatile uint32_t m = 0; return m; }
+
+/// A classified reason holds; an unclassified one (8, or anything Classify does not know) gives way to whatever comes next.
+inline uint8_t Hold(uint8_t held, uint8_t reason)
+{
+    return Classify(held) != Cause::Unknown ? held : reason;
+}
 
 /// WiFi event task only.
 inline void RecordReason(uint8_t reason)
 {
     LastReasonRef() = reason;
     HaveReasonRef() = true;
+    const uint32_t mark = MarkRef();
+    HeldReasonRef() = HeldMarkRef() == mark ? Hold(HeldReasonRef(), reason) : reason;
+    HeldMarkRef() = mark;                  // after the reason: a reader that sees this mark sees its reason
+    ReasonSeqRef() = ReasonSeqRef() + 1;   // not ++: '++' on a volatile is deprecated (-Wvolatile). Written last.
 }
 
 /// Loop task only. Unknown when nothing was ever recorded -- which is itself a
@@ -137,5 +166,14 @@ inline Cause LastCause()
 }
 
 inline uint8_t LastReason() { return HaveReasonRef() ? LastReasonRef() : 0; }
+
+inline uint32_t ReasonSeq() { return ReasonSeqRef(); }
+
+/// Loop task only (the setup page's pre-save callback). A Save opens a new hold: the next reason recorded starts it.
+inline void MarkSave() { MarkRef() = MarkRef() + 1; }
+
+/// The reason the setup screen names for the latest Save, or 0 if none has been recorded since it.
+/// Reads in the reverse of RecordReason's writes: the hold's mark first, then the reason.
+inline uint8_t HeldReason() { return HeldMarkRef() == MarkRef() ? HeldReasonRef() : 0; }
 
 } // namespace joinfail
