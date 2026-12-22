@@ -19,7 +19,7 @@ constexpr int SLOT_FLOW_Y       = 162;   // the first flowed row
 
 // ---- the data page: tapped over from a full-bleed photo ----
 constexpr int DATA_TITLE_Y      = 36;    // the callsign, text size 2
-constexpr int DATA_CAPTION_Y    = 58;    // "representative photo", for a stock photo
+constexpr int DATA_CAPTION_Y    = 58;    // "stock photo" (include/PhotoCaption.h)
 constexpr int DATA_FLOW_Y       = 70;    // the first flowed row
 
 // ---- the flow's floor ----
