@@ -13,6 +13,7 @@
 #include "FactoryReset.h"      // REG-WIFI-HOST D5: the portal's /erase goes through Perform on a P4
 #include "PortalLockdown.h"    // v21: the setup network's upload/erase/info/reboot routes are refused
 #include "JoinFailure.h"       // the setup screen names the last failure
+#include "SetupTitle.h"        // v21: ...or that saved Wi-Fi could not be reached
 #ifdef BLIPSCOPE_JOIN_DIAG
 #include "JoinDiagScreen.h"
 #endif
@@ -757,7 +758,11 @@ namespace WiFiManagerHelpers
         // identical at the first failure and obvious after several, so the timeout
         // stretches once failures pile up. See PortalTimeoutPolicy.h; it still
         // times out, so the self-heal above is preserved.
-        if (haveSavedCredentials()) {
+        //
+        // Asked ONCE and kept: the setup screen's title below needs the same answer (a unit with saved Wi-Fi that is
+        // on the setup screen could not reach it, and says so -- SetupTitle.h).
+        const bool saved = haveSavedCredentials();
+        if (saved) {
             const uint8_t fails = JoinFailureCount();
             const uint16_t timeout = portaltimeout::TimeoutSeconds(true, fails);
             wm.setConfigPortalTimeout(timeout);
@@ -782,7 +787,7 @@ namespace WiFiManagerHelpers
             PortalProvisionedFlag() = true;
         });
 
-        wm.setAPCallback([&tft, &backbuffer](WiFiManager* wifiManager) {
+        wm.setAPCallback([&tft, &backbuffer, saved](WiFiManager* wifiManager) {
 #ifdef BLIPSCOPE_JOIN_DIAG
             // BENCH DIAGNOSTIC BUILD: the portal opening IS the failure signal, so
             // this is the moment to scan and put the evidence on the glass.
@@ -800,27 +805,25 @@ namespace WiFiManagerHelpers
             // Composed through the backbuffer so it renders on the SPD2010 (direct per-glyph writes
             // don't); direct on every other SKU. See BootScreen.h.
             //
-            // THE LAST FAILURE REPLACES THE TITLE when there is one. "SETUP" is the
-            // least informative line to someone who has already tried once and
-            // failed -- they know it is the setup screen; what they do not know is
-            // why the last attempt did not work. The QR and the hotspot name stay
-            // either way, because joining the hotspot is the thing they have to do.
+            // THE TITLE SAYS WHAT HAPPENED (SetupTitle.h). The last failure at the
+            // setup page when there is one ("SETUP" is the least informative line to
+            // someone who has already tried once and failed); else, on a unit with
+            // saved Wi-Fi, that it could not reach it (v21: such a unit used to say
+            // "SETUP" and look like it had forgotten everything); else "SETUP". The QR
+            // and the hotspot name stay either way, because joining the hotspot is the
+            // thing they have to do.
             //
             // A Wi-Fi QR since v15 (DrawSetupQrScreen, BootScreen.h): the phone's
             // camera offers "Join", and the name below it is the fallback. The AP is
             // OPEN (main.cpp's autoConnect has no password), hence T:nopass.
             const uint8_t failReason = LastPersistedJoinReason();
-            if (failReason != 0) {
-                const joinfail::Advice a = joinfail::AdviceFor(joinfail::Classify(failReason));
-                DrawSetupQrScreen(tft, backbuffer,
-                                  lgfx::color888(255, 176, 0),   // amber: something went wrong
-                                  a.l0, WiFiManagerName().c_str());
-                StartSetupWatcher(tft, backbuffer, lgfx::color888(255, 176, 0), a.l0);
-                return;
-            }
-            DrawSetupQrScreen(tft, backbuffer, lgfx::color888(0, 255, 0),
-                              "SETUP", WiFiManagerName().c_str());
-            StartSetupWatcher(tft, backbuffer, lgfx::color888(0, 255, 0), "SETUP");
+            const setuptitle::Kind kind = setuptitle::Choose(saved, failReason);
+            const char* title = setuptitle::Text(kind, failReason);
+            const uint32_t colour = setuptitle::Amber(kind)
+                                        ? lgfx::color888(255, 176, 0)   // amber: something went wrong
+                                        : lgfx::color888(0, 255, 0);
+            DrawSetupQrScreen(tft, backbuffer, colour, title, WiFiManagerName().c_str());
+            StartSetupWatcher(tft, backbuffer, colour, title);
             }
         );
     }
