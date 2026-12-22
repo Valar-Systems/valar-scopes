@@ -71,6 +71,8 @@
 #include "RadarZoom.h" // swipe-to-zoom: the ladder, one step, the idle test (pure)
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
+#include "ConfigMigration.h" // ResolveToggle: the auto card's switch, read the same way as the config page reads it
+#include "AutoCard.h" // #427: the auto card's rule -- which contact, when it opens, when it closes (pure, host-tested)
 #include "PictureAge.h"   // the ghosts rule: never merge an older picture, never alert from an old one (pure)
 #include "StaleLook.h" // what old data looks like: the steady brightness and the stale banner's box (pure)
 #include "ChromeBox.h" // the clock's and the page dots' rects, and the radar's keep-out list (pure)
@@ -551,6 +553,17 @@ private:
     bool showOverhead = false;    // pulsing "LOOK UP" ring on the radar
     bool alertOverhead = false;   // also raise an ntfy alert
     double overheadKm = 3.0;      // how close to the centre counts as "overhead"
+
+    // THE AUTO CARD (#427): a contact passing inside overheadKm opens its own card, silently, and the card closes by
+    // itself. The rule is include/AutoCard.h; these are its inputs and its one piece of state. Its own switch
+    // (lookup-card, default ON through ResolveToggle), independent of the ring and the phone alert above.
+    bool autoCardEnabled = autocard::DEFAULT_ON;
+    bool autoCardOpen = false;             // the card now open was opened by the auto card (touched or not)
+    autocard::Open autoCard{0, false};     // when it opened, and whether the owner has touched it since
+    bool haveLastAutoCard = false;         // an auto card has closed since boot (the gap applies)
+    uint32_t lastAutoCardEndMs = 0;        // when it closed, stamped in ExitDetail whoever closed it
+    uint32_t lastAutoCardCheckMs = 0;      // the open check runs every AUTO_CARD_CHECK_MS, not every frame
+    String autoCardLoading;                // the contact whose photo is being loaded for its auto card, or ""
 
     // Spotting logbook ("lifelist"): persistent tally of unique types/airlines/
     // countries seen. Opt-in, because it forces an adsbdb lookup on every contact
@@ -1275,6 +1288,7 @@ private:
     // The banner's text, colour and box this frame -- the one computation DrawStaleIndicator paints and the badge
     // keep-out reads (include/StaleLook.h). False when nothing shows.
     bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;
+    bool StaleLineShows() const;   // StaleBanner's line, in any of its wordings; the auto card asks it too (#427)
     void DrawStaleIndicator(BandCanvas& backbuffer) const;   // painted last on the radar screen (Draw)
     // The NEEDS VERIFY remedy row under the banner: whether it is painted, its text and its place. One computation,
     // read by DrawStaleIndicator and the badge keep-out (fe's ruling F-a). Leaves the canvas at text size 1.
@@ -1424,6 +1438,11 @@ private:
     // in progressively without ever blocking the loop. Runs for the inspected
     // aircraft even when the radar's enrichment fields are disabled.
     void ProcessDetailLookups();
+    // ... the same steps for one tracked aircraft, whoever wants them: the open card, or the auto card before it opens.
+    void LoadDetails(const String& icao);
+    // Is this aircraft's photo decoded and in the photo sprite? The one test: the card draws its photo page by it, a tap
+    // turns the page by it, and the auto card opens by it.
+    bool PhotoHeld(const String& icao) const;
 
     // Queue type/operator/registration lookups for tracked aircraft via adsbdb.com,
     // one at a time and throttled, so enrichment never blocks the render loop.
@@ -1440,8 +1459,15 @@ private:
         return ClassifyWatchlist(tracked) != WatchClass::None;
     }
     bool IsOverhead(const TrackedAircraft& tracked) const; // within overheadKm of the centre
-    // The ghosts rule's alert gate (include/PictureAge.h, rules 2 and 3): may this contact raise "Look up!" (or an
-    // auto card)? Cloud only; OpenSky and a local receiver always may, as before.
+    // The ONE distance from the radar centre that the ring, the tone, the phone alert and the auto card all read
+    // (dead-reckoned position). IsOverhead is this <= overheadKm, so the four can never disagree about "overhead".
+    float CentreDistanceKm(const TrackedAircraft& tracked) const;
+    void UpdateAutoCard(unsigned long now);     // #427: close an open auto card, or open one (AutoCard.h decides)
+    void AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now); // silent: no claim, no count
+    autocard::Photo AutoCardPhoto(const String& icao, const TrackedAircraft& tracked) const; // may its card open with a photo?
+    // The ghosts rule's alert gate (include/PictureAge.h, rules 3 and 4): may this contact raise "Look up!" (or an
+    // auto card)? Cloud only; OpenSky and a local receiver always may, as before. (The auto card has two stricter rules
+    // of its own on top, per board: AutoCard.h, Gate::cloudSource and Gate::staleLine.)
     bool PictureFreshForAlert(const TrackedAircraft& tracked) const;
     // Score a freshly-enriched contact for "aircraft of the day" and adopt it if
     // it beats the day's current holder.
