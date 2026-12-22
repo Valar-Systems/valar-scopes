@@ -39,9 +39,9 @@ FAKE = [sys.executable, str(HERE / "fake_esptool.py")]
 SALT = "test-salt"
 NVS_OFF, NVS_SIZE = "0x9000", 0x15000
 TOKEN = "test-provision-token-not-a-real-one"
-BENCH = "0000000000A1"                 # a made-up bench serial, in the planted registry
-BENCH_COLON = "00:00:00:00:00:A1"
-BENCH_DASH = "00-00-00-00-00-a1"
+BENCH = "0200000000A1"                 # a made-up bench serial (locally administered), in the planted registry
+BENCH_COLON = "02:00:00:00:00:A1"
+BENCH_DASH = "02-00-00-00-00-a1"
 OTHER = "02000000FF01"                 # a made-up non-bench serial
 OTHER_MAC = "02:00:00:00:ff:01"
 GOLDEN = HERE.parent / "test" / "fixtures" / "provision_one_flasher_argv.golden.txt"
@@ -363,8 +363,8 @@ class Guard(unittest.TestCase):
                 self.assertEqual(st[0], "FAIL", st)
         self.assertEqual((self.esptool_calls(), self.minted), ([], []))
         # CONTROL: the same spellings of a serial NOT in the registry pass the guard
-        other = "0000000000D4"
-        for kind, s in [("port", "00:00:00:00:00:D4"), ("port", other), ("mac", "00:00:00:00:00:d4"), ("mac", "00-00-00-00-00-d4")]:
+        other = "0200000000D4"
+        for kind, s in [("port", "02:00:00:00:00:D4"), ("port", other), ("mac", "02:00:00:00:00:d4"), ("mac", "02-00-00-00-00-d4")]:
             with self.subTest(control=kind, spelling=s):
                 self.ports = {"COMN": OTHER, "COMS": s}
                 why = po.pd.bench_refusal("COMS" if kind == "port" else "COMN", OTHER_MAC if kind == "port" else s)
