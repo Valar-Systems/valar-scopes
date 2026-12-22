@@ -405,12 +405,19 @@ namespace WiFiManagerHelpers
         LGFX* tft = nullptr;
         LGFX_Sprite* fb = nullptr;
         uint32_t fg = 0;
-        const char* title = "";       // a string literal (SETUP, or joinfail advice)
+        const char* title = "";       // a string literal (SetupTitle.h: SETUP, CAN'T REACH WI-FI, or joinfail advice)
+        bool saved = false;           // what the AP callback knew: saved credentials...
+        uint8_t persistedReason = 0;  // ...and the failure persisted by an earlier boot
         volatile bool stop = false;
         TaskHandle_t task = nullptr;
         SemaphoreHandle_t done = nullptr;
     };
     inline SetupWatch& Watch() { static SetupWatch w; return w; }
+    // THE SAVE, MARKED (v21, the owner's fix 2 of 2026-12-22). Written by WiFiManager's pre-save callback on the loop task
+    // at the moment the setup page's form arrives (before the join is tried); read by the watcher. The reason sequence
+    // taken here is what makes "a failure AFTER this Save" a comparison rather than a guess (SetupTitle.h Current).
+    inline volatile bool& SaveSeenRef() { static volatile bool v = false; return v; }
+    inline volatile uint32_t& SeqAtSaveRef() { static volatile uint32_t v = 0; return v; }
     inline volatile uint32_t& AssocMs() { static volatile uint32_t v = 0; return v; }
     inline volatile uint32_t& ReqSinceAssoc() { static volatile uint32_t v = 0; return v; }
 
@@ -424,6 +431,30 @@ namespace WiFiManagerHelpers
         bool shownConnected = false;
         uint32_t zeroSince = 0;
         while (!w.stop) {
+            // A SAVE THAT FAILED SAYS WHY, AND THE PORTAL STAYS OPEN (the owner's fix 2). WiFiManager calls nothing on a
+            // failed join, so this poll is the only place that can see it: the first join-failure reason recorded after a
+            // Save replaces the title, on the QR screen, at once -- whether or not a phone is still connected, because the
+            // QR and the line are what the buyer needs next. The reason is persisted too, so a later reboot still says it
+            // (cleared by the next successful join, RecordJoinOutcome). The sequence is read before the reason: the event
+            // task writes it last, so a moved sequence comes with its reason; a torn read corrects itself next poll.
+            {
+                // Read in the reverse of the write order, into locals (argument order is unspecified): the Save marker
+                // writes the sequence then the flag, the event task the reason then the sequence.
+                const bool saveSeen = SaveSeenRef();
+                const uint32_t seqAtSave = SeqAtSaveRef();
+                const uint32_t seqNow = joinfail::ReasonSeq();
+                const uint8_t reason = joinfail::LastReason();
+                const setuptitle::Shown s = setuptitle::Current(w.saved, w.persistedReason, saveSeen, seqAtSave,
+                                                                seqNow, reason);
+                if (strcmp(s.title, w.title) != 0) {
+                    w.title = s.title;
+                    w.fg = s.amber ? lgfx::color888(255, 176, 0) : lgfx::color888(0, 255, 0);
+                    if (s.failedSinceSave) PersistJoinFailure(reason);
+                    DrawSetupQrScreen(*w.tft, *w.fb, w.fg, w.title, WiFiManagerName().c_str());
+                    Serial.printf("[setup] t=%lu screen -> QR titled \"%s\" (a join failed after a Save; reason %u)\n",
+                                  (unsigned long)millis(), w.title, (unsigned)reason);
+                }
+            }
             const int n = SetupStationCount();
             const uint32_t now = millis();
             if (n > 0) {
@@ -449,13 +480,16 @@ namespace WiFiManagerHelpers
         vTaskDelete(nullptr);
     }
 
-    inline void StartSetupWatcher(LGFX& tft, LGFX_Sprite& fb, uint32_t fg, const char* title)
+    inline void StartSetupWatcher(LGFX& tft, LGFX_Sprite& fb, uint32_t fg, const char* title,
+                                  bool saved, uint8_t persistedReason)
     {
         SetupWatch& w = Watch();
         if (w.task) return;                           // one watcher per portal
         w.tft = &tft; w.fb = &fb; w.fg = fg; w.title = title; w.stop = false;
+        w.saved = saved; w.persistedReason = persistedReason;
         if (!w.done) w.done = xSemaphoreCreateBinary();
-        if (xTaskCreatePinnedToCore(SetupWatchTask, "setupwatch", 4096, nullptr, 1, &w.task, 0) != pdPASS) {
+        // 6144, not 4096: the watcher now also writes NVS (PersistJoinFailure) on top of drawing the QR screen.
+        if (xTaskCreatePinnedToCore(SetupWatchTask, "setupwatch", 6144, nullptr, 1, &w.task, 0) != pdPASS) {
             w.task = nullptr;                          // the QR stays; only the feedback is lost
             Serial.println("[setup] watcher task NOT started -- QR only, no 'Phone connected'");
         }
@@ -782,6 +816,15 @@ namespace WiFiManagerHelpers
         // that the portal was used at all -- setup() has to restart afterwards, and
         // this is the only reliable way to know the portal actually ran. See
         // PortalProvisioned() for why the restart is not optional.
+        // MARK THE SAVE (the owner's fix 2). The pre-save callback runs when the setup page's form arrives, before the
+        // join is tried (WiFiManager.cpp:1872, then connect=true at :1899), so every reason recorded after this moment
+        // belongs to that attempt. The setup watcher turns the first one into the title. (The save callback below runs
+        // only after a SUCCESSFUL join, which is why it could never carry a failure.)
+        wm.setPreSaveConfigCallback([]() {
+            SeqAtSaveRef() = joinfail::ReasonSeq();
+            SaveSeenRef() = true;
+        });
+
         wm.setSaveConfigCallback([]() {
             Serial.println("[WiFi] Portal saved credentials, attempting to connect...");
             PortalProvisionedFlag() = true;
@@ -823,7 +866,7 @@ namespace WiFiManagerHelpers
                                         ? lgfx::color888(255, 176, 0)   // amber: something went wrong
                                         : lgfx::color888(0, 255, 0);
             DrawSetupQrScreen(tft, backbuffer, colour, title, WiFiManagerName().c_str());
-            StartSetupWatcher(tft, backbuffer, colour, title);
+            StartSetupWatcher(tft, backbuffer, colour, title, saved, failReason);
             }
         );
     }

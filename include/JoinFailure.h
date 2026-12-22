@@ -120,12 +120,16 @@ inline Advice AdviceFor(Cause c)
  */
 inline volatile uint8_t& LastReasonRef() { static volatile uint8_t r = 0; return r; }
 inline volatile bool&    HaveReasonRef() { static volatile bool h = false; return h; }
+/// Moves by one per recorded reason (v21, the owner's fix 2): the setup watcher compares it with the value taken at a
+/// Save to know a reason arrived AFTER that Save. Written last, so a reader that sees it move also sees the new reason.
+inline volatile uint32_t& ReasonSeqRef() { static volatile uint32_t s = 0; return s; }
 
 /// WiFi event task only.
 inline void RecordReason(uint8_t reason)
 {
     LastReasonRef() = reason;
     HaveReasonRef() = true;
+    ReasonSeqRef() = ReasonSeqRef() + 1;   // not ++: '++' on a volatile is deprecated (-Wvolatile)
 }
 
 /// Loop task only. Unknown when nothing was ever recorded -- which is itself a
@@ -137,5 +141,7 @@ inline Cause LastCause()
 }
 
 inline uint8_t LastReason() { return HaveReasonRef() ? LastReasonRef() : 0; }
+
+inline uint32_t ReasonSeq() { return ReasonSeqRef(); }
 
 } // namespace joinfail

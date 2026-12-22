@@ -49,4 +49,34 @@ inline const char* Text(Kind k, uint8_t persistedReason)
 /// Amber when something went wrong, green for first setup.
 inline bool Amber(Kind k) { return k != Kind::Setup; }
 
+/// What the setup screen shows NOW, while the portal is up (the owner's fix 2, 2026-12-22).
+///
+/// A password typed at the setup page that fails used to change nothing on the glass: WiFiManager keeps the portal open
+/// and calls nothing on a failed join (its save callback runs only after a successful one), so the buyer who mistyped saw
+/// "SETUP" and no reason. The setup watcher now asks this every poll. Once a Save has been made, the first join-failure
+/// reason recorded AFTER it replaces the title, and the portal stays open so they can retype at once.
+///
+/// "AFTER" is the whole rule. A reason recorded before the Save -- the boot join that put the unit here, a background
+/// retry of a saved network -- is what the title already says, and must never repaint it.
+struct Shown {
+    const char* title;     ///< a string literal (the setup watcher keeps the pointer)
+    bool amber;
+    bool failedSinceSave;  ///< the title is a failure that happened after a Save at the setup page
+};
+
+/// The reason sequence (joinfail::ReasonSeq) moves by one per recorded reason, so "a reason since the Save" is a
+/// different value from the one taken at the Save. Not "greater": the counter wraps, and any change is a new reason.
+inline bool FailedSinceSave(bool saveSeen, uint32_t seqAtSave, uint32_t seqNow)
+{
+    return saveSeen && seqNow != seqAtSave;
+}
+
+inline Shown Current(bool saved, uint8_t persistedReason, bool saveSeen, uint32_t seqAtSave, uint32_t seqNow,
+                     uint8_t lastReason)
+{
+    if (FailedSinceSave(saveSeen, seqAtSave, seqNow)) return { Text(Kind::LastFailure, lastReason), true, true };
+    const Kind k = Choose(saved, persistedReason);
+    return { Text(k, persistedReason), Amber(k), false };
+}
+
 }  // namespace setuptitle

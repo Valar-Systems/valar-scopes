@@ -176,6 +176,60 @@ int main(int argc, char** argv)
         check(setuptitle::CANT_REACH[0] != '\0', "CONTROL: the can't-reach line is not empty");
     }
 
+    // ---- the title while the portal is up (SetupTitle.h Current; the owner's fix 2, 2026-12-22) ----
+    // A password typed at the setup page that fails used to change nothing on the screen: WiFiManager
+    // keeps the portal open and calls nothing on a failed join. Now the first join-failure reason
+    // recorded AFTER a Save replaces the title; a reason from before the Save never does.
+    {
+        using setuptitle::Current;
+        const uint8_t pw = joinfail::R_4WAY_HANDSHAKE_TIMEOUT;   // 15: what a wrong WPA2 password produces
+        const uint8_t gone = joinfail::R_NO_AP_FOUND;            // 201
+        const uint8_t weak = joinfail::R_HANDSHAKE_TIMEOUT;      // 204
+        auto is = [](const setuptitle::Shown& s, const char* t, bool amber, bool failed) {
+            return std::string(s.title) == t && s.amber == amber && s.failedSinceSave == failed;
+        };
+        check(is(Current(true, 0, false, 3, 4, gone), setuptitle::CANT_REACH, true, false),
+              "W1 saved Wi-Fi, a background reason with no Save: CAN'T REACH WI-FI stays");
+        check(is(Current(false, 0, false, 0, 1, pw), "SETUP", false, false),
+              "W2 first setup, a reason with no Save: SETUP stays");
+        check(is(Current(false, 0, true, 5, 5, pw), "SETUP", false, false),
+              "W3 a Save, and the last reason came BEFORE it: SETUP stays");
+        check(is(Current(false, 0, true, 5, 6, pw), "WRONG PASSWORD", true, true),
+              "W4 first setup, Save, then reason 15: WRONG PASSWORD, amber");
+        check(is(Current(false, 0, true, 5, 6, gone), "NETWORK NOT FOUND", true, true),
+              "W5 Save, then reason 201: NETWORK NOT FOUND");
+        check(is(Current(false, 0, true, 5, 6, weak), "WEAK SIGNAL", true, true),
+              "W6 Save, then reason 204: WEAK SIGNAL");
+        check(is(Current(true, 0, true, 5, 9, pw), "WRONG PASSWORD", true, true),
+              "W7 saved Wi-Fi, Save, then 15: WRONG PASSWORD replaces CAN'T REACH WI-FI");
+        check(is(Current(false, 0, true, 0xFFFFFFFFu, 0, pw), "WRONG PASSWORD", true, true),
+              "W8 the sequence wrapping past 0 still counts as a new reason");
+        check(is(Current(false, 0, false, 0, 0, 0), "SETUP", false, false),
+              "W9 CONTROL: nothing happened -> SETUP, green");
+        const uint32_t s0 = joinfail::ReasonSeq();
+        joinfail::RecordReason(pw);
+        check(joinfail::ReasonSeq() == s0 + 1 && joinfail::LastReason() == pw,
+              "W10 every recorded reason moves the sequence by exactly one");
+        // The wiring, read from the firmware: the Save is marked, and the watcher asks Current(). Comments are
+        // stripped first, so a call that has been commented out does not count.
+        const std::string raw = slurp(root + "/include/WiFiManagerHelpers.h");
+        std::string wmh;
+        for (size_t i = 0; i < raw.size();) {
+            if (raw.compare(i, 2, "/*") == 0) { const size_t e = raw.find("*/", i + 2); i = e == std::string::npos ? raw.size() : e + 2; }
+            else if (raw.compare(i, 2, "//") == 0) { const size_t e = raw.find('\n', i); i = e == std::string::npos ? raw.size() : e; }
+            else wmh += raw[i++];
+        }
+        auto count = [&](const std::string& needle) {
+            int c = 0;
+            for (size_t at = wmh.find(needle); at != std::string::npos; at = wmh.find(needle, at + 1)) ++c;
+            return c;
+        };
+        check(!wmh.empty() && count("wm.setPreSaveConfigCallback(") == 1 && count("setuptitle::Current(") == 1,
+              "W11 the wiring: the Save is marked once and the setup watcher asks setuptitle::Current once (" +
+                  std::to_string(count("wm.setPreSaveConfigCallback(")) + ", " +
+                  std::to_string(count("setuptitle::Current(")) + ")");
+    }
+
     // ---- inputs from the other side ---------------------------------------------
     std::vector<std::string> products;
     {
