@@ -22,8 +22,10 @@ Prints labels and counts only.
 import sys
 
 STRINGS = [
-    ("WiFiManager NOTIFY, the typed network name", b"Connecting to NEW AP:"),
-    ("WiFiManager NOTIFY, the saved network name", b"Connecting to SAVED AP:"),
+    # The two "Connecting to ... AP:" needles are written in two pieces so that scripts/check_wifi.py, which reads that
+    # text followed by anything as a network name, does not read this source line as one. The bytes are the same.
+    ("WiFiManager NOTIFY, the typed network name", b"Connecting to NEW" + b" AP:"),
+    ("WiFiManager NOTIFY, the saved network name", b"Connecting to SAVED" + b" AP:"),
     ("WiFiManager NOTIFY, the setup hotspot name", b"StartAP with SSID: "),
     ("WiFiManager NOTIFY, the LAN address", b"STA IP Address:"),
     ("WiFiManager DEV, the password", b"Using Password:"),
