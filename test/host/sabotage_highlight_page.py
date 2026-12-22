@@ -40,7 +40,7 @@ AIRLINES = os.path.join("include", "HighlightAirlines.h")
 TEST = os.path.join("test", "host", "test_highlight_page.cpp")
 PAGE = os.path.join("src", "ConfigurationWebServer.cpp")
 SOURCES = (MATCH, COLORS, AIRLINES, TEST, PAGE)
-TEST_COUNT = 32
+TEST_COUNT = 33
 
 # (label, file, old, new, the checks that must go red)
 PLANTS = [
@@ -89,6 +89,10 @@ PLANTS = [
      '                    <label class="check"><input name="hl-color" type="radio" value="0" %HLC_0%><span style="background:%HLS_0%"></span></label>\n'
      "                </fieldset>\n                %WXSECTION%\n",
      {"P1", "P2"}),
+    ("P11 the four-color reply back on a refused hl-color", PAGE,
+     '                          "Saved the other settings, but the color choice was NOT SAVED: this firmware has one color, teal.");\n',
+     '                          "Saved the other settings, but the color choice was NOT SAVED: it must be one of the four "\n                          "colors.");\n',
+     {"P3"}),
 ]
 
 

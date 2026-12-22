@@ -10,9 +10,11 @@
 //   A  the 48 airlines: ONE table read by the page's markup and by the code (HighlightAirlines.h)
 //   P  the page offers NO color choice (the owner, 22 Dec: "Take the color choice off the settings page for now"): in
 //      the page source given as argv[1], name="hl-color" and the %HLC_/%HLS_ placeholders occur 0 times. P0 is their
-//      control: the same read finds the list's own field, name="hl-custom", or a P1/P2 pass means nothing
+//      control: the same read finds the list's own field, name="hl-custom", or a P1/P2 pass means nothing. P3: the
+//      /save reply for a refused hl-color names the one color (5c's review, 22 Dec): its text occurs once, and the
+//      four-color reply ("one of the four") 0 times
 // Usage: test_highlight_page <src/ConfigurationWebServer.cpp>. No argument or an unreadable file: exit 2 (the RIG).
-// Last line "32 checks, <f> failures"; a failure prints "  FAIL <id> ...". Exit 1 on any failure.
+// Last line "33 checks, <f> failures"; a failure prints "  FAIL <id> ...". Exit 1 on any failure.
 #include <stdio.h>
 #include <string.h>
 
@@ -183,6 +185,11 @@ int main(int argc, char** argv) {
     check(radios == 0, "P1", "name=\"hl-color\" in the page source: " + Num(radios));
     const int hlc = Count(page, "%HLC_"), hls = Count(page, "%HLS_");
     check(hlc == 0 && hls == 0, "P2", "\"%HLC_\" in the page source: " + Num(hlc) + ", \"%HLS_\": " + Num(hls));
+    const int reply = Count(page, "Saved the other settings, but the color choice was NOT SAVED: this firmware has one "
+                                  "color, teal.");
+    const int four = Count(page, "one of the four");
+    check(reply == 1 && four == 0, "P3", "the one-color reply in the page source: " + Num(reply) +
+                                         ", the four-color reply: " + Num(four));
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

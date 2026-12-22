@@ -4380,8 +4380,7 @@ void ConfigurationWebServer::Initialise() {
         }
         if (hlBadColor) {
             request->send(200, "text/plain",
-                          "Saved the other settings, but the color choice was NOT SAVED: it must be one of the four "
-                          "colors.");
+                          "Saved the other settings, but the color choice was NOT SAVED: this firmware has one color, teal.");
             return;
         }
 #endif
