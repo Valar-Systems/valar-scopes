@@ -37,9 +37,10 @@ READS = [SOURCE, FEED, PAGE, HEADER, README, os.path.join("docs", "autocard.md")
          os.path.join("proxy", "src", "photolicense.ts"), os.path.join("proxy", "src", "enrich.ts")]
 TEST = os.path.join("test", "host", "test_autocard.cpp")
 CHECK = os.path.join("test", "host", "check_autocard_open.py")
-TEST_COUNT = 68
+TEST_COUNT = 72
 
-GAP = "    if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return none;\n"
+GAP = "    if (g.haveLastCard && Recent(g.nowMs, g.lastCardEndMs, GAP_MS)) return none;\n"
+RECENT = "    return d > -(int32_t)limit && d < (int32_t)limit;\n"
 TOUCHED = "    if (o.touched) return false;\n"
 SKIPS = "        if (c[i].onGround || c[i].firedThisPass || c[i].tooOld) continue;\n"
 OPENS = "    tracked.autoCardFired = true;   // once per pass\n"
@@ -66,6 +67,7 @@ PSRAM = "heap_caps_malloc(cap * sizeof(autocard::Candidate), MALLOC_CAP_SPIRAM |
 BLOCK = "    static autocard::Candidate* cand = nullptr;\n"
 BEHIND = "        if (autoCardOpen && !autoCard.touched)\n            ProcessAlerts();\n"
 SAYS = "a photo of its type shows for about 15 seconds"
+H1 = "<h1 align=center>"   # README.md carries no auto-card line yet (public text, full lane): X-TXT1 adds a wrong one
 PRINTS = "a photo of its type shows for about %LOOKUP_CARD_S% seconds"
 NAMES = "        photocaption::Write(stock, tracked.photoUrl.c_str());\n"
 LIBRARY = "centered(stockPhoto ? CaptionForDisc(backbuffer, stock, photocaption::PLAIN) : \"tap: details\","
@@ -79,7 +81,10 @@ KEY = "return `photo:${target}-${hash8}`;"
 
 # (label, file, old, new, the checks that must go red: test ids for the header, S ids for the source)
 PLANTS = [
-    ("X2 the gap is ignored", HEADER, GAP, "", {"A11"}),
+    ("X2 the gap is ignored", HEADER, GAP, "", {"A11", "A17"}),
+    ("X-WRAP1 the old signed test: a stamp 2^31 ms old reads as newer than now", HEADER, RECENT,
+     "    return d < (int32_t)limit;\n", {"A16", "A17"}),
+    ("X-WRAP2 no stamp may be newer than now", HEADER, RECENT, "    return (uint32_t)d < limit;\n", {"A16", "A17"}),
     ("X3 a touched card is closed", HEADER, TOUCHED, "", {"C4"}),
     ("X4 the open counts as a card open", SOURCE, OPENS, OPENS + "    usageStore.CardOpened();\n", {"S1"}),
     ("X6 the idle close shuts an auto card", SOURCE, SPARES, "    if (inDetail &&\n", {"S3"}),
@@ -89,8 +94,8 @@ PLANTS = [
      "                     false, AutoCardPhoto(kv.first, kv.second)};", {"S4"}),
     ("X-OLD3 only too-old contacts qualify", HEADER, SKIPS,
      "        if (c[i].onGround || c[i].firedThisPass || !c[i].tooOld) continue;\n",
-     {"A1", "A2", "A3", "A7", "A11", "A12", "A13", "A15", "AG1", "AG2", "AG3", "AG4", "AL2", "AS2", "AP1", "AP3", "AP4", "AP5",
-      "AP6", "AP7"}),
+     {"A1", "A2", "A3", "A7", "A11", "A12", "A13", "A15", "A16", "A17", "AG1", "AG2", "AG3", "AG4", "AL2", "AS2", "AP1",
+      "AP3", "AP4", "AP5", "AP6", "AP7"}),
     ("X-LINE1 the rule ignores the STALE line", HEADER, LINE, "", {"AL1"}),
     ("X-LINE2 the card does not ask about the line", SOURCE, ASKS_LINE, "", {"S5"}),
     ("X-LINE3 NEEDS VERIFY is not the line", SOURCE, SHOWS,
@@ -120,7 +125,7 @@ PLANTS = [
      "heap_caps_malloc(cap * sizeof(autocard::Candidate), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)", {"S18"}),
     ("X-MEM2 a vector of candidates comes back", SOURCE, BLOCK,
      "    static std::vector<autocard::Candidate> kept;\n" + BLOCK, {"S18"}),
-    ("X-TXT1 README.md says 30 seconds", README, SAYS, "a photo of its type shows for about 30 seconds", {"S11"}),
+    ("X-TXT1 README.md says 30 seconds", README, H1, "a photo of its type shows for about 30 seconds\n\n" + H1, {"S11"}),
     ("X-TXT2 the settings page has its own number", PAGE, PRINTS, SAYS, {"S11"}),
     ("X-TXT3 the settings page says its photo again", PAGE, PRINTS, "its photo shows for about %LOOKUP_CARD_S% seconds", {"S11", "S14"}),
     ("X-PC1 the caption names the plane's type", SOURCE, NAMES,

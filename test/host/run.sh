@@ -162,7 +162,7 @@ if ! "$CXX" $FLAGS $INCLUDES \
 fi
 "$OUT/test_autocard.exe"
 rc=$?
-if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
   exit 2
 elif [ "$rc" -ne 0 ]; then

@@ -83,6 +83,18 @@ struct Gate {
 inline int32_t Since(uint32_t now, uint32_t then) { return (int32_t)(now - then); }
 
 /**
+ * Whether a stamp is recent: less than limit ago, or a little NEWER than now (the touch and card-end stamps are millis()
+ * taken later in the same loop than the caller's now, which is why Since is signed). Past 2^31 ms (24.86 days) Since turns
+ * negative; read as "newer than now", that vetoed every auto card on a board left untouched that long, until the next touch
+ * (5c's review of #943). So only a newer stamp under the limit counts.
+ */
+inline bool Recent(uint32_t now, uint32_t then, uint32_t limit)
+{
+    const int32_t d = Since(now, then);
+    return d > -(int32_t)limit && d < (int32_t)limit;
+}
+
+/**
  * The contact to show. Closest first among the contacts that qualify: airborne, within overheadKm (<=, as IsOverhead), not
  * already shown this pass, one "Look up!" may fire for now, and not without a photo. loading is the contact whose photo was
  * being loaded at the last check, or -1: it is kept while it still qualifies, so that two planes crossing over cannot keep
@@ -95,8 +107,8 @@ inline Choice Pick(const Gate& g, const Candidate* c, int n, float overheadKm, i
     if (g.cardOpen || g.menuOpen || g.followOnScreen) return none;
     if (!g.cloudSource) return none;
     if (g.staleLine) return none;
-    if (Since(g.nowMs, g.lastTouchMs) < (int32_t)TOUCH_QUIET_MS) return none;
-    if (g.haveLastCard && Since(g.nowMs, g.lastCardEndMs) < (int32_t)GAP_MS) return none;
+    if (Recent(g.nowMs, g.lastTouchMs, TOUCH_QUIET_MS)) return none;
+    if (g.haveLastCard && Recent(g.nowMs, g.lastCardEndMs, GAP_MS)) return none;
     int best = -1;
     for (int i = 0; i < n; ++i) {
         if (c[i].onGround || c[i].firedThisPass || c[i].tooOld) continue;

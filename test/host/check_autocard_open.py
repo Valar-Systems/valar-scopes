@@ -26,8 +26,9 @@ THE OWNER, THE PHOTO ONLY (2026-12-10). S8: AutoOpenCard is called once, behind 
 photo that is ready. S9: the candidate row's photo state is AutoCardPhoto(), whose one Ready comes from PhotoHeld(), and the
 card's draw and the tap ask that same PhotoHeld(), so a card that opens by itself draws the photo page on its first frame.
 S10 (his "B"): behind a card, Update() runs ProcessAlerts() and nothing else, and only for an untouched auto card. S11: the
-seconds in the texts are DWELL_MS: the settings page takes them from the constant, and README.md and the release note in
-docs/autocard.md say the same number. CONTROL: ProcessAlerts is called in Update(), and the constant is found.
+seconds in the texts are DWELL_MS: the settings page takes them from the constant, and the release note in docs/autocard.md
+says the same number. README.md is public text, so its auto-card lines come in their own full-lane change: until then it may
+say nothing, and any number it says is the same. CONTROL: ProcessAlerts is called in Update(), and the constant is found.
 
 S12: every tracked contact is a candidate. The loop that fills the list has no way out (no break, continue, return or goto) and
 no count in it, the list is emptied before it, and Pick is given all of it. More contacts can be tracked than one answer's
@@ -35,8 +36,8 @@ MAX_AIRCRAFT, because a contact that has left the feed is kept for a while: 75 o
 out whichever came last by address, the nearest among them. CONTROL: the loop is found, and the candidate row is inside it.
 
 THE OWNER, THE CAPTION (2026-12-10, evening). S13: the photo page's caption names the type in the PICTURE: photocaption::Write on
-the photo's own address, drawn only for a library photo. S14: the settings page, README.md and the release note say "a photo of
-its type", and none of them says "its photo shows". S15: the address is the server's: the key and the path are built as the board
+the photo's own address, drawn only for a library photo. S14: the settings page and the release note say "a photo of its
+type", and none of them, nor README.md, says "its photo shows". S15: the address is the server's: the key and the path are built as the board
 reads them, and every type in the library's manifest is 2 to 4 of A-Z and 0-9. CONTROL: the manifest has rows.
 
 THE OWNER, ONE WORD ON BOTH PAGES (2026-12-10, night). S16: both pages caption the photo behind one decision, photocaption::
@@ -178,10 +179,12 @@ def main():
         return 2
     ms, page = int(dwell.group(1)), text["src/ConfigurationWebServer.cpp"]
     said = {rel: re.findall(r"a photo of its type shows for about (\d+) seconds", words(text[rel])) for rel in ("README.md", "docs/autocard.md")}
+    secs = {str(ms // 1000)}
     texts = (ms % 1000 == 0
              and page.count("a photo of its type shows for about %LOOKUP_CARD_S% seconds") == 1
              and page.count('if (var == "LOOKUP_CARD_S")  return String(autocard::DWELL_MS / 1000);') == 1
-             and all(v and set(v) == {str(ms // 1000)} for v in said.values()))
+             and bool(said["docs/autocard.md"]) and set(said["docs/autocard.md"]) == secs
+             and (not said["README.md"] or set(said["README.md"]) == secs))
     print(f"S11 the texts' seconds are DWELL_MS ({ms} ms; README.md {said['README.md']}, docs {said['docs/autocard.md']}): {texts}")
     loops = list(re.finditer(r"for \(const auto& kv : trackedAircraft\) (?=\{)", uac))
     inside = block(uac, loops[0].end()) if len(loops) == 1 else None

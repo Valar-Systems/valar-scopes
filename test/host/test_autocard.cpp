@@ -86,6 +86,18 @@ int main()
       for (int i = 0; i < 75; ++i) c[i] = {2.0f + 0.01f * (float)i, false, false, false, R};
       c[74].distKm = 1.0f;
       ck(Pick(Open_(), c, 75, OH, NONE).index == 74, "A15 75 contacts, the nearest listed last: it is chosen"); }
+    // A board left untouched past 2^31 ms (24.86 days): the signed difference turns negative, which once read as a stamp
+    // newer than now and vetoed every card until the next touch. A stamp a few ms newer than now is real (it is taken later
+    // in the same loop) and must still block: the controls.
+    { Gate g = Open_(); g.lastTouchMs = 0; g.nowMs = 0x80000000u + 1000u;
+      ck(Pick(g, ONE, 1, OH, NONE).index == 0,  "A16 untouched for 2^31 ms + 1 s: allowed");
+      g.lastTouchMs = g.nowMs + 5;
+      ck(Pick(g, ONE, 1, OH, NONE).index == -1, "A16 CONTROL: a touch stamped 5 ms after now still blocks"); }
+    { Gate g = Open_(); g.nowMs = 0x80000000u + 1000u; g.lastTouchMs = g.nowMs - TOUCH_QUIET_MS;
+      g.haveLastCard = true; g.lastCardEndMs = 0;
+      ck(Pick(g, ONE, 1, OH, NONE).index == 0,  "A17 no auto card for 2^31 ms + 1 s: the gap allows");
+      g.lastCardEndMs = g.nowMs + 5;
+      ck(Pick(g, ONE, 1, OH, NONE).index == -1, "A17 CONTROL: a card end stamped 5 ms after now still blocks"); }
 
     // THE OWNER'S RULE (2026-12-08): the card opens only when "Look up!" could fire. tooOld is that answer, per contact:
     // a picture over 60 s old when it arrived, or a board past 75 s without data (include/PictureAge.h).
