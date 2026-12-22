@@ -250,9 +250,9 @@ class Guard(unittest.TestCase):
         self.assertEqual((self.built, self.urlopens, self.writes()), ([], [], []))
 
     # ---- P6, P6b, P6c, P7: the batch ---------------------------------------------------
-    def test_P6_discovery_drops_a_bench_port_and_says_so_once(self):
-        listing = json.dumps([{"port": p, "hwid": "USB VID:PID=303A:1001"} for p in ("COMA", "COMB", "COMN")])
-        self.ports = {"COMA": "02000000FF02", "COMB": BENCH, "COMN": OTHER}
+    def polls(self, busy, n, between=None):
+        """n passes of the batch's poll() against a planted `pio device list`."""
+        listing = json.dumps([{"port": p, "hwid": "USB VID:PID=303A:1001"} for p in sorted(self.ports)])
 
         class Sub:
             @staticmethod
@@ -261,16 +261,39 @@ class Guard(unittest.TestCase):
         saved = batch.subprocess
         batch.subprocess = Sub
         batch._excluded = set()
-        buf = io.StringIO()
+        buf, seen = io.StringIO(), []
         try:
             with contextlib.redirect_stdout(buf):
-                seen = [batch.list_esp_ports() for _ in range(5)]
+                for i in range(n):
+                    if between:
+                        between(i)
+                    seen.append(batch.poll(busy))
         finally:
             batch.subprocess = saved
         self.out.append(buf.getvalue())
-        self.assertEqual(seen, [["COMA", "COMN"]] * 5)
-        self.assertEqual(len([l for l in buf.getvalue().splitlines() if "excluded" in l]), 1)
-        self.assertRegex(buf.getvalue(), r"\[COMB\] excluded: COMB is a bench board")
+        return seen, buf.getvalue()
+
+    def test_P6_discovery_never_submits_a_bench_port_and_says_so_once(self):
+        self.ports = {"COMA": "02000000FF02", "COMB": BENCH, "COMN": OTHER}
+        busy = set()
+        seen, out = self.polls(busy, 5)
+        self.assertEqual(seen, [["COMA", "COMN"], [], [], [], []])
+        self.assertEqual(busy, {"COMA", "COMN"})
+        self.assertEqual(len([l for l in out.splitlines() if "excluded" in l]), 1)
+        self.assertRegex(out, r"\[COMB\] excluded: COMB is a bench board")
+
+    def test_P6d_a_port_in_flight_stays_busy_through_a_poll_where_the_registry_is_unreadable(self):
+        self.ports = {"COMN": OTHER}
+        busy = {"COMN"}                              # submitted on an earlier poll, still in flight
+
+        def between(i):
+            if i == 1:
+                self.reg.unlink()                    # the registry is unreadable for this one poll
+            if i == 2:
+                self.plant_registry(f"planted-bench={BENCH}\n")
+        seen, out = self.polls(busy, 4, between)
+        self.assertEqual(seen, [[], [], [], []], "the board in flight was submitted to a second worker")
+        self.assertEqual(busy, {"COMN"})
 
     def test_P6b_bench_mac_from_read_mac_is_refused_before_the_batch_write(self):
         os.environ["FAKE_MAC"] = BENCH_COLON.lower()
@@ -280,7 +303,11 @@ class Guard(unittest.TestCase):
         self.assertEqual((self.writes(), spy, self.minted), ([], [], []))
 
     def test_P6c_a_port_that_turned_bench_after_discovery_is_refused_before_read_mac(self):
-        self.ports["COMX"] = BENCH                   # was non-bench at discovery; bench by the worker's turn
+        self.ports["COMX"] = OTHER
+        batch._excluded = set()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(batch.bench_filter(["COMX"]), ["COMX"])     # non-bench at discovery
+        self.ports["COMX"] = BENCH                   # bench by the worker's turn (a reused COM number)
         (port, status, detail), spy = self.batch_worker("COMX")
         self.assertEqual(status, "FAIL")
         self.assertRegex(detail, r"COMX is a bench board.*by its USB serial")

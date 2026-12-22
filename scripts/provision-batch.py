@@ -125,7 +125,7 @@ def list_esp_ports() -> list[str]:
         import json
         out = subprocess.run([pd.pio_exe(), "device", "list", "--json-output"],
                              capture_output=True, text=True, timeout=60).stdout
-        return bench_filter(sorted(d["port"] for d in json.loads(out) if "303A" in (d.get("hwid") or "").upper()))
+        return sorted(d["port"] for d in json.loads(out) if "303A" in (d.get("hwid") or "").upper())
     except Exception as e:
         if not _discovery_complained:
             _discovery_complained = True
@@ -154,6 +154,19 @@ def bench_filter(ports: list[str]) -> list[str]:
         say(f"  [{p}] excluded: {refused[p]}")
     _excluded |= set(refused)
     return keep
+
+
+def poll(busy: set[str]) -> list[str]:
+    """One pass of the watch loop's discovery: the ports to submit now. `busy` follows the
+    UNFILTERED port list, so a port in flight stays busy even in a poll where the guard
+    refuses it (an unreadable registry refuses every port); only the ports to submit go
+    through bench_filter. Otherwise a refused poll would drop a board in flight from busy,
+    and the next poll would hand it to a second worker, whose read_mac resets it mid-write."""
+    ports = set(list_esp_ports())
+    busy &= ports
+    new = bench_filter(sorted(ports - busy))
+    busy |= set(new)
+    return new
 
 
 def already_done(log_path: Path) -> set[str]:
@@ -318,12 +331,11 @@ def main() -> None:
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             futures = {}
             while True:
-                ports = set(list_esp_ports())
                 # A vanished port frees its slot: COM numbers are recycled, so the
                 # next board to appear there must be read fresh, not assumed done.
-                busy &= ports
-                for port in sorted(ports - busy):
-                    busy.add(port)
+                # Bench boards are never submitted (poll -> bench_filter).
+                new = poll(busy)
+                for port in new:
                     futures[pool.submit(provision_one, port, cfg, state)] = port
 
                 for fut in [f for f in futures if f.done()]:
@@ -340,7 +352,7 @@ def main() -> None:
                 if cfg.count and newly >= cfg.count:
                     say(f"\n  reached --count {cfg.count}")
                     break
-                if args.once and not futures and not (ports - busy):
+                if args.once and not futures and not new:
                     break
                 time.sleep(2)
     except KeyboardInterrupt:
