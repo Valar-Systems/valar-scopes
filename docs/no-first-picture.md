@@ -115,7 +115,11 @@ Set My own ADS-B receiver to an address where nothing answers, then restart. Not
 
 - **V1, main:** 3 minutes after the restart the sweep still turns and no line shows.
 - **V2, the fix:** NO DATA in red, and no sweep, 75 to 80 s after the first request. The FEED row on the Stats screen is amber.
-- **V3, the fix:** the source put back to Blipscope Cloud: the line goes and the planes come at the first picture.
+- **V3, the fix:** a receiver starts answering at that same address, with an empty list, and no setting is touched. Before it starts the
+  line is still up (the control). Within 10 s of its first answer the line is gone and the sweep turns. When its list then holds
+  three made-up planes, they are on the radar within 10 s.
+  (Amended before any run, from review: V3 first put the source back to Blipscope Cloud. That is a settings save, and a save clears the
+  line by itself while nothing has been merged, so the row could not fail.)
 - **V4, the fix, on a board that has no key** (Blipscope Cloud, a location saved): NEEDS VERIFY with the address row, 75 to 80 s after
   the first picture request, and never NO DATA before it. The key cannot be taken off through the settings page, so this needs a
   board that never had one.
