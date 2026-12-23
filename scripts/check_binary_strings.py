@@ -24,15 +24,17 @@ BINARY_EXT -- images, firmware heads, packages, fonts, archives. Their bytes are
     extension under the same rules, reported as <container>!<member>. Inflation is capped per file; a member that is
     itself a container is not opened; a container that cannot be opened (7z, encrypted, corrupt, past the cap, nested)
     fails as `container` until it is reviewed;
-  - fonts and PDFs are not read: each is settled by its exact hash in the allowlist (a PDF after a recorded text read),
-    so a new or changed one fails until it is reviewed.
+  - PDFs: their text (scripts/pdf_text.py), under the same patterns, plus a device id's shape (check_device_ids.py's).
+    One that cannot be read fails as `pdf-unread`. Names and MACs in a PDF are check_macs.py's. Words in a picture are not
+    seen, so a PDF is also settled by its exact hash in the allowlist: a new or changed one fails until it is reviewed;
+  - fonts are not read: each is settled by its hash, in the same way.
 
 THE POPULATION AND THE PATTERNS ARE check_wifi.py's, IMPORTED: what it excuses (check_wifi.excused, the one definition)
 is exactly what this reads.
 
     python3 scripts/check_binary_strings.py [--root DIR] [--allow FILE]   exit 0 clean; 1 a finding, a stale or idle
                                                                            allowance; 2 rig or BLIND
-    python3 scripts/check_binary_strings.py --selftest [--root DIR]       39 rows, each plant in a copy of a real tracked
+    python3 scripts/check_binary_strings.py --selftest [--root DIR]       42 rows, each plant in a copy of a real tracked
                                                                            file; each must see exactly its file and kind
     python3 scripts/check_binary_strings.py --sabotage                    each sabotage, planted into a copy of this
                                                                            script, must turn exactly its rows red
@@ -61,7 +63,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ALLOW = os.path.join(HERE, "binary-allow.txt")
 sys.path.insert(0, HERE)
+import check_device_ids as ids  # noqa: E402
 import check_wifi as cw  # noqa: E402  the population and the patterns: imported, never restated
+import pdf_text  # noqa: E402
 
 ASCII = re.compile(rb"[\x20-\x7e]{6,}")
 UTF16 = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
@@ -79,7 +83,7 @@ CONTAINER_EXT = {"zip", "3mf", "gz", "tgz", "tar", "xz", "7z"}
 PHOTO = {"jpg", "jpeg", "png", "webp"}
 CAP = 64 * 1024 * 1024                          # inflated bytes per container (Q82 c1)
 KINDS = ("name", "bssid", "lan", "path", "exif-gps", "exif-unread", "xmp-location", "wifi-store", "font", "pdf",
-         "container")
+         "pdf-unread", "device-id", "container")
 HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis"}
 HASH_SETTLED = {"font": FONT_EXT, "pdf": PDF_EXT}
 
@@ -391,12 +395,29 @@ def kinds_of_bytes(ext, raw):
     return found
 
 
+def kinds_of_pdf(raw):
+    """The kinds of finding in a PDF's text."""
+    try:
+        text = pdf_text.lines(raw)
+    except pdf_text.Unread:
+        return {"pdf-unread"}
+    allow = ids.allowed(os.path.join(HERE, "device-id-allowlist.txt"))
+    found = set()
+    for line in text:
+        found.update(cw.line_findings(line)[0])
+        if USERPATH.search(line):
+            found.add("path")
+        if any(m not in allow for m in ids.ID.findall(line.encode("utf-8", "replace"))):
+            found.add("device-id")
+    return found
+
+
 def kinds_in(ext, raw, cap):
     """([(where, kind)], members read): where is "" for the file itself, "!<member>" inside a container."""
     if ext in FONT_EXT:
         return [("", "font")], 0
     if ext in PDF_EXT:
-        return [("", "pdf")], 0
+        return [("", "pdf")] + sorted(("", k) for k in kinds_of_pdf(raw)), 0
     if ext in CONTAINER_EXT:
         try:
             ms = members(ext, raw, cap)
@@ -475,7 +496,7 @@ def judge(root, files, allow, cap=CAP):
 
 def report(v):
     c = v["counts"]
-    print("binary strings: %d excused by check_wifi.py (%s); %d font(s) and %d pdf settled by hash, %d container(s) read "
+    print("binary strings: %d excused by check_wifi.py (%s); %d font(s) settled by hash, %d pdf read and settled by hash, %d container(s) read "
           "(%d members), %d scanned; findings %d, allowed %d, stale %d, idle %d"
           % (v["excused"], ", ".join("%s %d" % kv for kv in sorted(v["by_ext"].items())), c["fonts"], c["pdfs"],
              c["containers"], c["members"], v["excused"] - c["fonts"] - c["pdfs"] - c["containers"],
@@ -666,6 +687,16 @@ def selftest(root):
          {png: _xmp(pngr, b"<rdf:Description><dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">near the "
                           b"LocationShown spot</rdf:li></rdf:Alt></dc:description></rdf:Description>")}, [],
          base_allow, CAP, [(png, "xmp-location")]),
+        # (p) a PDF's text (2026-12-23). The page is compressed, so none of this is in the file's own bytes.
+        (40, "(p) a PDF with a name, a LAN address and an id",
+         {"plant/a.pdf": pdf_text.made_up([name.decode(), strings["lan"].decode(), "id " + "0f1e" * 4])}, ["plant/a.pdf"],
+         base_allow, CAP, [("plant/a.pdf", k) for k in ("device-id", "lan", "name", "pdf")]),
+        (41, "(p) an encrypted PDF",
+         {"plant/a.pdf": pdf_text.made_up(["nothing to see"], "encrypted")}, ["plant/a.pdf"], base_allow, CAP,
+         [("plant/a.pdf", "pdf"), ("plant/a.pdf", "pdf-unread")]),
+        (42, "(p) control: a clean PDF still needs its hash",
+         {"plant/a.pdf": pdf_text.made_up(["id " + "0" * 16, "nothing to see"], "letters")}, ["plant/a.pdf"], base_allow,
+         CAP, [("plant/a.pdf", "pdf")]),
     ]
 
     ok = True
@@ -705,9 +736,11 @@ SABOTAGES = {
                "        try:  # SABOTAGE S-Q82a: excused decided by check_wifi.decode() again\n"
                "            cw.decode(raw)\n            continue\n        except UnicodeDecodeError:\n            pass\n"
                "        if not cw.is_binary_ext(rel):\n            continue\n", {15}),
-    "S-Q82c": ("    if ext in PDF_" + "EXT:\n        return [(\"\", \"pdf\")], 0\n    if ext in CONTAINER_" + "EXT:\n",
+    "S-Q82c": ("    if ext in PDF_" + "EXT:\n        return [(\"\", \"pdf\")] + sorted((\"\", k) for k in kinds_of_pdf(raw)), 0\n    if ext in CONTAINER_" + "EXT:\n",
                "    if False:  # SABOTAGE S-Q82c: no PDF hash rule, no container reading\n",
-               {17, 18, 19, 20, 21, 22, 28, 29, 30}),
+               {17, 18, 19, 20, 21, 22, 28, 29, 30, 40, 41, 42}),
+    "S-PDFTEXT": ("        return {\"pdf-un" + "read\"}\n", "        return set()  # SABOTAGE S-PDFTEXT\n", {41}),
+    "S-PDFID": ("            found.add(\"device-" + "id\")\n", "            pass  # SABOTAGE S-PDFID\n", {40}),
     "S-Q82d": ("WIFI_STORE = (b\"nvs.\" + b\"net80211\"", "WIFI_STORE = () and (b\"nvs.\" + b\"net80211\"", {23, 25}),
     "S-Q82e": ("    return raw[:1] == b\"\\xe9\" and raw[0x20:0x24] == APP_" + "MAGIC\n",
                "    return raw[:1] == b\"\\xe9\"  # SABOTAGE S-Q82e: E9 alone exempts\n", {25}),
@@ -734,7 +767,8 @@ def _selftest_of(src, root):
     with tempfile.TemporaryDirectory() as td:
         os.makedirs(os.path.join(td, "scripts"))
         open(os.path.join(td, "scripts", "check_binary_strings.py"), "w", encoding="utf-8", newline="\n").write(src)
-        shutil.copy(os.path.join(HERE, "check_wifi.py"), os.path.join(td, "scripts", "check_wifi.py"))
+        for f in ("check_wifi.py", "check_device_ids.py", "device-id-allowlist.txt", "pdf_text.py"):
+            shutil.copy(os.path.join(HERE, f), os.path.join(td, "scripts", f))
         r = subprocess.run([sys.executable, "-I", os.path.join(td, "scripts", "check_binary_strings.py"), "--selftest",
                             "--root", root], capture_output=True, text=True)
     red = {int(m.group(2)) for m in (ROW.match(l) for l in r.stdout.splitlines()) if m and m.group(1) == "FAIL"}
@@ -746,7 +780,7 @@ def sabotage(root):
     src = open(os.path.abspath(__file__), encoding="utf-8").read().replace("\r\n", "\n")
     ok = True
     rc, red, rows = _selftest_of(src, root)
-    good = rc == 0 and not red and len(rows) == 39
+    good = rc == 0 and not red and len(rows) == 42
     print("  %s control: the unplanted copy's selftest: exit %d, %d rows, red %s" % ("ok  " if good else "FAIL", rc,
                                                                                   len(rows), sorted(red) or "-"))
     ok &= good
@@ -759,7 +793,7 @@ def sabotage(root):
         planted = src.replace(anchor, repl)
         assert planted != src
         rc, red, rows = _selftest_of(planted, root)
-        good = rc == 1 and red == want and len(rows) == 39
+        good = rc == 1 and red == want and len(rows) == 42
         ok &= good
         print("  %s %s: exit %d, red %s (want %s)" % ("ok  " if good else "FAIL", name, rc, sorted(red), sorted(want)))
     print("SABOTAGE " + ("PASSED" if ok else "FAILED"))

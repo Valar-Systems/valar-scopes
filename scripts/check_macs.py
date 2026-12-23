@@ -13,7 +13,13 @@ REFUSED, in tracked text and tracked file names:
   serial        a 12-hex token beginning with an Espressif OUI, in either case
   name          a product name, then 6 hex. The product names are read from include/DeviceIdentity.h, so a new edition
                 is covered the day it is added. a1b2c3 and 00e000 are the examples, allowed by value
+  code          in a PDF only: six hex standing alone, with a digit among them. That is the end of a device's name without
+                the name. Elsewhere six hex is mostly aircraft ids and colours, so it is refused only there
+  pdf-unread    a PDF some of whose text cannot be read (scripts/pdf_text.py says when)
   store         a 12-hex or longer token in the OUI table or the allowlist: neither may hold a MAC or a plain hash of one
+
+A PDF's text is read by scripts/pdf_text.py, more of it than a viewer shows; its "line" is a line of that text. Words inside
+a picture are not seen, in a PDF or anywhere else.
 
 ALLOWED by rule, because none can be a factory MAC: other locally administered values, multicast, broadcast, all-zero.
 
@@ -21,7 +27,7 @@ NEEDS NO REGISTRY, so CI can run it: every rule is a shape, and the board list i
 PRINTS NO VALUE: a finding is a path, a line and a class. Paths are masked.
 
     python scripts/check_macs.py              the tree
-    python scripts/check_macs.py --selftest   rows G1-G18, on planted values built at run time
+    python scripts/check_macs.py --selftest   rows G1-G22, on planted values built at run time
     python scripts/check_macs.py --sabotage   each plant, in a copy of this file, must turn exactly its rows red
 
 Exit 0 clean; 1 refused; 2 BLIND: the OUI table or the product list is too short, or the scan saw nothing it can trust.
@@ -41,6 +47,7 @@ IDENTITY = os.path.join("include", "DeviceIdentity.h")
 
 sys.path.insert(0, HERE)
 import check_wifi as cw  # noqa: E402  the population: imported, never restated
+import pdf_text  # noqa: E402
 
 MIN_OUIS = 300       # the table holds 376; fewer means it was cut, and the serial rule would go quiet
 MIN_PRODUCTS = 9     # DeviceIdentity.h defines 9 product names today
@@ -49,6 +56,7 @@ EXAMPLES = ("a1b2c3", "00e000")   # the only 6-hex values a device name may carr
 PAIR = re.compile(r"(?<![0-9A-Fa-f:-])([0-9A-Fa-f]{2})([:-])([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})\2"
                   r"([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})(?![0-9A-Fa-f:-])")
 SERIAL = re.compile(r"(?<![0-9A-Za-z_])([0-9A-Fa-f]{12})(?![0-9A-Za-z_])")
+CODE = re.compile(r"(?<![0-9A-Za-z_#.])(?=[A-Fa-f]{0,5}[0-9])([0-9A-Fa-f]{6})(?![0-9A-Za-z_]|\.\d)")
 LONG_HEX = re.compile(r"[0-9A-Fa-f]{12,}")
 HEX_RUN = re.compile(r"[0-9A-Fa-f]{6,}")
 PRODUCT = re.compile(r'#\s*define\s+DEVICE_PRODUCT_NAME\s+"(\w+)"')
@@ -128,6 +136,12 @@ def line_findings(line, ouis, names):
     return seen, out
 
 
+def pdf_findings(line, ouis, names):
+    """line_findings(), and any code left standing alone once the names are taken out."""
+    seen, out = line_findings(line, ouis, names)
+    return seen, out + ["code" for m in CODE.finditer(names.sub(" ", line)) if m.group(1).lower() not in EXAMPLES]
+
+
 def store_findings(rel, text):
     """A store (the OUI table, the allowlist) may hold no 12-hex or longer token: no MAC, and no plain hash of one."""
     return [(rel, n, "store") for n, line in enumerate(text.split("\n"), 1) if LONG_HEX.search(line)]
@@ -135,7 +149,7 @@ def store_findings(rel, text):
 
 def judge(root, files, ouis, names, allow):
     """Everything the verdict needs. Findings are (path, line, class); no value leaves this function."""
-    findings, unreadable, scanned, binary, seen = [], [], 0, 0, 0
+    findings, unreadable, scanned, binary, pdfs, seen = [], [], 0, 0, 0, 0
     for rel in files:
         rel = rel.replace(os.sep, "/")
         findings += [(rel, 0, c) for c in line_findings(rel, ouis, names)[1]]   # the file's NAME too
@@ -143,6 +157,16 @@ def judge(root, files, ouis, names, allow):
             raw = open(os.path.join(root, rel), "rb").read()
         except OSError:
             unreadable.append(rel)
+            continue
+        if pdf_text.is_pdf(rel, raw):
+            pdfs += 1
+            try:
+                read = pdf_text.lines(raw)
+            except pdf_text.Unread:
+                findings.append((rel, 0, "pdf-unread"))
+                continue
+            for n, line in enumerate(read, 1):
+                findings += [(rel, n, c) for c in pdf_findings(line, ouis, names)[1]]
             continue
         if cw.excused(rel, raw):
             binary += 1
@@ -160,7 +184,7 @@ def judge(root, files, ouis, names, allow):
     entries = {(p, n) for p, n, _ in allow}
     stale = sorted(e for e in entries if not any((f[0], f[1]) == e for f in findings))
     kept = [f for f in findings if (f[0], f[1]) not in entries]
-    return {"findings": kept, "stale": stale, "unreadable": unreadable, "scanned": scanned, "binary": binary,
+    return {"findings": kept, "stale": stale, "unreadable": unreadable, "scanned": scanned, "binary": binary, "pdfs": pdfs,
             "seen": seen, "allowed": len(findings) - len(kept)}
 
 
@@ -192,9 +216,9 @@ def run(root, oui_path, allow_path, quiet=False):
         say("FAIL %s: cannot be read as text, and not a known binary type" % masked(rel))
     blind = v["scanned"] == 0 or v["seen"] == 0
     code = 2 if blind else (1 if v["findings"] or v["stale"] or v["unreadable"] else 0)
-    say("mac check: %d tracked, %d scanned, %d binary; %d OUIs, %d products; %d documentation-range MAC(s) seen; "
+    say("mac check: %d tracked, %d scanned, %d PDF(s) read, %d binary; %d OUIs, %d products; %d documentation-range MAC(s) seen; "
         "%d allowed by entry; findings %d, stale %d, unreadable %d; %s"
-        % (len(files), v["scanned"], v["binary"], len(ouis), len(products), v["seen"], v["allowed"], len(v["findings"]),
+        % (len(files), v["scanned"], v["pdfs"], v["binary"], len(ouis), len(products), v["seen"], v["allowed"], len(v["findings"]),
            len(v["stale"]), len(v["unreadable"]), {0: "OK", 1: "FAILED", 2: "BLIND (saw no documentation-range MAC)"}[code]))
     return code, v["findings"], v["stale"]
 
@@ -242,7 +266,7 @@ def tree(td, files):
     for rel, body in files.items():
         p = os.path.join(root, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        open(p, "w", encoding="utf-8", newline="\n").write(body)
+        open(p, "wb").write(body if isinstance(body, bytes) else body.encode("utf-8"))
     subprocess.run(["git", "init", "-q", root], check=True, capture_output=True)
     subprocess.run(["git", "-C", root, "add", "-A"], check=True, capture_output=True)   # its warnings name planted paths
     return root
@@ -345,6 +369,18 @@ def selftest():
     print("  %s G18 the product list is the header's: %d parsed; a short header: exit %d (want 2)" % ("ok  " if ok else "FAIL", len(names), c))
     good, fails = good + (1 if ok else 0), fails + (0 if ok else 1)
 
+    # G19-G22: a PDF's text. The page is compressed, so nothing in these files' bytes shows a value.
+    six = v["suffix"].upper()
+    held = ["Board Blipscope-" + six, "and " + six + " on its own", "with " + ":".join(v["uni"]) + " too"]
+    expect("G19", "a PDF as a browser prints one: a name, a code alone, a MAC", {"docs/x.pdf": pdf_text.made_up(held)}, 1, ["code", "colon", "name"])
+    older = b"8 0 obj\n<</Title (Blipscope-" + six.encode() + b")>>\nendobj\n"
+    expect("G20", "a PDF of plain letters, its fonts in an object stream, and a name in its title", {"docs/x.pdf": pdf_text.made_up(held[:1], "letters", older)}, 1,
+           ["name", "name"])
+    expect("G21", "CONTROL: a PDF with a colour, a decimal, a word, a label and the examples",
+           {"docs/x.pdf": pdf_text.made_up(["#" + six + " 0." + "1" * 6 + " facade 6E:64", "Blipscope-" + EXAMPLES[0].upper() + " " + EXAMPLES[1]])}, 0, [])
+    expect("G22", "PDFs that cannot be read: encrypted, no map to letters, no text",
+           {"docs/%s.pdf" % k: pdf_text.made_up(held, k) for k in ("encrypted", "unmapped", "empty")}, 1, ["pdf-unread"] * 3)
+
     print("%d checks, %d failures" % (good + fails, fails))
     print("SELFTEST " + ("PASSED" if fails == 0 else "FAILED"))
     return 1 if fails else 0
@@ -353,24 +389,28 @@ def selftest():
 # ------------------------------------------------------------------------------------------------ sabotage
 
 SABOTAGES = {
-    "S-G1": ('return "colon" if sep == ":" else "dash"', 'return None if sep == ":" else "dash"', {"G1"}),
+    # G19's and G20's PDFs hold a name and a MAC, so they lean on those rules too.
+    "S-G1": ('return "colon" if sep == ":" else "dash"', 'return None if sep == ":" else "dash"', {"G1", "G19"}),
     "S-G2": ('return "colon" if sep == ":" else "dash"', 'return "colon" if sep == ":" else None', {"G2"}),
     "S-G3": ('if ("%02X" % (octets[0] & ~2)) + h[2:6] in ouis:', "if False:", {"G6"}),
     "S-G4": ("if h[2:8] in ouis:", "if False:", {"G7"}),
     # G11's and G14's plants are serial-form, so they lean on this rule too (Q108).
     "S-G5": ("if m.group(1)[:6].upper() in ouis:", "if False:", {"G8", "G11", "G14"}),
     "S-G6": ('return [(rel, n, "store") for n, line in enumerate(text.split("\\n"), 1) if LONG_HEX.search(line)]', "return []", {"G13"}),
-    "S-G7": ("if m.group(1).lower() not in EXAMPLES:", "if False:", {"G15"}),
-    "S-G8": ('EXAMPLES = ("a1b2c3", "00e000")', 'EXAMPLES = type("Any", (), {"__contains__": lambda s, x: True, "__getitem__": lambda s, i: ("a1b2c3", "00e000")[i]})()', {"G15"}),
+    "S-G7": ("if m.group(1).lower() not in EXAMPLES:", "if False:", {"G15", "G19", "G20"}),
+    "S-G8": ('EXAMPLES = ("a1b2c3", "00e000")', 'EXAMPLES = type("Any", (), {"__contains__": lambda s, x: True, "__getitem__": lambda s, i: ("a1b2c3", "00e000")[i]})()', {"G15", "G19", "G20"}),
+    "S-G9": ("if pdf_text.is_pdf(rel, raw):", "if False:", {"G19", "G20", "G22"}),
+    "S-G10": ('return seen, out + ["code" for m', 'return seen, out + ["other" for m', {"G19"}),
+    "S-G11": ('findings.append((rel, 0, "pdf-unread"))', "pass", {"G22"}),
 }
-ROWS = 18
+ROWS = 22
 
 
 def selftest_of(src):
     with tempfile.TemporaryDirectory() as td:
         os.makedirs(os.path.join(td, "scripts"))
         open(os.path.join(td, "scripts", "check_macs.py"), "w", encoding="utf-8", newline="\n").write(src)
-        for f in ("check_wifi.py", "espressif-ouis.txt", "mac-allow.txt"):
+        for f in ("check_wifi.py", "pdf_text.py", "espressif-ouis.txt", "mac-allow.txt"):
             shutil.copy(os.path.join(HERE, f), os.path.join(td, "scripts", f))
         r = subprocess.run([sys.executable, "-I", os.path.join(td, "scripts", "check_macs.py"), "--selftest"],
                            capture_output=True, text=True)

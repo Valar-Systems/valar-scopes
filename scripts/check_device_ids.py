@@ -35,7 +35,7 @@ ID = re.compile(rb"(?<![0-9a-zA-Z_])[0-9a-f]{16}(?![0-9a-zA-Z_])")
 ALLOWLIST = "scripts/device-id-allowlist.txt"
 
 
-def allowed() -> set:
+def allowed(path=ALLOWLIST) -> set:
     """The allowlist is a FILE, read by this and by .githooks/pre-commit.
 
     They had separate inline lists for about four minutes on 2026-08-31, and the
@@ -43,7 +43,7 @@ def allowed() -> set:
     rule is two rules, and the second one is always the stale one.
     """
     out = set()
-    with open(ALLOWLIST, "rb") as fh:
+    with open(path, "rb") as fh:
         for line in fh:
             tok = line.split(b"#")[0].strip().lower()
             if tok:
@@ -51,6 +51,7 @@ def allowed() -> set:
     return out
 
 # Binary and vendored paths carry hex that is not a device id and is not ours.
+# A PDF's text is read for this shape by scripts/check_binary_strings.py.
 SKIP_PREFIX = ("node_modules/", ".pio/", "dist/", "bench-logs/")
 SKIP_SUFFIX = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".bin", ".elf", ".zip",
                ".woff", ".woff2", ".ttf", ".pdf", ".lock",
