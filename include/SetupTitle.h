@@ -23,6 +23,8 @@ namespace setuptitle
 /// it differently, only this string changes.
 constexpr const char* CANT_REACH = "CAN'T REACH WI-FI";
 constexpr const char* SETUP = "SETUP";
+/// While the unit tries the network just typed at the setup page. The owner's word (2026-12-23).
+constexpr const char* JOINING = "JOINING...";
 
 enum class Kind : uint8_t { Setup, CantReach, LastFailure };
 
@@ -55,7 +57,7 @@ inline bool Amber(Kind k) { return k != Kind::Setup; }
 /// calls nothing on a failed join. The setup watcher now asks this every poll. WHEN a failure may be named, and which, is
 /// JoinFailure.h's SaveAttempt.
 ///
-/// BETWEEN A SAVE AND ITS VERDICT the title is SETUP. Not the title from before the Save: after a restart that can be a
+/// BETWEEN A SAVE AND ITS VERDICT the title is JOINING... Not the title from before the Save: after a restart that can be a
 /// stored WRONG PASSWORD, and it would stay up while the right password joins.
 struct Shown {
     const char* title;     ///< a string literal (the setup watcher keeps the pointer)
@@ -66,7 +68,7 @@ struct Shown {
 inline Shown Current(bool saved, uint8_t persistedReason, bool saveSeen, joinfail::Verdict v)
 {
     if (saveSeen && v.given()) return { Text(Kind::LastFailure, v.reason), true, true };
-    if (saveSeen) return { SETUP, false, false };
+    if (saveSeen) return { JOINING, false, false };
     const Kind k = Choose(saved, persistedReason);
     return { Text(k, persistedReason), Amber(k), false };
 }

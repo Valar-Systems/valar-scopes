@@ -190,7 +190,7 @@ int main(int argc, char** argv)
         check(is(Current(false, 0, false, none), "SETUP", false, false), "W1 CONTROL: nothing happened -> SETUP, green");
         check(is(Current(true, 0, false, none), setuptitle::CANT_REACH, true, false), "W2 saved Wi-Fi, no Save: CAN'T REACH WI-FI");
         check(is(Current(true, pw, false, none), "WRONG PASSWORD", true, false), "W3 a failure kept by an earlier boot is shown until a Save");
-        check(is(Current(true, pw, true, none), "SETUP", false, false), "W4 after a Save, before its verdict: SETUP, green, whatever was up before");
+        check(is(Current(true, pw, true, none), "JOINING...", false, false), "W4 after a Save, before its verdict: JOINING..., green, whatever was up before");
         check(is(Current(true, 0, true, Verdict{ Why::RejectedTwice, pw }), "WRONG PASSWORD", true, true), "W5 a verdict: its words, amber");
         check(is(Current(false, 0, true, Verdict{ Why::TimeLimit, joinfail::R_NOT_SAID }), "COULD NOT CONNECT", true, true),
               "W6 a verdict with no reason still says something");
@@ -224,19 +224,21 @@ int main(int argc, char** argv)
     std::printf("  swept %zu editions x %zu panels\n", products.size(), sizes.size());
 
     // ---- the titles, from the chooser itself ---------------------------------------------
-    // Every string SetupTitle.h can put on the line, collected by asking it for every
-    // (saved, reason) pair -- not a list typed here, which is how a new wording would
+    // Every string SetupTitle.h can put on the line, collected by asking the function the
+    // screen uses, for every (saved, reason, Save, verdict) -- not a list typed here, which is how a new wording would
     // escape the sweep. The 5x7 font is fixed-pitch, 6 px a character at scale 1.
     std::set<std::string> titles;
     for (int s = 0; s <= 1; ++s)
         for (int r = 0; r <= 255; ++r)
-            titles.insert(setuptitle::Text(setuptitle::Choose(s != 0, (uint8_t)r), (uint8_t)r));
+            for (const joinfail::Why why : { joinfail::Why::None, joinfail::Why::TimeLimit })
+                for (const bool saveSeen : { false, true })
+                    titles.insert(setuptitle::Current(s != 0, (uint8_t)r, saveSeen, joinfail::Verdict{ why, (uint8_t)r }).title);
     size_t widest = 0;
     for (const std::string& t : titles) widest = std::max(widest, t.size());
     // CONTROL: the collection saw the lines it exists for.
-    check(titles.size() >= 6 && titles.count("SETUP") && titles.count(setuptitle::CANT_REACH) &&
+    check(titles.size() >= 7 && titles.count("SETUP") && titles.count(setuptitle::JOINING) && titles.count(setuptitle::CANT_REACH) &&
               titles.count("WRONG PASSWORD"),
-          "CONTROL: the chooser yields SETUP, the can't-reach line and every failure line (" +
+          "CONTROL: the chooser yields SETUP, JOINING..., the can't-reach line and every failure line (" +
               std::to_string(titles.size()) + " titles)");
     const int TITLE_H = 8;
     const int TITLE_W = (int)widest * 6;   // the widest real title; the bench and shipping checks below use it

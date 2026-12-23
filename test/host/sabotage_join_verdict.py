@@ -38,6 +38,11 @@ MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
 LIMIT = "        if (saved && !over && !verdict.given() && (int32_t)(nowMs - savedMs) >= (int32_t)LIMIT_MS)"
 JOINED = "    if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);\n    Serial"
 
+# Every row that begins with a Save shows JOINING... at that step.
+AFTER_A_SAVE = {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F11b",
+                "F14", "F15", "F15b", "F18", "F19", "F20b", "F21", "F23", "F24", "F25", "F26", "F31",
+                "F34", "F35", "F36", "F37", "F32"}
+
 # (label, file, old, new, the F rows that must go red)
 PLANTS = [
     ("V1 one rejection is enough", RULE, "if (rejections >= 2 &&", "if (rejections >= 1 &&", {"F4", "F5", "F8", "F9", "F11", "F14", "F18", "F20b", "F21", "F23", "F25", "F26", "F31"}),
@@ -53,7 +58,8 @@ PLANTS = [
     ("V11 being let in and dropped clears nothing", RULE, DROPPED, DROPPED.replace("wasLetIn &&", "false && wasLetIn &&"), {"F14"}),
     ("V12 being let in is remembered past the next reason", RULE, "        letIn = false;\n        if (Classify", "        if (Classify", {"F26"}),
     ("V14 a join does not end the attempt", RULE, "        *this = SaveAttempt();\n        saved = was;\n        over = true;\n", "        (void)was;\n", {"F31", "F32", "F35", "F37"}),
-    ("V15 the title from before the Save stays up", TITLE, "    if (saveSeen) return { SETUP, false, false };\n", "", {"F19"}),
+    ("V15 the title from before the Save stays up", TITLE, "    if (saveSeen) return { JOINING, false, false };\n", "", AFTER_A_SAVE),
+    ("V26 the title is SETUP after a Save too", TITLE, "return { JOINING, false, false };", "return { SETUP, false, false };", AFTER_A_SAVE),
     ("V16 rejections must come in a row", RULE, "        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n",
      "        if (reason != R_ASSOC_LEAVE && reason != R_STA_LEAVING) rejections = 0;\n        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n", {"F18", "F23"}),
     ("V17 the join is not recorded before the restart", APP, JOINED, "    Serial", {"F22"}),
