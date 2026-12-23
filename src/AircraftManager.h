@@ -572,6 +572,7 @@ private:
     bool autoCardEnabled = autocard::DEFAULT_ON;
     bool autoCardOpen = false;             // the card now open was opened by the auto card (touched or not)
     autocard::Open autoCard{0, false};     // when it opened, and whether the owner has touched it since
+    bool autoCardGlass = false;            // a touched sample since it opened (NoteTouch), never a settings save
     bool haveLastAutoCard = false;         // an auto card has closed since boot (the gap applies)
     uint32_t lastAutoCardEndMs = 0;        // when it closed, stamped in ExitDetail whoever closed it
     uint32_t lastAutoCardCheckMs = 0;      // the open check runs every AUTO_CARD_CHECK_MS, not every frame
@@ -1436,6 +1437,7 @@ private:
     // gesture script) can drive the exact production pipeline with synthetic
     // samples rather than a parallel copy of the classifier.
     void ProcessTouchSample(bool touched, int32_t tx, int32_t ty);
+    void NoteTouch(unsigned long now);          // a finger is on the glass: the touch clock, and the auto card's mark
     void HandleTap(int tx, int ty); // route a tap to selection / dismissal
     void HandleSwipe(Swipe swipe);  // route a swipe to navigation / pin
     void ClassifyStroke(int dx, int dy, int tapX, int tapY);   // the v16 tap/swipe classifier, from a release delta

@@ -7587,7 +7587,7 @@ void AircraftManager::PollAlertBench()
             StepZoom(ch == '+' ? -1 : +1, ch == '+' ? "bench in" : "bench out");
         } else if (ch == 'k') {
             // Exactly what a touched sample does to the idle clock (HandleTouch).
-            lastTouchActivityMs = millis();
+            NoteTouch(millis());
             Serial.printf("[alert-bench] t=%lu touch stamped\n", now);
         }
     }
@@ -10622,11 +10622,19 @@ void AircraftManager::HandleTouch()
 #endif
 }
 
+// A finger is on the glass. The only thing that makes an auto card the owner's (docs/autocard-save.md): Initialise() stamps
+// the same clock at every settings save, to rest the lookups, so the clock alone cannot say that somebody touched the card.
+void AircraftManager::NoteTouch(unsigned long now)
+{
+    lastTouchActivityMs = now; // proof the controller is alive
+    if (autoCardOpen) autoCardGlass = true;
+}
+
 void AircraftManager::ProcessTouchSample(bool touched, int32_t tx, int32_t ty)
 {
     const unsigned long now = millis();
     if (touched) {
-        lastTouchActivityMs = now; // proof the controller is alive
+        NoteTouch(now);
         // Reset 1 of the touch-wedge cap: the controller answered, so the chain is broken.
         if constexpr (variant::TOUCH_WATCHDOG)
             touchCap.OnRealTouch(touchwedge::Device());
@@ -11987,9 +11995,10 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
             lastAutoCardEndMs = now;
             return;
         }
-        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touch sample after it opened (lastTouchActivityMs is the one
-        // touch clock). The logbook claim a tap would have made at open is made now; nothing here closes it again.
-        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {
+        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touched sample after it opened (NoteTouch's mark, not the touch clock:
+        // a settings save stamps that too). The logbook claim a tap would have made at open is made now; nothing here closes
+        // it again.
+        if (!autoCard.touched && autoCardGlass) {
             autoCard.touched = true;
             Serial.println("[autocard] touched: now the owner's card");
             auto sel = trackedAircraft.find(selectedIcao);
@@ -12111,6 +12120,7 @@ void AircraftManager::AutoOpenCard(TrackedAircraft& tracked, const String& icao,
     detailPage = 0;
     autoCardOpen = true;
     autoCard = autocard::Open{(uint32_t)now, false};
+    autoCardGlass = false;   // no touch on this card yet
     Serial.printf("[autocard] open d=%.1f km (within %.1f)\n", CentreDistanceKm(tracked), overheadKm);
 }
 
