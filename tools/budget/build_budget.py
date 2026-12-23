@@ -4,6 +4,7 @@ Cloudflare: it runs tools/budget/budget_read.py five times, over fixed registere
 
   python3 -I tools/budget/build_budget.py <kv-days.json> <out.json> [--miss a]
   python3 -I tools/budget/build_budget.py --selftest
+  python3 -I tools/budget/build_budget.py --check-d4 <account-budget.json>   (section 12: the file's D4 rows == d4_rows())
 
 <kv-days.json> is tools/budget/kv_by_day.py's output for the registered window (9.4). Its bands are checked FIRST:
 outside one, the builder stops (exit 3) before any read runs or any row is written. An unattributed script, bucket or
@@ -110,8 +111,9 @@ PRODUCTS = {
 
 LOGS_BYTES = {"proxy": 1742.60, "ingests": 819.47}   # section 11: 5.5's three-hour means, API bytes per event (invocation logs on)
 LOGS_CLASS = {"proxy": "proxy", "proxy-staging": "proxy", "kiosk": "proxy", "basemap-staging": "proxy",   # unmeasured: the proxy's mean (5.4)
-              "cref": "ingests", "opera-ten": "ingests", "shsr": "ingests", "wx-dev": "ingests"}
-LOGS_GB_READ = {"tool": "section 11: each logs_events row x 5.5's API bytes per event (proxy 1,742.60; ingests 819.47) / 1e9; "
+              "cref": "ingests", "opera-ten": "ingests", "shsr": "ingests", "wx-dev": "ingests",
+              "basemap-production": "proxy"}   # section 12: its requests are the proxy's /basemap fetches (a deviation, ruled 2026-11-25)
+LOGS_GB_READ ={"tool": "section 11: each logs_events row x 5.5's API bytes per event (proxy 1,742.60; ingests 819.47) / 1e9; "
                         "storage = ingest x 7/30", "window": [], "totals": {}}
 
 
@@ -131,6 +133,100 @@ def derive_logs_gb(rows):
             out.append({"product": r["product"], "state": r["state"], "allowance": al, "value": round(v, 6),
                         "read": "derived-logs-gb", "basis": "derived", "cadence": "steady", "how": how})
     return out
+
+
+def logs_events_rows(rows):
+    """Section 11: a logs_events row (requests x EV_PER_INV) for every requests row not excluded, in row order."""
+    return [{"product": r["product"], "state": r["state"], "allowance": "logs_events", "value": round(r["value"] * EV_PER_INV),
+             "read": "derived-logs", "basis": "derived", "cadence": "steady", "how": f"{r['read']}'s requests x {EV_PER_INV}"}
+            for r in rows if r["allowance"] == "requests" and r["state"] != "excluded"]
+
+
+# ---- section 12: D4's line, from its committed inputs ----
+D4_LINE = os.path.join(HERE, "d4_line.json")
+D4_SCENARIOS = {"today + D4 before v20": "on-before-v20", "today + D4 with v20": "on-v20"}
+D4_READ = {"tool": "docs/account-budget.md section 12's arithmetic on tools/budget/d4_line.json (its inputs and their sources)",
+           "window": ["2026-11-23T13:53:00Z", "2026-11-23T14:02:00Z"], "totals": {},
+           "note": "projected from measured inputs, so nothing to anchor; CPU figures are estimates from a sampled dataset"}
+# Section 12, re-read 2026-12-06: on-before-v20 is MEASURED in production (fe's ruling), not a band. d4_rows refuses a
+# d4_line.json whose window is not this read's, so the two cannot drift apart.
+D4_BEFORE_READ = {"tool": "section 12: production's own counts, read-only, 2026-12-06: workersInvocationsAdaptive (the builder "
+                          "blipscope-basemap) and Analytics Engine blipscope_proxy (/api/v1/blipscope/basemap); d4_line.json before_v20_*",
+                  "window": ["2026-12-02T13:12:13Z", "2026-12-06T03:05:32Z"], "totals": {},
+                  "note": "measured, scaled to 30 days by the window's hours; the route's and the builder's own counts, so no "
+                          "account total to anchor; the fetches are sample-weighted (estimates)"}
+# The R2 rows stay PROJECTED (fe, 2026-12-06): production's own R2 read fell outside the model, and is cited, not used
+D4_R2_OUTSIDE = ("PROJECTED. Production's R2 read of D4's slot (2026-12-06; 25 builds) fell OUTSIDE this model and is not graded: "
+                 "Class A 45 below [50, 55], Class B 162 over 101 (Put 45 / Get 103 / Head 59 / Delete 37). Open: (a) the model "
+                 "(handler.ts reads 3 times on a known-store miss, and an unknown-store build puts once); (b) R2's counts are not "
+                 "provably unsampled; (c) the window's edge")
+
+
+def d4_rows(inp):
+    """Section 12: basemap-production's rows, one steady row per allowance and state. The HIGH inputs (ruled 2026-11-25), so
+    each row is its band's ceiling. on-v20 is projected (read d4-line). on-before-v20 is MEASURED (2026-12-06): the window's
+    builds and fetches scaled to 30 days; its requests and cpu_ms rows are basis measured under read d4-before-v20, and its
+    other rows apply the projected model to the measured counts (read d4-line)."""
+    if inp["before_v20_window"] != D4_BEFORE_READ["window"]:
+        stop(1, "section 12: d4_line.json's before_v20_window is not D4_BEFORE_READ's window")
+    b_per_build = inp["r2_getobject"] / inp["builds_read"]
+    pf, d = inp["per_fetch"], inp["devices_30d"]
+    h = hours(*inp["before_v20_window"])
+    k = 720 / h
+    nb, fb = inp["before_v20_builds_read"], inp["before_v20_fetches_read"]
+    out = []
+    for st, n, f, band, cpu, cpu_how, measured in (
+            ("on-before-v20", nb * k, fb * k,
+             f"{nb * k:,.1f} builds and {fb * k:,.1f} fetches a month (measured: {nb} and {fb} in {h:.1f} h, x {k:.4f})",
+             inp["before_v20_cpu_ms_max"],
+             f"{inp['before_v20_cpu_ms_max']:,} ms a build, the max of D4's unsampled production builds (HIGH)", True),
+            ("on-v20", inp["v20_builds_per_device"] * d, inp["v20_fetches_per_device"] * d,
+             f"{inp['v20_builds_per_device'] * d:,} builds and {inp['v20_fetches_per_device'] * d:,} fetches a month",
+             inp["cpu_ms_per_build_p99"],
+             f"P99 {inp['cpu_ms_per_build_p99']:,} ms a build (an ESTIMATE: a sampled dataset; P99 for the maximum)", False)):
+        m = ("measured", "d4-before-v20") if measured else ("projected", "d4-line")
+        p = ("projected", "d4-line")
+        for al, v, how, (basis, read) in (
+                ("r2_class_a", round(inp["class_a_per_build"] * n),
+                 f"{band}: {inp['class_a_per_build']} puts a build (the lock + the package). {D4_R2_OUTSIDE}", p),
+                ("r2_class_b", round(n * b_per_build + f * pf["r2_class_b"]),
+                 f"{band}: {inp['r2_getobject']:,} GetObject / {inp['builds_read']} builds a build, + {pf['r2_class_b']} a fetch (the bound); "
+                 f"the 14:01 pointer write excluded; not provably unsampled. {D4_R2_OUTSIDE}", p),
+                ("cpu_ms", round(n * cpu), f"{band}: {cpu_how}", m),
+                ("requests", round(f * pf["requests"]), f"{band}: 1 proxy request a fetch; the builder's binding calls bill CPU only", m),
+                ("kv_read", round(f * pf["kv_read"]), f"{band}: at most 1 KV read a fetch (the bound)", p),
+                ("r2_storage_gb", round(n * inp["package_bytes_max"] / 1e9, 6),
+                 f"{band}: {inp['package_bytes_max']:,} B a package (the largest), kept 30 days", p)):
+            out.append({"product": "basemap-production", "state": st, "allowance": al, "value": v, "read": read,
+                        "basis": basis, "cadence": "steady", "how": how})
+    return out
+
+
+def check_d4(path):
+    """--check-d4: the file's basemap-production rows EQUAL d4_rows(d4_line.json) and their logs rows through the same
+    derivation, its scenarios equal scenarios() (the two D4 scenarios among them), its d4-line read equals D4_READ and its
+    d4-before-v20 read equals D4_BEFORE_READ. Exit 0 when all hold; exit 1 naming each difference."""
+    b = json.load(open(path, encoding="utf-8"))
+    want = d4_rows(json.load(open(D4_LINE, encoding="utf-8")))
+    ev = logs_events_rows(want)
+    want = want + ev + derive_logs_gb(ev)
+    key = lambda r: json.dumps(r, sort_keys=True)
+    got = [r for r in b["rows"] if r["product"] == "basemap-production"]
+    bad = [f"missing or changed: {key(r)}" for r in want if key(r) not in {key(g) for g in got}]
+    bad += [f"not from the inputs: {key(r)}" for r in got if key(r) not in {key(w) for w in want}]
+    for name in sorted(set(scenarios()) | set(b["scenarios"])):
+        if scenarios().get(name) != b["scenarios"].get(name):
+            bad.append(f"scenario {name!r}: the file's differs from scenarios()")
+    if b["reads"].get("d4-line") != D4_READ:
+        bad.append("read d4-line: the file's differs from D4_READ")
+    if b["reads"].get("d4-before-v20") != D4_BEFORE_READ:
+        bad.append("read d4-before-v20: the file's differs from D4_BEFORE_READ")
+    for x in bad:
+        print(x)
+    print(f"check-d4: {len(want)} rows from the inputs, {len(got)} in the file; {len(bad)} differences; {'OK' if not bad else 'FAIL'}")
+    if bad:
+        stop(1, "check-d4: the file's D4 line is not what its inputs give")
+    return 0
 
 
 def scenarios():
@@ -155,6 +251,8 @@ def scenarios():
                 s[name] = {"month": m, "opera-ten": ten, "shsr": shsr, "missileer-live": ml}
     for v in s.values():
         v["basemap-production"] = "off"   # registered with no rows (the D4 PR); section 12's reads add its "on" scenarios
+    for name, st in D4_SCENARIOS.items():   # section 12: today's picks with the production map on
+        s[name] = {**s["today"], "basemap-production": st}
     return s
 
 
@@ -381,6 +479,8 @@ def selftest():
 def main():
     if sys.argv[1:] == ["--selftest"]:
         return selftest()
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-d4":
+        return check_d4(sys.argv[2])
     kv_path, out_path, miss = parse_args(sys.argv[1:])
     kv_rows, kv_reads = kv_events(kv_path, miss)   # the bands first: outside one, nothing is read or written
     with tempfile.TemporaryDirectory() as d:
@@ -452,11 +552,12 @@ def main():
                          "cadence": "steady", "how": f"{prod} {src}" + (f", Class A {how}" if al == "r2_class_a" else ", unchanged")})
     rows += kv_rows
     reads.update(kv_reads)
+    # ---- section 12: D4's line, projected from its committed inputs (its logs rows follow from the derivation below) ----
+    reads["d4-line"] = dict(D4_READ)
+    reads["d4-before-v20"] = dict(D4_BEFORE_READ)
+    rows += d4_rows(json.load(open(D4_LINE, encoding="utf-8")))
     reads["derived-logs"] = {"tool": f"requests x {EV_PER_INV} events per invocation (account_cost_read.py A8)", "window": [], "totals": {}}
-    for r in list(rows):
-        if r["allowance"] == "requests" and r["state"] != "excluded":
-            rows.append({"product": r["product"], "state": r["state"], "allowance": "logs_events", "value": round(r["value"] * EV_PER_INV),
-                         "read": "derived-logs", "basis": "derived", "cadence": "steady", "how": f"{r['read']}'s requests x {EV_PER_INV}"})
+    rows += logs_events_rows(rows)
     reads["derived-logs-gb"] = dict(LOGS_GB_READ)
     rows += derive_logs_gb(rows)
     b = {"version": 2, "built_at": MTD[1], "tool": "tools/budget/build_budget.py", "month": MONTH,

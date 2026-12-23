@@ -34,3 +34,4 @@ jobs:
       # The file itself: exit 2 on a malformed file or a failed anchor. Flags print and do not fail.
       - run: python3 scripts/account_budget.py
       - run: python3 scripts/account_budget.py --render-check
+      - run: python3 tools/budget/build_budget.py --check-d4 docs/account-budget.json

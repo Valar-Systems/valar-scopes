@@ -440,6 +440,18 @@
    "shsr": "built",
    "missileer-live": "cut",
    "basemap-production": "off"
+  },
+  "today + D4 before v20": {
+   "opera-ten": "silent",
+   "shsr": "built",
+   "missileer-live": "now",
+   "basemap-production": "on-before-v20"
+  },
+  "today + D4 with v20": {
+   "opera-ten": "silent",
+   "shsr": "built",
+   "missileer-live": "now",
+   "basemap-production": "on-v20"
   }
  },
  "reads": {
@@ -577,6 +589,24 @@
    ],
    "totals": {},
    "note": "the (A) rows of kv-days, a row per UTC day: (A) crossed UTC midnight (ruled 2026-11-15, B2); MISS (recorded, not graded): 9.4 graded (A) 2026-11-13 alone, 630,612 against 1,080,000-1,320,000. The refresh ran staging 2026-11-13 17:25-17:44Z and production 2026-11-14 01:37-01:52Z (docs/route-refresh-2026-11.md), and the predicted set gave an event crossing UTC midnight no meaning. The data stand on records that are not this instrument: 2026-11-13 proxy-staging 628,713 equals S5's run-window read exactly; 567,930 of 2026-11-14 proxy's 570,544 sit inside P5's run window, and the other 2,614 are unattributed and not graded; this row's day: 2026-11-14"
+  },
+  "d4-line": {
+   "tool": "docs/account-budget.md section 12's arithmetic on tools/budget/d4_line.json (its inputs and their sources)",
+   "window": [
+    "2026-11-23T13:53:00Z",
+    "2026-11-23T14:02:00Z"
+   ],
+   "totals": {},
+   "note": "projected from measured inputs, so nothing to anchor; CPU figures are estimates from a sampled dataset"
+  },
+  "d4-before-v20": {
+   "tool": "section 12: production's own counts, read-only, 2026-12-06: workersInvocationsAdaptive (the builder blipscope-basemap) and Analytics Engine blipscope_proxy (/api/v1/blipscope/basemap); d4_line.json before_v20_*",
+   "window": [
+    "2026-12-02T13:12:13Z",
+    "2026-12-06T03:05:32Z"
+   ],
+   "totals": {},
+   "note": "measured, scaled to 30 days by the window's hours; the route's and the builder's own counts, so no account total to anchor; the fetches are sample-weighted (estimates)"
   },
   "derived-logs": {
    "tool": "requests x 3.175 events per invocation (account_cost_read.py A8)",
@@ -2101,6 +2131,126 @@
    "how": "the (A) route refresh, its UTC day 2026-11-14 (the whole day; a row per UTC day, ruled 2026-11-15)"
   },
   {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "r2_class_a",
+   "value": 67,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "33.5 builds and 285.0 fetches a month (measured: 4 and 34 in 85.9 h, x 8.3830): 2 puts a build (the lock + the package). PROJECTED. Production's R2 read of D4's slot (2026-12-06; 25 builds) fell OUTSIDE this model and is not graded: Class A 45 below [50, 55], Class B 162 over 101 (Put 45 / Get 103 / Head 59 / Delete 37). Open: (a) the model (handler.ts reads 3 times on a known-store miss, and an unknown-store build puts once); (b) R2's counts are not provably unsampled; (c) the window's edge"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "r2_class_b",
+   "value": 4449,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "33.5 builds and 285.0 fetches a month (measured: 4 and 34 in 85.9 h, x 8.3830): 2,732 GetObject / 22 builds a build, + 1 a fetch (the bound); the 14:01 pointer write excluded; not provably unsampled. PROJECTED. Production's R2 read of D4's slot (2026-12-06; 25 builds) fell OUTSIDE this model and is not graded: Class A 45 below [50, 55], Class B 162 over 101 (Put 45 / Get 103 / Head 59 / Delete 37). Open: (a) the model (handler.ts reads 3 times on a known-store miss, and an unknown-store build puts once); (b) R2's counts are not provably unsampled; (c) the window's edge"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "cpu_ms",
+   "value": 374731,
+   "read": "d4-before-v20",
+   "basis": "measured",
+   "cadence": "steady",
+   "how": "33.5 builds and 285.0 fetches a month (measured: 4 and 34 in 85.9 h, x 8.3830): 11,175.385 ms a build, the max of D4's unsampled production builds (HIGH)"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "requests",
+   "value": 285,
+   "read": "d4-before-v20",
+   "basis": "measured",
+   "cadence": "steady",
+   "how": "33.5 builds and 285.0 fetches a month (measured: 4 and 34 in 85.9 h, x 8.3830): 1 proxy request a fetch; the builder's binding calls bill CPU only"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "kv_read",
+   "value": 285,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "33.5 builds and 285.0 fetches a month (measured: 4 and 34 in 85.9 h, x 8.3830): at most 1 KV read a fetch (the bound)"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "r2_storage_gb",
+   "value": 0.007089,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "33.5 builds and 285.0 fetches a month (measured: 4 and 34 in 85.9 h, x 8.3830): 211,408 B a package (the largest), kept 30 days"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "r2_class_a",
+   "value": 128,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "64 builds and 2,880 fetches a month: 2 puts a build (the lock + the package). PROJECTED. Production's R2 read of D4's slot (2026-12-06; 25 builds) fell OUTSIDE this model and is not graded: Class A 45 below [50, 55], Class B 162 over 101 (Put 45 / Get 103 / Head 59 / Delete 37). Open: (a) the model (handler.ts reads 3 times on a known-store miss, and an unknown-store build puts once); (b) R2's counts are not provably unsampled; (c) the window's edge"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "r2_class_b",
+   "value": 10828,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "64 builds and 2,880 fetches a month: 2,732 GetObject / 22 builds a build, + 1 a fetch (the bound); the 14:01 pointer write excluded; not provably unsampled. PROJECTED. Production's R2 read of D4's slot (2026-12-06; 25 builds) fell OUTSIDE this model and is not graded: Class A 45 below [50, 55], Class B 162 over 101 (Put 45 / Get 103 / Head 59 / Delete 37). Open: (a) the model (handler.ts reads 3 times on a known-store miss, and an unknown-store build puts once); (b) R2's counts are not provably unsampled; (c) the window's edge"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "cpu_ms",
+   "value": 727366,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "64 builds and 2,880 fetches a month: P99 11,365.1 ms a build (an ESTIMATE: a sampled dataset; P99 for the maximum)"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "requests",
+   "value": 2880,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "64 builds and 2,880 fetches a month: 1 proxy request a fetch; the builder's binding calls bill CPU only"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "kv_read",
+   "value": 2880,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "64 builds and 2,880 fetches a month: at most 1 KV read a fetch (the bound)"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "r2_storage_gb",
+   "value": 0.01353,
+   "read": "d4-line",
+   "basis": "projected",
+   "cadence": "steady",
+   "how": "64 builds and 2,880 fetches a month: 211,408 B a package (the largest), kept 30 days"
+  },
+  {
    "product": "basemap-staging",
    "state": "now",
    "allowance": "logs_events",
@@ -2199,6 +2349,26 @@
    "basis": "derived",
    "cadence": "steady",
    "how": "levers's requests x 3.175"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "logs_events",
+   "value": 905,
+   "read": "derived-logs",
+   "basis": "derived",
+   "cadence": "steady",
+   "how": "d4-before-v20's requests x 3.175"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "logs_events",
+   "value": 9144,
+   "read": "derived-logs",
+   "basis": "derived",
+   "cadence": "steady",
+   "how": "d4-line's requests x 3.175"
   },
   {
    "product": "basemap-staging",
@@ -2399,6 +2569,46 @@
    "basis": "derived",
    "cadence": "steady",
    "how": "ingest 0.1120 GB x 7/30 (seven days' retention)"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "logs_ingest_gb",
+   "value": 0.001577,
+   "read": "derived-logs-gb",
+   "basis": "derived",
+   "cadence": "steady",
+   "how": "905 events x 1742.6 B (proxy, 5.5) / 1e9"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-before-v20",
+   "allowance": "logs_storage_gb",
+   "value": 0.000368,
+   "read": "derived-logs-gb",
+   "basis": "derived",
+   "cadence": "steady",
+   "how": "ingest 0.0016 GB x 7/30 (seven days' retention)"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "logs_ingest_gb",
+   "value": 0.015934,
+   "read": "derived-logs-gb",
+   "basis": "derived",
+   "cadence": "steady",
+   "how": "9,144 events x 1742.6 B (proxy, 5.5) / 1e9"
+  },
+  {
+   "product": "basemap-production",
+   "state": "on-v20",
+   "allowance": "logs_storage_gb",
+   "value": 0.003718,
+   "read": "derived-logs-gb",
+   "basis": "derived",
+   "cadence": "steady",
+   "how": "ingest 0.0159 GB x 7/30 (seven days' retention)"
   }
  ]
 }
