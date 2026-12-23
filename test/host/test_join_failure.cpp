@@ -280,6 +280,8 @@ int main(int argc, char** argv)
                      count(wmh, "wm.getWiFiSSID(true).length() != 0);") == 1 && count(wmh, "a.Save(") == 1 &&
                      count(wmh, "if (tries) savewatch::With([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });") == 1,
           "the setup page's callback asks that before it starts the attempt");
+    wired("F54", count(app, "savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)") == 1 && count(wmh + app, "VerdictNow(") == 2,
+          "main.cpp's own question after the portal carries the station too, and nobody else asks");
     wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
           "WiFiManager's asynchronous scans stay off: 'the station is on, so nothing old is waiting' rests on it");
 
