@@ -202,7 +202,7 @@ that the source does not contain), so section 4's "model within +/-20%" of a fix
 
 | route (Analytics Engine `index1`) | reads per request [low, high] | the branches | writes per request [low, high] |
 |---|---|---|---|
-| `/api/v1/blipscope/blips`, `/v1/blips` | **[1, 2]** | the floor only; the handler reads no KV | the `fw:` write, below |
+| `/api/v1/blipscope/blips`, `/v1/blips` | **[1, 2]** | the floor only; the handler reads no KV. From December 2026 to January 2027 a request from an s3-128 on firmware 20 can add 1: `cfg:short-list` (`shortlist.ts`), at most once a minute per isolate | the `fw:` write, below |
 | `/api/v1/blipscope/config`, `/v1/config` | **[2, 3]** | + `cfg:fleet` (`config.ts`, not cached) | 0 |
 | `/api/v1/blipscope/airports`, `/v1/airports` | **[1, 32]** | + 0 on a Cache API hit; up to `MAX_TILES` = 30 tile reads on a miss (`airports.ts`) | 0 |
 | `/api/v1/blipscope/enrich`, `/v1/enrich` | **[1, 16]** | low: a non-ICAO hex returns before any KV. High: `ac:<hex>` 1; on an `ac:` miss, up to 2 `tn:` (`buildMeta`, `resolveMeta`); the route key 1, its mirror on a miss 1, 2 `ap:` for plausibility; `ovr:` -> `pa:` -> `mil:` up to 3, only when identity or operator is missing; `tn:<type>` 1 when the name is missing; `resolvePhoto` 1-3 (hex, type, base type) | `ac:` on a miss [0, 1]; the route key on a miss [0, 1] |
@@ -387,7 +387,8 @@ be up to an hour behind.
 - **The field.** `RequestMetric` gains `fwKvRead` (0 or 1), set synchronously at the decision above, so `record()`
   sees it.
 - **On request rows, as `double5`, appended** (`metrics.ts:233`'s append-only rule). It adds no data point, so it
-  costs nothing in Analytics Engine.
+  costs nothing in Analytics Engine. *(December 2026: `double5` is taken. It is the number of aircraft on a radar
+  answer's row, `blob7 = 'n'`. This field was never built; it takes the next free double.)*
 - **No collision.** Every query that reads `double5` to `double8` today belongs to the usage family
   (`dashboard/src/analytics.ts:302-305`, `proxy/scripts/usage-stats.ts:73-184`). The code PR shows each is scoped by
   `blob1 = 'usage'` before it lands.
@@ -3216,7 +3217,8 @@ gives no reading.
 
 **The instrument, specified with the writer** (CLAUDE.md, "an instrument that fires into a void"):
 - Two doubles are APPENDED to the request point: `double5` = KV reads this request made, and `double6` = reads the
-  cache answered. Append-only: no existing blob or double moves.
+  cache answered. Append-only: no existing blob or double moves. *(December 2026: `double5` is taken, see #689's
+  instrument above. These two were never built; they take the next two free doubles, and BD1 to BD3 read those.)*
 - **The reader:** `tools/bill/enrich_reads_read.py` gains one line: reads per non-SKIP `/enrich` request, weighted as
   every reader here weights them, `sum(_sample_interval x double4 x double5) / sum(_sample_interval x double4)`, and the
   same for `double6`. It prints at every proxy-bill read, beside the trigger, so it is read where
