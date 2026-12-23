@@ -859,6 +859,7 @@ void setup()
   if (WiFiManagerHelpers::PortalProvisioned()) {
     // THE JOIN IS RECORDED HERE TOO. This restart comes before the line further down that records it, so a unit whose first
     // tries were rejected kept a stored WRONG PASSWORD about a password that worked, for its next setup screen to show.
+    if (connected) wifikeep::MarkOldKept(false);
     if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);
     Serial.println("[WiFi] provisioned via the portal -- restarting so the config server can bind :80");
     DrawSplash(tft, backbuffer, "Wi-Fi saved", "Starting up...");

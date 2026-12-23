@@ -30,16 +30,19 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 RESET = os.path.join("src", "FactoryReset.cpp")
 WATCHDOG = os.path.join("src", "NetWatchdog.cpp")
+PAGE = os.path.join("src", "ConfigurationWebServer.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_wifi_keep"
 WIRED = "check_wifi_keep_wired"
 CHECKS = 17
-RULES = 4
+RULES = 6
 
 ONLY = "{ return tries && networkSaved && !credsOnHost; }"
 ASK = "            wifikeep::AtSaveNow(tries, saved);\n"
 KEEP = "  if (connected) wifikeep::AfterJoinNow();\n"
 FORGET = "            wifikeep::BeforeForget();"
+MARK = "                    if (s.failedSinceSave && wifikeep::TheState().held) wifikeep::MarkOldKept(true);\n"
+CLEAR = "    if (connected) wifikeep::MarkOldKept(false);\n"
 STORE_THEN_WRITE = ("    else if (!d.StoreInFlash()) k = Kept::StorageRefused;\n"
                     "    else if (!d.Write(c)) k = Kept::WriteRefused;\n")
 
@@ -64,6 +67,11 @@ PLANTS = [
     ("P15 it is kept only after a Save that had a name", APP, KEEP, "  if (connected && saveHadName) wifikeep::AfterJoinNow();\n", {"K3"}),
     ("P16 only a factory reset reaches flash", RESET, FORGET, "            if (tier == Tier::Factory) wifikeep::BeforeForget();", {"K4"}),
     ("P17 somebody else sets the storage", WATCHDOG, "    WiFi.mode(WIFI_OFF);\n", "    WiFi.mode(WIFI_OFF);\n    esp_wifi_set_storage(WIFI_STORAGE_RAM);\n", {"K5"}),
+    ("P18 a new unit that joined late says it went back", GLUE, MARK, MARK.replace(" && wifikeep::TheState().held", ""), {"K6"}),
+    ("P19 a join from the setup page leaves the line up", APP, CLEAR, "", {"K6"}),
+    ("P20 the page names a button it does not have", PAGE, "it had. To change it, use Reset WiFi.", "it had. To change it, use Reset Wi-Fi.", {"K7"}),
+    ("P21 one page's button is renamed", PAGE, '<div class="mt"><button type="button" id="resetwifi" class="btn-danger">Reset WiFi<',
+     '<div class="mt"><button type="button" id="resetwifi" class="btn-danger">Reset Wi-Fi<', {"K7"}),
 ]
 
 
@@ -101,7 +109,7 @@ def main():
                 print(f"  RIG {label}: the anchor occurs {original.count(old)} times: {old!r}")
                 return 2
             root = os.path.join(tmp, f"p{i}")
-            for f in (RULE, ESP, GLUE, APP, RESET, WATCHDOG, os.path.join(TESTDIR, TEST + ".cpp")):
+            for f in (RULE, ESP, GLUE, APP, RESET, WATCHDOG, PAGE, os.path.join(TESTDIR, TEST + ".cpp")):
                 os.makedirs(os.path.dirname(os.path.join(root, f)), exist_ok=True)
                 shutil.copy(os.path.join(ROOT, f), os.path.join(root, f))
             target = os.path.join(root, rel)

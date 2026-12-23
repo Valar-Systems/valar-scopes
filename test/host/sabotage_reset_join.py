@@ -28,7 +28,7 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 
 SOURCE = os.path.join("src", "FactoryReset.cpp")
 TEST = "test_reset_join"
-CHECKS = 9
+CHECKS = 10
 CLEAR = "        if (ClearNamespace(wifinvs::JOIN_NS))\n            note(wifinvs::JOIN_NS);\n"
 
 FORGET = ("            wifikeep::BeforeForget();   // H1: or a driver on RAM forgets only the RAM copy\n"
@@ -36,15 +36,15 @@ FORGET = ("            wifikeep::BeforeForget();   // H1: or a driver on RAM for
 
 # (label, file, old, new, the checks that must go red)
 PLANTS = [
-    ("PL1 the join record is not cleared", SOURCE, CLEAR, "", {"J1", "J2", "J3", "J5"}),
+    ("PL1 the join record is not cleared", SOURCE, CLEAR, "", {"J1", "J2", "J3", "J5", "J7"}),
     ("PL2 the join record is cleared by the factory tier only", SOURCE, CLEAR,
      "        if (tier == Tier::Factory && ClearNamespace(wifinvs::JOIN_NS))\n            note(wifinvs::JOIN_NS);\n",
-     {"J1", "J3", "J5"}),
+     {"J1", "J3", "J5", "J7"}),
     ("PL3 only the last failure is removed, by key; the counter stays", SOURCE, CLEAR,
      "        {\n            Preferences p;\n            if (p.begin(wifinvs::JOIN_NS, false)) {\n"
      '                p.remove("lastfail");\n                p.end();\n            }\n        }\n'
      "        note(wifinvs::JOIN_NS);\n",
-     {"J3"}),
+     {"J3", "J7"}),
     ("PL4 the settings are cleared by the Wi-Fi tier too", SOURCE, CLEAR,
      CLEAR + "        ClearNamespace(\"config\", PRESERVE_KEY);\n", {"J4"}),
     ("PL5 the driver is put on flash after the credentials are forgotten", SOURCE, FORGET,

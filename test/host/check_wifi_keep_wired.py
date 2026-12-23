@@ -8,6 +8,10 @@ read from the source with its comments gone. test_wifi_keep.cpp proves the rule;
       restart that follows a join.
   K4  factoryreset::Perform calls wifikeep::BeforeForget() right before it forgets the credentials, for both tiers.
       (That it runs first is test_reset_join's J6.)
+  K6  the mark for the settings page ("oldkept") is set in one place, when a failure since a Save is drawn AND the Save was held in
+      RAM, and cleared in one place, on a join from the setup page before the restart.
+  K7  the settings page carries fe's sentence, word for word, once; the button it names is spelled that way on every page;
+      both v21 pages (Blipscope, Weatherscope) answer OLD_WIFI from the mark; the mark is a yes or no.
   K5  esp_wifi_set_storage is called only in include/WifiKeepEsp.h, once for RAM and once for flash.
 
     python -I test/host/check_wifi_keep_wired.py <repo root>   exit 0 wired; 1 a rule not wired; 2 the rig
@@ -17,6 +21,10 @@ import re
 import sys
 
 TOKENS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'|//[^\n]*|/\*.*?\*/', re.S)
+
+
+LINE = ("The last Wi-Fi network you entered could not be joined, so this device went back to the one it had. "
+        "To change it, use Reset WiFi.")
 
 
 def code(path):
@@ -87,6 +95,21 @@ def main():
                         calls[os.path.relpath(p, root).replace(os.sep, "/")] = sorted(found)
     check(calls == {"include/WifiKeepEsp.h": ["WIFI_STORAGE_FLASH", "WIFI_STORAGE_RAM"]},
           "K5", f"esp_wifi_set_storage is called at {calls}")
+
+    joined = body(app, app.index("if (WiFiManagerHelpers::PortalProvisioned()) { if (connected)")) if restart > 0 else ""
+    check(glue.count("MarkOldKept(") == 1 and app.count("MarkOldKept(") == 1
+          and "if (s.failedSinceSave && wifikeep::TheState().held) wifikeep::MarkOldKept(true);" in glue
+          and "if (connected) wifikeep::MarkOldKept(false);" in joined and "ESP.restart();" in joined,
+          "K6", "the mark is not set only for a held Save that failed, or not cleared by a join from the setup page")
+
+    page = code(os.path.join(root, "src", "ConfigurationWebServer.cpp"))
+    esp = code(os.path.join(root, "include", "WifiKeepEsp.h"))
+    buttons = re.findall(r'id="resetwifi"[^>]*>([^<]*)<', page)
+    check(page.count("wk.textContent='" + LINE + "';") == 1 and "if('%OLD_WIFI%'==='1'){" in page
+          and len(buttons) >= 9 and set(buttons) == {"Reset WiFi"}
+          and page.count('if (var == "OLD_WIFI") return wifikeep::OldKept() ? "1" : "";') == 2
+          and re.findall(r'p\.(put\w+|get\w+)\("oldkept"', esp) == ["putBool", "getBool"],
+          "K7", "the settings page's line, its button or its answer is not as ruled")
 
     print(f"{n} checks, {len(bad)} failures")
     return 1 if bad else 0

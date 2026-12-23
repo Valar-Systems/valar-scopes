@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <string.h>
 
 #include "WifiKeep.h"
+#include "WifiNvsNames.h"
 #include "variants/Variant.h"
 
 /** The board's side of WifiKeep.h. The only file that calls esp_wifi_set_storage (check_wifi_keep_wired.py, K5). */
@@ -54,6 +56,26 @@ inline void BeforeForget()
         EspDriver d;
         d.StoreInFlash();
     }
+}
+
+/**
+ * "The unit went back to the network it had": a yes or no for the settings page, never a name. Set when a Save held in RAM
+ * has failed; gone at a join from the setup page, and at both resets, which clear this namespace. The stored failure
+ * ("lastfail") can't say it: a new unit that joins late with the pair it was given stores one too.
+ */
+inline void MarkOldKept(bool on)
+{
+    Preferences p;
+    if (!p.begin(wifinvs::JOIN_NS, false)) return;
+    if (on) p.putBool("oldkept", true);
+    else if (p.isKey("oldkept")) p.remove("oldkept");
+    p.end();
+}
+
+inline bool OldKept()
+{
+    Preferences p;
+    return p.begin(wifinvs::JOIN_NS, true) && p.getBool("oldkept", false);
 }
 
 } // namespace wifikeep

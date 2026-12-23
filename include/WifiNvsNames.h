@@ -13,7 +13,8 @@ namespace wifinvs
 
     /// The join record: "fails" (consecutive failed boots, which stretch the portal) and "lastfail" (the last
     /// failure's reason, which the setup screen's title names). Cleared by a successful join, and by a Wi-Fi or
-    /// factory reset, because both are about the network the device was given.
+    /// factory reset, because both are about the network the device was given. And "oldkept" (WifiKeepEsp.h), which
+    /// only a join from the setup page or a reset clears.
     constexpr char JOIN_NS[] = "wifi-join";
 }
 

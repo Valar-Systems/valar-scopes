@@ -445,6 +445,7 @@ namespace WiFiManagerHelpers
                     w.title = s.title;
                     w.fg = s.amber ? lgfx::color888(255, 176, 0) : lgfx::color888(0, 255, 0);
                     if (s.failedSinceSave) PersistJoinFailure(v.reason);
+                    if (s.failedSinceSave && wifikeep::TheState().held) wifikeep::MarkOldKept(true);
                     DrawSetupQrScreen(*w.tft, *w.fb, w.fg, w.title, WiFiManagerName().c_str());
                     static const char* const WHY[] = { "a new Save, still trying", "the key was rejected twice",
                                                        "the time limit", "the tries are over" };
