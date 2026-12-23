@@ -237,9 +237,9 @@
   <section class="blk">
     <h2 id="setup">Setting it up</h2>
     <p>Your Blipscope is already running; a DIY Kit is too, once it's
-       <a href="#kit">assembled</a>. It needs two things from you: your Wi-Fi, and
-       where you are. Your Wi-Fi must be 2.4 GHz; it cannot see a network that is
-       5 GHz only.</p>
+       <a href="#kit">assembled</a>. It needs three things from you: your Wi-Fi,
+       where you are, and one press of <b>Verify this device</b>. Your Wi-Fi must be
+       2.4 GHz; it cannot see a network that is 5 GHz only.</p>
 
     <h3>First boot</h3>
     <ol>
@@ -277,6 +277,11 @@
     <p>Then set <b>Radius</b> — how far out the scope reaches, in miles, kilometres
        or nautical miles. It is capped at about 222 km / 138 mi to stay inside the
        data rate limits.</p>
+
+    <h3>Verify your device</h3>
+    <p>On the same config page, press <b>Verify this device</b> and tick the box in
+       the window that opens. You do this once. Until then no aircraft arrive, and
+       the radar stays empty even with the right location.</p>
   </section>
 
   <section class="blk">
@@ -343,7 +348,11 @@
 
     <div class="fix">
       <div class="q">The radar looks empty, or the aircraft aren't moving</div>
-      <p><b>Check your location first.</b> A mistyped latitude/longitude points
+      <p><b>Check that it's verified.</b> Open the config page. If a red box there
+         says <b>Verify this device</b>, press the button and tick the box. An
+         unverified Blipscope shows a running sweep and no aircraft. After about
+         15 minutes the screen says NEEDS VERIFY, with the address to open.</p>
+      <p><b>Check your location next.</b> A mistyped latitude/longitude points
          the scope at empty sky, and that looks exactly like a broken feed. With no
          location at all, the screen says SET YOUR LOCATION instead. See
          <a href="#setup">Setting your location</a>.</p>
@@ -365,8 +374,9 @@
       <p>All three clear themselves the moment data arrives — the scope snaps back
          to colour and the sweep restarts. If it stays red, the device has lost
          its internet connection; power-cycle it, and check your network is up.</p>
-      <p>And sometimes the sky really is empty. With no banner and a running sweep,
-         you are seeing everything there is — which at night, or away from the
+      <p>And sometimes the sky really is empty. If your Blipscope is verified, the
+         location is right, and the sweep runs with no banner, you are seeing
+         everything there is — which at night, or away from the
          airways, can genuinely be nothing.</p>
     </div>
 
@@ -425,9 +435,10 @@
   <section class="blk">
     <h2 id="data">Where your flight data comes from</h2>
 
-    <h3>Blipscope Cloud — on by default, nothing to set up</h3>
+    <h3>Blipscope Cloud — on by default</h3>
     <p>Your device ships pointed at <b>Blipscope Cloud</b>, and for almost everyone
        that is the whole story. There is no account to make and no key to paste.
+       You press <b>Verify this device</b> once.
        Three years of cloud service are included. The three years start the day you
        first set Blipscope up, and after that the cloud service continues with an
        optional subscription. Every Blipscope on our list of earlier devices, frozen
