@@ -1683,8 +1683,11 @@ void AircraftManager::Initialise()
     // a full interval; subtracting the interval (unsigned millis() wraparound)
     // makes the next "now - lastFetch >= fetchInterval" check true at any uptime.
     lastFetch = millis() - fetchInterval;
+    // Nothing merged yet: what was just saved may be the cure, so it gets its own full time (docs/no-first-picture.md).
+    if (lastGoodDataMs == 0) pictureAskedMs = 0;
     pollOwn = pollcadence::OwnNumber(DeviceIdentity::LeaderboardId().c_str());
 #ifdef FEATURE_CLOUD_FEED
+    cloudRefusedLast = false;   // rule 8 of StaleLook.h: that answer was to the old settings
     // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
     mergedEpoch = 0;
     ++placeSeq;   // and no picture of the old one, even one still on its way, sets a mark for it (PictureAge.h)
@@ -2107,7 +2110,7 @@ unsigned long AircraftManager::CurrentPollIntervalMs() const
 bool AircraftManager::IsDataStale() const
 {
     if (lastGoodDataMs == 0)
-        return false; // nothing merged yet: that's "starting up", not "stale"
+        return NoPictureYet(); // nothing merged yet: that's "starting up", not "stale", for the first 75 s
     const unsigned long ageMs = (millis() - lastGoodDataMs) + dataLagAtMergeMs;
     unsigned long thresholdMs = 3UL * CurrentPollIntervalMs();
 #ifdef FEATURE_CLOUD_FEED
@@ -2129,10 +2132,27 @@ unsigned long AircraftManager::DataAgeMs() const
     return (millis() - lastGoodDataMs) + dataLagAtMergeMs;
 }
 
+// Rule 7 of StaleLook.h (docs/no-first-picture.md): "starting up" has an end.
+bool AircraftManager::NoPictureYet() const
+{
+    return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);
+}
+
+// Rule 8 of StaleLook.h (docs/no-first-picture.md, amendment 2). It holds only at 75 s or beyond, so StaleLineShows is true.
+bool AircraftManager::NeedsVerifyLine() const
+{
+#ifdef FEATURE_CLOUD_FEED
+    return NeedsReverify() || stalelook::NeedsFirstKey(useCloudSource, !cloudKey.isEmpty(), cloudRefusedLast,
+                                                       SweepSuppressed());
+#else
+    return false;
+#endif
+}
+
 AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
 {
     if (lastGoodDataMs == 0)
-        return StaleStage::Live; // starting up, not stale
+        return NoPictureYet() ? StaleStage::NoData : StaleStage::Live; // starting up, not stale, until rule 7 ends it
 
     // Escalate once the picture is old enough that a passing glance must not read
     // it as live. 75 s is deliberately well past a few missed polls (which are
@@ -2180,7 +2200,7 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
     // useless: it points the owner at their network, their router, their wifi,
     // anywhere except the one thing that fixes it. The most specific true statement
     // available is the one to show.
-    if (NeedsReverify()) {
+    if (NeedsVerifyLine()) {
         colour = lgfx::color888(255, 64, 48);
         // Deliberately not "unauthorized", "rejected" or "invalid key": a fleet-wide
         // credential rotation lights this on every board at once, and the owner did
@@ -2197,7 +2217,7 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
                                    : stage == StaleStage::Aging   ? stalelook::Rung::Aging
                                                                   : stalelook::Rung::NoData;
         colour = rung == stalelook::Rung::NoData ? lgfx::color888(255, 64, 48) : lgfx::color888(255, 176, 40);
-        family = stalelook::Wording(rung, ageS, buf);
+        family = NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf);
     }
 
     // LARGER, ON ITS OWN BOX (the owner, 2026-12-08): Font0 at twice its size -- 14 px capitals on the 1.28, the zoom
@@ -2266,7 +2286,7 @@ bool AircraftManager::StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, 
                                   stalelook::Remedy& rr) const
 {
 #ifdef FEATURE_CLOUD_FEED
-    if (!NeedsReverify()) return false;
+    if (!NeedsVerifyLine()) return false;
     const IPAddress ip = WiFi.localIP();
     if (ip != IPAddress((uint32_t)0)) {
         c.setTextSize(1);
@@ -3532,6 +3552,9 @@ void AircraftManager::RunFetchTask()
 
 void AircraftManager::RequestFetch()
 {
+    const unsigned long now = millis();
+    if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;   // rule 7's clock (docs/no-first-picture.md)
+
     FetchRequest* req = new FetchRequest();
     req->lat = lat; req->lon = lon; req->radLat = radLat; req->radLon = radLon;
     req->local = useLocalSource;
@@ -4388,6 +4411,7 @@ void AircraftManager::ConsumeFetchResult()
     // must be instant and unconditional, because the fix (a re-verify) is only
     // observable to the customer through this indicator going away.
     if (res->kind == FetchKind::Feed && useCloudSource) {
+        cloudRefusedLast = res->cloudAuthRejected;
         constexpr uint8_t   REVERIFY_MIN_STREAK = 5;
         constexpr unsigned long REVERIFY_MIN_MS = 15UL * 60UL * 1000UL; // 15 min
 
