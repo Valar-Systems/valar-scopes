@@ -2298,9 +2298,11 @@ fi
 note_block $? "the board's own share of a slower pace"
 
 # Two texts an owner should not see (docs/follow-line-and-tab.md): the bench's timing line on the radar, and a tab that does
-# not exist. The rows (check_follow_line_and_tab.py) and their plants (test/host/sabotage_follow_line_and_tab.py).
+# not exist. And a Save that says nothing when the box at fault is on another tab (docs/save-other-tab.md, row T3; the browser
+# half, save_other_tab.mjs, needs Chrome or Edge and is run by hand). The rows (check_follow_line_and_tab.py) and their plants
+# (test/host/sabotage_follow_line_and_tab.py).
 echo
-echo "== Two texts an owner should not see: the follow timing line, the missing tab =="
+echo "== Two texts an owner should not see, and a Save that says nothing =="
 (
   fail=0
 if [ -z "$PY" ]; then

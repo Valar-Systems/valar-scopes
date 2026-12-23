@@ -75,10 +75,11 @@ async function probe() {
     if (document.activeElement) document.activeElement.blur();
   };
   const pointedAt = (el) => el.checkVisibility() && el.getClientRects().length > 0 && document.activeElement === el;
+  // validity.valid, never checkValidity(): that call sends the same event a refused Save does, so the page would act on it.
   const spoil = (el) => {
     if (el.required) el.value = "";
     else el.value = el.max !== "" ? String(Number(el.max) + 1) : String(Number(el.min) - 1);
-    if (el.checkValidity()) out.notes.push("could not spoil " + el.name);
+    if (el.validity.valid) out.notes.push("could not spoil " + el.name);
   };
   const boxes = [...form.querySelectorAll("input[min],input[max],input[required]")].filter((i) => i.type !== "range");
   const saveTabs = [...document.querySelectorAll(".navb")].map((b) => b.dataset.go).filter((n) => n !== "about");
@@ -100,7 +101,7 @@ async function probe() {
   reset();
   const source = document.getElementById("data-source"), details = document.getElementById("local-details");
   source.value = "local"; source.dispatchEvent(new Event("change"));
-  if (details.checkValidity()) out.notes.push("P2 the question is not required");
+  if (details.validity.valid) out.notes.push("P2 the question is not required");
   tab("labels");
   out.rows.P2 = (await save()) === 0 && pointedAt(details);
 

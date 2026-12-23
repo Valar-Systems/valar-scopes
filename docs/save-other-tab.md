@@ -55,3 +55,13 @@ In `sabotage_follow_line_and_tab.py` (T3 red, nothing else) and in the browser (
 - Safari and Firefox. The behaviour used is in the HTML standard, but it is run here only in Chrome or Edge.
 - A coordinate the page cannot read is refused by the page's own script, not by the browser. It says so beside Save, on any tab,
   and is unchanged.
+
+## Results, on the PC (2026-12-23)
+
+- **Main 2597432a, in Chrome:** P1, P2 and P5 False, P3 and P4 True. T3 False. As predicted.
+- **The fix, in Chrome:** P1 to P5 True. T3 True. The boxes found: radius, time zone offset, radar up, lookup distance, MQTT port.
+- **Sabotages:** S5 to S9 as predicted, both in the browser and in T3.
+- **One rig fault, found and put right.** The first browser run on the fix read P1, P2 and P5 False. The probe asked each box
+  `checkValidity()` to make sure it was bad, and that call sends the same event a refused Save does, so the page had acted before
+  Save was pressed. It now reads `validity.valid`, which sends nothing. Main was run again with the corrected probe: the same rows
+  as before. The page and the predictions were not changed.
