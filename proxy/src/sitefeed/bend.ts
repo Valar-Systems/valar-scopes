@@ -411,7 +411,7 @@ export async function sitefeedHealth(env: Env, nowMs: number = Date.now(), cache
 /**
  * The service-binding entrypoint: `[[services]] service = "blipscope-proxy", entrypoint = "BendFeed"`.
  * BEND ONLY, BY CONSTRUCTION: adsb.fi's OK (Daniel, 2026-10-21) covers Bend and nothing else, so `snapshot()` takes
- * no place. Adding one is a licensing change, not a feature -- it needs Samuli's OK first (test B12 refuses it).
+ * no place. Adding one is a licensing change, not a feature -- it needs adsb.fi's OK first (test B12 refuses it).
  */
 export class BendFeed extends WorkerEntrypoint<Env> {
   async snapshot(): Promise<SiteFeedResponse> {

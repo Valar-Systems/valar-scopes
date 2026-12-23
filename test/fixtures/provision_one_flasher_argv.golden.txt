@@ -1,0 +1,5 @@
+provision token present: True
+esptool log: <path>
+STEP write
+STEP verify
+RESULT OK <device-id>

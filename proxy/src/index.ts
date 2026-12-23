@@ -160,7 +160,10 @@ function apiEndpoint(pathname: string): { edition: "blipscope" | "weatherscope";
 // rather than held as bytes because these are served rarely (a human arriving,
 // not a fleet polling), and max-age=300 matches the leaderboard page -- markup
 // changes on deploys, so five minutes is the cost of being wrong.
-function staticPage(html: string, status = 200): Response {
+//
+// `asIs` adds no-transform: nothing on the way out may add a script to the page (or
+// compress it). Used for the activation page.
+function staticPage(html: string, status = 200, asIs = false): Response {
   const bytes = new TextEncoder().encode(html);
   // A 404 gets a SHORT cache. The 300 s that suits a live page would keep
   // serving "not found" for five minutes after the page it names starts
@@ -171,7 +174,7 @@ function staticPage(html: string, status = 200): Response {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Length": String(bytes.byteLength),
-      "Cache-Control": status === 200 ? "public, max-age=300" : "public, max-age=30",
+      "Cache-Control": (status === 200 ? "public, max-age=300" : "public, max-age=30") + (asIs ? ", no-transform" : ""),
     },
   });
 }
@@ -286,7 +289,7 @@ async function route(
   if (url.pathname === `${PAGE_PREFIX}/enroll`) {
     return request.method === "POST"
       ? handleEnroll(request, env)
-      : staticPage(enrollHtml(env.TURNSTILE_SITEKEY ?? ""));
+      : staticPage(enrollHtml(env.TURNSTILE_SITEKEY ?? ""), 200, true);
   }
   // THE SHORT URL, and it is not a nicety. The device's fallback text tells a
   // customer with no internet on that machine to TYPE this on their phone, next
@@ -434,7 +437,7 @@ async function route(
   // airport routes read together.
   const airportMatch = api.suffix.match(/^airport\/([^/]+)$/);
   if (airportMatch) return handleAirportByCode(env, airportMatch[1] as string);
-  if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env);
+  if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env, auth.deviceId);   // the verified id, never the body
   const enrichMatch = api.suffix.match(/^enrich\/([^/]+)$/);
   // Santa may answer first, and only here (src/santa/santa.ts): the screen service calls handleEnrich without him.
   if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta, santaEnrich);

@@ -40,11 +40,13 @@ import argparse
 import csv
 import hashlib
 import hmac
+import importlib.util
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -216,9 +218,150 @@ def find_nvs_gen() -> Path:
     return p
 
 
+# ---------------------------------------------------------------------------
+# THE BENCH-BOARD GUARD (REG-PROVISION-GUARD; the owner, 2026-12-17 and 2026-12-22).
+#
+# A provisioning script touches a port only if (a) a port was given, (b) the port's
+# USB serial is not a bench board's -- decided BEFORE any esptool call, because
+# read_mac itself resets the chip -- and (c) the MAC is not a bench board's, decided
+# as soon as the MAC is known and BEFORE any write, build or mint. Minting comes
+# before writing in provision(), so a late check would mint production keys for
+# bench MACs.
+#
+# The bench list is the owner's local board registry, read through board-port.py's
+# own read_registry() (one reader for one file): BLIPSCOPE_BOARDS_FILE, else
+# ~/.config/blipscope/boards. FAIL-CLOSED: a registry that is missing, malformed or
+# inside a git tree refuses every port. Serials and MACs are compared as 12 upper-case
+# hex digits, colons and dashes removed (USB-Serial-JTAG spells the MAC with colons,
+# TinyUSB without). A refusal names a board by its label, never its serial or MAC.
+#
+# NOT CLAIMED: the port list is the HOST's word ("a port list is never a
+# board-present signal"), so (b) is a host-side screen; the MAC check is the
+# backstop for writes and mints, not for read_mac's own reset. A bench board reached
+# through its USB-UART bridge (a CH343 port, whose serial is not the MAC) passes (b);
+# only (c) stops it, after read_mac has reset it -- a by-hand path (the batch sees
+# native USB ports only). Registering each bridge's serial is a later item. On provision_one's
+# CLI path the MAC is the caller's argument, not read off the board, so there the
+# port's identity rests on (b) and on valar-flasher's own two refusals upstream.
+# ---------------------------------------------------------------------------
+PORT_WAIT_S = 10.0     # a port that is not listed is looked for this long (esptool's connect span)
+PORT_POLL_S = 0.5
+PORT_LISTER = None     # tests plant a function -> [(device, serial-or-None)]; None = pyserial
+SLEEP = time.sleep     # tests plant a fake clock
+NOW = time.monotonic
+_board_port = None
+
+
+def _bp():
+    """scripts/board-port.py, loaded once: its read_registry() and its BOARDS labels."""
+    global _board_port
+    if _board_port is None:
+        spec = importlib.util.spec_from_file_location("board_port", Path(__file__).parent / "board-port.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _board_port = mod
+    return _board_port
+
+
+def norm_hex12(s) -> str | None:
+    """'90:70:..' / '90-70-..' / '9070..' -> twelve upper-case hex digits; else None."""
+    h = re.sub(r"[^0-9A-Fa-f]", "", str(s or "")).upper()
+    return h if len(h) == 12 else None
+
+
+class BenchListError(Exception):
+    pass
+
+
+def bench_list() -> dict:
+    """{SERIAL: registry name}. Raises BenchListError (naming the path, never a value)."""
+    bp = _bp()
+    try:
+        reg = bp.read_registry()
+    except bp.NoRegistry as e:
+        raise BenchListError(str(e))
+    out = {}
+    for name, serial in reg.items():
+        n = norm_hex12(serial)
+        if n is None:
+            raise BenchListError(f"the board registry {bp.registry_path()}: an entry is not a serial")
+        out[n] = name
+    return out
+
+
+def _who(name: str) -> str:
+    """'a bench board (E2:08, blipscope-bench)', or 'a bench board' when no label is known."""
+    try:
+        label = _bp().BOARDS.get(name, (None,))[0]
+    except Exception:
+        label = None
+    return f"a bench board ({label}, {name})" if label else "a bench board"
+
+
+def _list_ports():
+    if PORT_LISTER is not None:
+        return list(PORT_LISTER())
+    from serial.tools import list_ports  # pyserial; a missing module is a refusal, below
+    return [(p.device, getattr(p, "serial_number", None)) for p in list_ports.comports()]
+
+
+_NOT_LISTED = object()
+
+
+def _port_serial(port: str, wait: float):
+    """The port's USB serial (normalised, or None if it has none), or _NOT_LISTED after
+    looking for `wait` seconds. No port is opened."""
+    end = NOW() + wait
+    while True:
+        for dev, serial in _list_ports():
+            if str(dev).upper() == str(port).upper():
+                return norm_hex12(serial)
+        if NOW() >= end:
+            return _NOT_LISTED
+        SLEEP(PORT_POLL_S)
+
+
+def bench_refusal(port, mac=None, *, wait: float | None = None) -> str | None:
+    """None = go on. Otherwise ONE line saying why this port must not be touched.
+    Never raises: a guard that crashes is a guard that was skipped."""
+    try:
+        if not port:
+            return "no port given -- refused: a provisioning script never picks a board itself"
+        try:
+            reg = bench_list()
+        except BenchListError as e:
+            return f"{e} -- refused, nothing touched"
+        try:
+            serial = _port_serial(port, PORT_WAIT_S if wait is None else wait)
+        except ImportError:
+            return "cannot list the USB ports (pyserial is missing) -- refused, nothing touched"
+        if serial is _NOT_LISTED:
+            return f"the port {port} is not listed -- refused, nothing touched"
+        if serial is not None and serial in reg:
+            return f"{port} is {_who(reg[serial])}, by its USB serial -- refused, nothing touched"
+        m = norm_hex12(mac) if mac else None
+        if m is not None and m in reg:
+            return f"{port} is {_who(reg[m])}, by its MAC -- refused, nothing written"
+        return None
+    except Exception as e:
+        return f"the bench-board guard failed ({type(e).__name__}) -- refused, nothing touched"
+
+
+def require_bench_list() -> None:
+    """At a script's start: an unusable registry stops the run before anything is touched."""
+    try:
+        bench_list()
+    except BenchListError as e:
+        die(f"{e} -- refusing to provision without the bench-board list")
+
+
 def read_mac(esptool_cmd: list[str], dashed: bool, port: str | None) -> str:
     """Read the factory MAC over USB. No app boot required, so this works on a
-    blank board straight off the reel."""
+    blank board straight off the reel. Refuses a missing port and a bench board's
+    port BEFORE its esptool call: read_mac resets the chip."""
+    why = bench_refusal(port)
+    if why:
+        die(why)
     cmd = esptool_cmd + (["--port", port] if port else []) + ["read-mac" if dashed else "read_mac"]
     print(f"  $ {' '.join(cmd[2:])}")
     try:
@@ -358,7 +501,7 @@ def append_log(log: Path, env: str, mac: str, dev_id: str, source: str = "provis
 def main() -> None:
     ap = argparse.ArgumentParser(description="Provision one board with a per-device key.")
     ap.add_argument("--env", required=True, help="PlatformIO env, e.g. blipscope-s3-128-cloud")
-    ap.add_argument("--port", help="serial port (auto-detect if omitted)")
+    ap.add_argument("--port", help="serial port (required: a provisioning script never picks a board itself)")
     ap.add_argument("--cloud-url", help="also bake this into NVS as cloud-url")
     ap.add_argument("--verify-url", required=True, help="the Worker to mint from and verify against")
     ap.add_argument("--token-file", help="the bench's PROVISION_TOKEN (default: provision_one.DEFAULT_TOKEN_FILE)")
@@ -367,6 +510,11 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", help="compute and report; flash nothing")
     ap.add_argument("--log", default=str(REPO / "provisioned.csv"), help="append a record here")
     args = ap.parse_args()
+    # The bench-board guard, before anything else runs. Auto-detecting a port is how
+    # a bench board gets provisioned; a missing or unusable registry stops here too.
+    if not args.port:
+        die(bench_refusal(None))
+    require_bench_list()
 
     # Imported here, not at the top: provision_one imports THIS module.
     import importlib.util as _ilu
@@ -390,6 +538,10 @@ def main() -> None:
     esptool_cmd, dashed = find_esptool()
 
     mac = read_mac(esptool_cmd, dashed, args.port)
+    # (c): the MAC the chip just gave, before it is printed, minted or written.
+    why = bench_refusal(args.port, mac)
+    if why:
+        die(why)
     dev_id = device_id(mac, salt)
     print(f"  MAC        {mac}")
     print(f"  deviceId   {dev_id}          (salt {salt!r})")

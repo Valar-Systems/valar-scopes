@@ -39,9 +39,13 @@ describe("WS2: crops from R2 tiles equal crops from the flat grid", () => {
     expect(airports.every((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon))).toBe(true);
   });
 
-  it("200 / 200 crops through the worker are byte-identical to the flat reference", async () => {
+  // The 200 crops, one test per range: 4 x 50 = the CONTROL's 200. As one test it ran 2-7 s on CI, and CI's pool drop
+  // ("Network connection lost") hits whatever test is running, the long ones most (docs/wx-test-timeouts.md); each
+  // part does a quarter of the calls. On Windows, when a part is already red, a later part can abort the file with
+  // EBUSY; the run stays red.
+  it.each(RANGES)("r=%i: 50 / 50 crops through the worker are byte-identical to the flat reference", async (r) => {
     let same = 0, n = 0;
-    for (const a of airports) for (const r of RANGES) {
+    for (const a of airports) {
       n++;
       const res = await call(apiRequest(`/api/v1/blipscope/wx/cref?lat=${a.lat.toFixed(2)}&lon=${a.lon.toFixed(2)}&r=${r}`));
       expect(res.status, `${a.id} r=${r}`).toBe(200);
@@ -49,10 +53,10 @@ describe("WS2: crops from R2 tiles equal crops from the flat grid", () => {
       const want = encodeBox(CONUS, epoch, cropCellBox(CONUS, quantise(a.lat, a.lon, r)), cellFlat).bytes;
       if (got.length === want.length && got.every((b, i) => b === want[i])) same++;
     }
-    console.log(`WS2 identical ${same} / ${n}`);
-    expect(same).toBe(200);
-    // An explicit timeout with margin (docs/wx-test-timeouts.md): CI read it at 2.0-3.5 s, and 5.6 s on a slow runner,
-    // past vitest's 5 s default. 60 s is 10.7x the worst reading. The check is unchanged.
+    console.log(`WS2 identical r=${r} ${same} / ${n}`);
+    expect(same).toBe(50);
+    // An explicit timeout with margin (docs/wx-test-timeouts.md): CI read the whole 200 at 2.0-3.5 s, and 5.6 s on a
+    // slow runner, past vitest's 5 s default. 60 s is kept on each part. The check is unchanged.
   }, 60_000);
 
   it("SABOTAGE: ty/tx swapped in the tile reader must leave at least one crop differing", async () => {
@@ -74,7 +78,8 @@ describe("WS2: crops from R2 tiles equal crops from the flat grid", () => {
     }
     console.log(`WS2 sabotage differing ${differ} / 200`);
     expect(differ).toBeGreaterThan(0);
-  });
+    // The same explicit timeout as the four parts: CI read this test at 5,972 ms, past vitest's 5 s default (#923's run).
+  }, 60_000);
 });
 
 describe("EXTRA (not frozen): the encoder is the spike's", () => {

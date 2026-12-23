@@ -13,7 +13,8 @@
 #   2. take the merge claim. Another session's claim means wait, polled, for at most 15 minutes, never race;
 #   3. in the SAME command as the merge, re-read the base and merge only if it is still H (squash,
 #      --match-head-commit = the approved head, no --admin);
-#   4. afterwards: the squash's parent is H, and its tree equals merge-tree(H, PR head); then delete the remote branch;
+#   4. afterwards: the squash's parent is H, and its tree equals merge-tree(H, PR head); the remote branch is KEPT, and read
+#      back at the approved head (the owner's standing answer, 2026-12-21: merged branches are kept; nothing here deletes one);
 #   5. release the claim, on every exit path.
 # Any deviation stops with exit 1 and merges nothing further. "STOP: <base> moved to" means nothing merged.
 #   BLIPSCOPE_SESSION=<name> bash scripts/merge-by-rule.sh <pr> <approved head, 12+ hex> <branch> [<base>, default main]
@@ -71,4 +72,7 @@ PARENT="$($G log -1 --format=%P "$S")"; WT="$($G merge-tree --write-tree "$H" "$
 echo "#$PR squash ${S:0:12}: parent ${PARENT:0:12} $([ "$PARENT" = "$H" ] && echo '== H' || echo '!= H'); tree ${GT:0:12} vs merge-tree ${WT:0:12}: $([ "$WT" = "$GT" ] && echo EQUAL || echo DIFFERENT)"
 [ "$PARENT" = "$H" ] && [ "$WT" = "$GT" ] || { echo "STOP: the squash is not the approved merge"; exit 1; }
 release_claim
-$G push -q origin --delete "$BR" && echo "remote branch $BR deleted ($($G ls-remote origin "refs/heads/$BR" | wc -l) refs left)"
+# Step 4's last read. The merged branch stays on origin: this script has no delete path (owner, 2026-12-21, standing).
+KEPT="$($G ls-remote origin "refs/heads/$BR" | cut -f1)"
+[ "$KEPT" = "$P" ] || { echo "STOP: #$PR IS merged (squash ${S:0:12}), but origin's $BR reads '${KEPT:0:12}', not the approved ${P:0:12}: something other than this script moved or deleted it"; exit 1; }
+echo "remote branch $BR kept at ${P:0:12}"

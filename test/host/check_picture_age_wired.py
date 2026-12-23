@@ -4,7 +4,7 @@ arithmetic; this proves AircraftManager asks it, at both places that decide, rea
 
   W1  ConsumeFetchResult refuses a picture older than the newest merged -- `if (res->ok && pictureage::RefuseOlder(`
       whose block sets `res->ok = false` (the keep path) -- BEFORE its first trackedAircraft.emplace.
-  W2  IsOverhead returns false unless PictureFreshForAlert(tracked), BEFORE it reads GetDisplayPosition. Every
+  W2  IsOverhead returns false unless PictureFreshForAlert(tracked), BEFORE it reads CentreDistanceKm. Every
       overhead claim (the LOOK UP ring, the tone, ntfy, MQTT's flag and its event) goes through IsOverhead.
   W3  ConsumeFetchResult stores each merged contact's picture lag: `.pictureLagMs = dataLagAtMergeMs;` exactly twice
       (the new contact and the updated one).
@@ -16,7 +16,7 @@ arithmetic; this proves AircraftManager asks it, at both places that decide, rea
       copies it to the answer; and ConsumeFetchResult passes both marks (newestPictureT, and StaleLook.h's mergedEpoch)
       through pictureage::MarkFor and then stores the answer's place, in that order, BEFORE RefuseOlder is asked.
 
-CONTROLS: ConsumeFetchResult's body holds graceMs, IsOverhead's holds GetDisplayPosition, Initialise's holds lastFetch,
+CONTROLS: ConsumeFetchResult's body holds graceMs, IsOverhead's holds CentreDistanceKm, Initialise's holds lastFetch,
 RequestFetch's holds rangeKmCfg and RunFetchTask's holds ParseBlips, so an extractor that reads nothing cannot pass by
 finding nothing.
 
@@ -62,8 +62,8 @@ def main():
     if merge is None or "graceMs" not in strip_comments(merge):
         print("RIG: CONTROL blind: ConsumeFetchResult's body was not found, or holds no graceMs")
         return 2
-    if ovh is None or "GetDisplayPosition" not in strip_comments(ovh):
-        print("RIG: CONTROL blind: IsOverhead's body was not found, or holds no GetDisplayPosition")
+    if ovh is None or "CentreDistanceKm" not in strip_comments(ovh):
+        print("RIG: CONTROL blind: IsOverhead's body was not found, or holds no CentreDistanceKm")
         return 2
     other = {}
     for name, word in (("Initialise", "lastFetch"), ("RequestFetch", "rangeKmCfg"), ("RunFetchTask", "ParseBlips")):
@@ -72,7 +72,7 @@ def main():
             print(f"RIG: CONTROL blind: {name}'s body was not found, or holds no {word}")
             return 2
         other[name] = strip_comments(b)
-    print("CONTROLS: ConsumeFetchResult holds graceMs, IsOverhead holds GetDisplayPosition, Initialise holds lastFetch, "
+    print("CONTROLS: ConsumeFetchResult holds graceMs, IsOverhead holds CentreDistanceKm, Initialise holds lastFetch, "
           "RequestFetch holds rangeKmCfg, RunFetchTask holds ParseBlips: True")
     m = strip_comments(merge)
     o = strip_comments(ovh)
@@ -81,7 +81,7 @@ def main():
     r = re.search(r"if \(res->ok && pictureage::RefuseOlder\([^;{]*\)\)\s*\{[^}]*?res->ok = false;", m)
     w1 = r is not None and emplace >= 0 and r.start() < emplace
     g = re.search(r"if \(!PictureFreshForAlert\(tracked\)\)\s*return false;", o)
-    w2 = g is not None and g.start() < o.find("GetDisplayPosition")
+    w2 = g is not None and g.start() < o.find("CentreDistanceKm")
     w3 = m.count(".pictureLagMs = dataLagAtMergeMs;") == 2
     w4 = re.search(r"newestPictureT = pictureage::Advance\(", m) is not None
     w5 = re.search(r"dataLagAtMergeMs = pictureage::LagMs\(", m) is not None

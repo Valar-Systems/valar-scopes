@@ -41,6 +41,10 @@ Step 4's diagnosis needed the write's output and only three lines had been kept.
 "Verified" means all of that. It is what DONE is allowed to claim, and exit 0 is
 reached by no other path.
 
+A BENCH BOARD IS NEVER PROVISIONED: provision() refuses a missing port, a port whose
+USB serial or a MAC that is in the owner's local board registry, before the mint and
+before any esptool call (provision-device.py `bench_refusal`, REG-PROVISION-GUARD).
+
 Output a caller can read: `STEP write` then `STEP verify` as the board moves
 through them, and a last line of
     RESULT OK <device_id>        |   RESULT FAIL <reason>
@@ -161,6 +165,12 @@ def provision(port: str, mac: str, *, esptool_cmd: list, dashed: bool, baud: int
     mac = (mac or "").strip().lower().replace("-", ":")
     if not MAC_RE.match(mac):
         return "FAIL", "", "not a MAC address"
+    # The bench-board guard (REG-PROVISION-GUARD), BEFORE mint_fn: the Worker mints a
+    # production key for whatever MAC it is shown, so a later check would mint keys
+    # for bench boards. The flasher's call and the batch both arrive here.
+    why = pd.bench_refusal(port, mac)
+    if why:
+        return "FAIL", "", why
     try:
         local_id = pd.device_id(mac, salt)
         try:
@@ -228,6 +238,12 @@ def main(argv=None) -> int:
     def result(ok: bool, text: str) -> int:
         print(f"RESULT {'OK' if ok else 'FAIL'} {text}", flush=True)
         return 0 if ok else 1
+
+    # The bench-board guard first, before anything is printed about this board (the esptool
+    # log's name carries the MAC): provision() checks again, for the batch's sake.
+    why = pd.bench_refusal(a.port, a.mac)
+    if why:
+        return result(False, why)
 
     token = read_token(a.token_file)
     print(f"provision token present: {token is not None}", flush=True)   # a boolean, never the value

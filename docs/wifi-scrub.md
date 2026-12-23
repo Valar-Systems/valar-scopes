@@ -453,3 +453,27 @@ deleted by hand. The reviewer checked that the squash carries exactly `d537e4a`'
 - the seven LAN addresses: none in any file's contents. **But two file NAMES carried one**, so `check_wifi.py` (which
   read contents only) could not see them. That is #527: both files renamed, and every tracked path checked.
 
+## S-W5G's prediction comes from the allowlist (2026-12-22)
+
+S-W5G was registered with W3 exit 0 and full exit 1, on one input read at the time: no allowlisted line occurred at a
+second path ("The inputs behind each set were read first", above). The support page's made-up example address broke
+that input. `proxy/src/pages.generated.ts` embeds the page verbatim, so one line is allowlisted at two paths under one
+hash. S-W5G keys an entry on its hash alone, so both lines claim the first entry and the second reads stale: W3 exit 1,
+full exit 2. Row (g) was red as registered, and the guard itself passed. CI read it as `S-W5G: NOT AS REGISTERED`.
+
+**Re-registered (ruled 2026-12-22), from the data and not as a new fixed value:**
+- The harness counts the allowlist entries that share a line hash with another entry: distinct (path, hash) entries
+  minus distinct hashes. It reads the file with its own split, not `check_wifi.read_allow`, so the prediction does not
+  come from the code under test.
+- n = 0: W3 exit 0, full exit 1. n > 0: W3 exit 1 with **stale n**, full exit 2. Row (g) is red in both, and the harness
+  now also compares W3's stale count with n.
+- A fixed re-registration (W3 1, full 2) would go off again the day the page line goes.
+
+| read (local, Windows) | n | S-W5G | verdict |
+|---|---|---|---|
+| the harness, `--code-only`, on the branch | 1 | W3 1, stale 1, full 2, rows red (g); the control and the other 9 as before | ALL AS REGISTERED, exit 0 |
+| plant: a copy of the allowlist plus one fake entry, the page line's hash at another path | 2 | W3 1, stale 2, full 2, rows red (g) | as registered; the control off by the fake entry alone (stale 1) |
+| plant: a copy without the generated module's entry | 0 | W3 0, stale 0, full 1, rows red (g) | as registered; the control off by that line alone (lan 1) |
+| plant: a copy whose last entry has two fields | - | not run | RIG, exit 2, before any run |
+| the previous harness, its fixed prediction, on the branch | 1 | W3 1 (want 0), stale 1, full 2 (want 1), rows red (g) | NOT AS REGISTERED: CI's reading, reproduced |
+
