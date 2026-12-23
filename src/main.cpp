@@ -39,6 +39,7 @@
 #ifdef BLIPSCOPE_JOIN_DIAG
 #include "JoinDiagScreen.h"   // bench-only Wi-Fi join diagnostic; see the header
 #endif
+#include "ClockBench.h"       // bench only (-DCLOCK_BENCH): a clock that runs ahead, H74
 #include "NightOverride.h"
 #include "DispSpeed.h"        // the screen-speed switch (v20): "disp-speed" -> the display bus clock
 
@@ -879,6 +880,9 @@ void setup()
 
   // start NTP in UTC; the on-screen clock applies the configured offset, and the
   // solar auto-dim works directly in UTC
+#ifdef CLOCK_BENCH
+  clockbench::Begin();
+#endif
   configTime(0, 0, "pool.ntp.org");
 
   // self-update from the latest GitHub release before normal startup; reboots
@@ -958,6 +962,9 @@ void setup()
 
 void loop()
 {
+#ifdef CLOCK_BENCH
+  clockbench::Poll();
+#endif
 #if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
   // Frame-time instrumentation (radar builds): the whole pass -- update, draw,
   // flush -- is one sample; AircraftManager logs avg/p95 + heap every 30 s and
