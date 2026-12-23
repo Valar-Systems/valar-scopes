@@ -130,6 +130,8 @@ PLANTS = [
      "static std::vector<badgeplace::Avoided> gBadgeAt;", {"S19"}),
     ("X-MEM4 the two hold lists are plain vectors again", SOURCE, "static RadarList<BadgeHold> gBadgeHold, gBadgeHoldNext;",
      "static std::vector<BadgeHold> gBadgeHold, gBadgeHoldNext;", {"S19"}),
+    ("X-MEM6 the alias itself is a plain vector", SOURCE, "using RadarList = std::vector<T, PsramAllocator<T>>;",
+     "using RadarList = std::vector<T>;", {"S19"}),
     ("X-MEM5 the radar's allocator asks for fast memory", ALLOC, "n * sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT",
      "n * sizeof(T), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT", {"S19"}),
     ("X-TXT1 README.md says 30 seconds", README, H1, "a photo of its type shows for about 30 seconds\n\n" + H1, {"S11"}),
