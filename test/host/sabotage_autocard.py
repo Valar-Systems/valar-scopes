@@ -78,6 +78,11 @@ KNOWN = "    return representative && typeCode && *typeCode;\n"
 PK = "(doc[\"pk\"].as<String>() == \"type\")"
 LETTERS = "    if (n < 2 || n > 4 || key[n] != '-')\n"
 KEY = "return `photo:${target}-${hash8}`;"
+# only a touched sample makes an auto card the owner's (docs/autocard-save.md)
+MARKED = "        if (!autoCard.touched && autoCardGlass) {\n"
+RESTS = "    lastTouchActivityMs = millis();\n\n    // spawn the background fetch task"
+CLEARS = "    autoCardGlass = false;   // no touch on this card yet\n"
+MARKS = "    if (autoCardOpen) autoCardGlass = true;\n"
 
 # (label, file, old, new, the checks that must go red: test ids for the header, S ids for the source)
 PLANTS = [
@@ -143,6 +148,11 @@ PLANTS = [
      "            centered(\"stock photo\", cardlayout::DATA_CAPTION_Y);\n", {"S17"}),
     ("X-SW6 the details page asks the flag itself", SOURCE, BEHIND_IT, "        if (tracked.photoRepresentative) {\n", {"S16", "S17"}),
     ("X-SW7 the feed calls every photo a library photo", FEED, PK, "!out.photoPath.isEmpty()", {"S16"}),
+    ("X-SV1 the card asks the touch clock again", SOURCE, MARKED,
+     "        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {\n", {"S19"}),
+    ("X-SV2 a settings save goes through NoteTouch", SOURCE, RESTS, "    NoteTouch(millis());\n" + RESTS, {"S19"}),
+    ("X-SV3 a new card keeps the last one's mark", SOURCE, CLEARS, "", {"S19"}),
+    ("X-SV4 a touch stamps the clock and never marks the card", SOURCE, MARKS, "", {"S19"}),
 ]
 
 
@@ -155,7 +165,7 @@ def check_red(output):
     m = re.search(r"^S1 .*forbidden calls found: (.*)$", output, re.M)
     if m and m.group(1).strip() != "none":
         red.add("S1")
-    return red | {m.group(1) for m in re.finditer(r"^(S(?:[3-9]|1[0-8])) .*: False$", output, re.M)}
+    return red | {m.group(1) for m in re.finditer(r"^(S(?:[3-9]|1[0-9])) .*: False$", output, re.M)}
 
 
 def build_and_run(root, tmp, tag):
