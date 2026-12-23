@@ -23,6 +23,8 @@ namespace setuptitle
 /// it differently, only this string changes.
 constexpr const char* CANT_REACH = "CAN'T REACH WI-FI";
 constexpr const char* SETUP = "SETUP";
+/// While the unit tries the network just typed at the setup page. The owner's word (2026-12-23).
+constexpr const char* JOINING = "JOINING...";
 
 enum class Kind : uint8_t { Setup, CantReach, LastFailure };
 
@@ -51,39 +53,29 @@ inline bool Amber(Kind k) { return k != Kind::Setup; }
 
 /// What the setup screen shows NOW, while the portal is up (the owner's fix 2, 2026-12-22).
 ///
-/// A password typed at the setup page that fails used to change nothing on the glass: WiFiManager keeps the portal open
-/// and calls nothing on a failed join (its save callback runs only after a successful one), so the buyer who mistyped saw
-/// "SETUP" and no reason. The setup watcher now asks this every poll. Once a Save has been made, a join failure recorded
-/// AFTER it replaces the title, and the portal stays open so they can retype at once.
+/// A password typed at the setup page that fails used to change nothing on the glass: WiFiManager keeps the portal open and
+/// calls nothing on a failed join. The setup watcher now asks this every poll. WHEN a failure may be named, and which, is
+/// JoinFailure.h's SaveAttempt.
 ///
-/// "AFTER" is the whole rule. A reason recorded before the Save -- the boot join that put the unit here, a background
-/// retry of a saved network -- is what the title already says, and must never repaint it.
-///
-/// WHICH failure: the one JoinFailure.h HOLDS for this Save -- the first classified reason since it (else the latest
-/// unclassified one). Not the latest reason: our own disconnects after a rejected password record ASSOC_LEAVE (8), and
-/// naming that turned WRONG PASSWORD into COULD NOT CONNECT (screen's review of bb503802).
+/// BETWEEN A SAVE AND ITS VERDICT the title is JOINING... Not the title from before the Save: after a restart that can be a
+/// stored WRONG PASSWORD, and it would stay up while the right password joins.
 struct Shown {
     const char* title;     ///< a string literal (the setup watcher keeps the pointer)
     bool amber;
     bool failedSinceSave;  ///< the title is a failure that happened after a Save at the setup page
 };
 
-/// The reason sequence (joinfail::ReasonSeq) moves by one per recorded reason, so "a reason since the Save" is a
-/// different value from the one taken at the Save. Not "greater": the counter wraps, and any change is a new reason.
-inline bool FailedSinceSave(bool saveSeen, uint32_t seqAtSave, uint32_t seqNow)
+inline Shown Current(bool saved, uint8_t persistedReason, bool saveSeen, joinfail::Verdict v)
 {
-    return saveSeen && seqNow != seqAtSave;
-}
-
-/// heldReason is joinfail::HeldReason(). It is 0 in one narrow race -- a reason whose count lands after the Save but was
-/// held under the previous one -- and then the pre-save title stays until the next reason, rather than naming reason 0.
-inline Shown Current(bool saved, uint8_t persistedReason, bool saveSeen, uint32_t seqAtSave, uint32_t seqNow,
-                     uint8_t heldReason)
-{
-    if (FailedSinceSave(saveSeen, seqAtSave, seqNow) && heldReason != 0)
-        return { Text(Kind::LastFailure, heldReason), true, true };
+    if (saveSeen && v.given()) return { Text(Kind::LastFailure, v.reason), true, true };
+    if (saveSeen) return { JOINING, false, false };
     const Kind k = Choose(saved, persistedReason);
     return { Text(k, persistedReason), Amber(k), false };
 }
+
+/// May "Phone connected" replace the title now? NOT WHILE THE UNIT IS JOINING: a phone can come back to the hotspot by itself
+/// then (shown on the bench, 2026-12-23), and that screen would cover JOINING... and what follows it. Before a Save and
+/// after a verdict it may: someone is about to type.
+inline bool PhoneMayCover(bool saveSeen, joinfail::Verdict v) { return !saveSeen || v.given(); }
 
 }  // namespace setuptitle

@@ -4,11 +4,13 @@
 #include "DrawHelpers.h"       // DrawRadarSweepBeam: today's beam over the weather sweep (WD6)
 #include "BrightnessCarry.h"
 #include "NightOverride.h"
+#include "DimNight.h"          // is it night, for the panel: never without a saved location
 #include "BrightnessLog.h"
 #include "LocalOffset.h"
 #include "FollowLabel.h"
 #include "DiscGeometry.h"
 #include "BadgePlace.h"        // a radar badge near the edge goes to its aircraft's inner side (REG-BADGE-128)
+#include "PsramAllocator.h"    // the radar's per-frame lists live in PSRAM
 #include "NewFlags.h"          // the gold NEW: only the three nearest that qualify
 #include "ChromeBox.h"         // the clock's and the page dots' rects: drawn from here, kept out of by the badges
 #include "DisplayUnits.h"
@@ -1162,6 +1164,36 @@ void AircraftManager::Initialise()
 
     // a watchlist needs registration/type, so make sure metadata gets fetched
     if (!watchlist.empty()) metadataNeeded = true;
+
+    // "Color these aircraft" (hl-list, hl-color): ONE block in PSRAM, allocated on the first load and refilled on every
+    // load after it, so this object grows by a pointer only (AircraftManager.h). A stored list or color the rule refuses
+    // colors nothing, and serial says why: the reason and the entry's INDEX, never its text. metadataNeeded is left
+    // alone on purpose -- Highlight asks for no lookup of its own (a registration or type entry waits for one).
+    if (hlList == nullptr) {
+        hlList = (HlBlock*)heap_caps_malloc(sizeof(HlBlock), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (hlList == nullptr)
+            Serial.printf("[hl] no PSRAM for the list (%u B): nothing is colored\n", (unsigned)sizeof(HlBlock));
+    }
+    if (hlList != nullptr) {
+        hlList->list.n = 0;
+        hlList->hlColor = 0;
+        const String hlText = configServer.GetStoredString("hl-list");
+        int hlBad = -1;
+        const prefixmatch::ParseResult hlParsed = prefixmatch::Parse(hlText.c_str(), hlList->list, &hlBad);
+        if (hlParsed != prefixmatch::ParseResult::Ok)
+            Serial.printf("[hl] stored hl-list refused (%s, entry %d): nothing is colored\n",
+                          hlParsed == prefixmatch::ParseResult::TooMany ? "more than 16 entries"
+                                                                        : "an entry over 15 characters",
+                          hlBad);
+        const String hlColorText = configServer.GetStoredString("hl-color");
+        uint8_t hlIndex = 0;
+        if (hlcolor::ColorIndexOf(hlColorText.c_str(), hlIndex)) {
+            hlList->hlColor = hlIndex;
+        } else {
+            hlList->list.n = 0;
+            Serial.println("[hl] stored hl-color is not a colour this firmware has: nothing is colored");
+        }
+    }
 
     // ---- Follow Mode stage 1 (docs/follow-mode-consolidated.md §4, §14) ------
     //
@@ -4818,12 +4850,15 @@ struct RadarContact {
     bool hasLabel;
     int lbx, lby, lbw, lbh;   // AircraftLabelBox's
 };
-static std::vector<RadarContact> gRadarContacts;
-static std::vector<badgeplace::Contact> gBadgeContacts;
-static std::vector<badgeplace::Avoided> gBadgeAt;
-static std::vector<int> gBadgeOrder;                  // ResolveAll's scratch
-static std::vector<badgeplace::Box> gBadgeObstacles;  // ResolveAll's scratch
-static std::vector<badgeplace::Box> gBadgeLabels;     // ResolveAll's scratch
+// IN PSRAM, NEVER IN FAST MEMORY: held for good, and as plain vectors six of the eight were under ALWAYSINTERNAL's
+// 4,096 B, about 12.8 KB of fast memory (PsramAllocator.h).
+template <typename T> using RadarList = std::vector<T, PsramAllocator<T>>;
+static RadarList<RadarContact> gRadarContacts;
+static RadarList<badgeplace::Contact> gBadgeContacts;
+static RadarList<badgeplace::Avoided> gBadgeAt;
+static RadarList<int> gBadgeOrder;                  // ResolveAll's scratch
+static RadarList<badgeplace::Box> gBadgeObstacles;  // ResolveAll's scratch
+static RadarList<badgeplace::Box> gBadgeLabels;     // ResolveAll's scratch
 
 // THE HOLD (REG_BADGES I5): for each contact the radar placed last frame, its hex and whether its badges were AWAY
 // from PlaceAll's answer -- the one bit the two-answer hold reads. Rebuilt from every radar frame's contacts, so a
@@ -4833,7 +4868,7 @@ struct BadgeHold {
     char hex[16];
     bool away;
 };
-static std::vector<BadgeHold> gBadgeHold, gBadgeHoldNext;
+static RadarList<BadgeHold> gBadgeHold, gBadgeHoldNext;
 
 static bool BadgeWasHome(const String& hex)
 {
@@ -5089,6 +5124,8 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // The whole contact -- marker, trail, label -- fades together as its
         // radar return ages, so a dim blip doesn't sit under a bright trail/label.
         const float blip = RadarBlipBrightness(tracked, sweepHidden);
+        // "Color these aircraft": read once per contact, used for the marker's base colour and the label below.
+        const bool highlighted = MatchesHighlight(tracked);
 
         // draw the trail first so the marker and label sit on top of it
         if (displayTrails)
@@ -5129,8 +5166,11 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             // whether a frame is present, so a plane does not change colour as data goes stale or comes back), the
             // avionics look draws planes cyan below 3,000 m and white above (include/WxAvionics.h), replacing both
             // the altitude colours and the plain green. NoData grey and the emergency styling are unchanged.
+            // "Color these aircraft" replaces the base colour (and so fades with it); NoData grey and the emergency
+            // branch above outrank it.
             const uint32_t baseColor =
                 noData ? lgfx::color888(90, 90, 90)
+                       : highlighted ? hlColor888()
                        : (WxOutlineNow() ? wxs2::Pack(wxavionics::Plane(tracked.state.baroAltitude))
                        : (displayAltColor ? altitudeColor(tracked.state.baroAltitude)
                                           : lgfx::color888(0, 255, 0)));
@@ -5225,15 +5265,17 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             }
         }
 
-        // watchlisted contact: amber ring + always-on callsign
-        if (MatchesWatchlist(tracked)) {
+        // watchlisted contact: amber ring + always-on callsign. A highlighted contact gets the same always-on callsign,
+        // full bright, in its highlight colour (which wins when both apply); the ring stays the watchlist's alone.
+        const bool watched = MatchesWatchlist(tracked);
+        if (watched || highlighted) {
             const uint32_t AMBER = lgfx::color888(255, 140, 0);
-            backbuffer.drawCircle(x, y, 8, AMBER);
+            if (watched) backbuffer.drawCircle(x, y, 8, AMBER);
             String cs = tracked.state.callsign;
             cs.trim();
             if (cs.isEmpty()) { cs = icao; cs.toUpperCase(); }
             backbuffer.setTextSize(1);
-            backbuffer.setTextColor(AMBER);
+            backbuffer.setTextColor(highlighted ? hlColor888() : AMBER);
             backbuffer.drawString(cs, x - (int)backbuffer.textWidth(cs) / 2, y - 16);
         }
 
@@ -5359,6 +5401,7 @@ void AircraftManager::DrawList(BandCanvas& backbuffer)
         if (const SpecialAircraft::Class sc = SpecialClassOf(t); sc != SpecialAircraft::Class::None)
             rowColor = SpecialColor(sc);              // military/special/heli
         if (MatchesWatchlist(t))         rowColor = lgfx::color888(255, 140, 0); // amber
+        if (MatchesHighlight(t))         rowColor = hlColor888();                 // "Color these aircraft"
         if (order[idx] == pinnedIcao)    rowColor = lgfx::color888(255, 255, 255); // pin wins
         backbuffer.setTextColor(rowColor);
 
@@ -6155,7 +6198,8 @@ void AircraftManager::UpdateBrightness()
     // below is untouched production logic, so a board with auto-dim off still
     // does not dim and the bench run is invalid for the same reason a real
     // night would be. See include/NightOverride.h.
-    const bool night = nightoverride::Resolve(synced && isNightNow(lat, lon, utc));
+    const bool night = nightoverride::Resolve(
+        dimnight::IsNight(synced, hasLocation, [&] { return isNightNow(lat, lon, utc); }));
     nightNow = night; // cached for NightClockActive (same 20 s cadence)
     if (autoDim && night) {
         target = configuredBrightness / 5; // ~20% of day level at night
@@ -11999,7 +12043,8 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
     g.enabled = autoCardEnabled;
     g.clockSynced = utc > 1600000000;   // the same "NTP has set the clock" test the dimming uses
     // The dimming's own night: solar night at the radar centre, the bench override applied the same way.
-    g.night = nightoverride::Resolve(g.clockSynced && isNightNow(lat, lon, utc));
+    g.night = nightoverride::Resolve(
+        dimnight::IsNight(g.clockSynced, hasLocation, [&] { return isNightNow(lat, lon, utc); }));
     g.cardOpen = inDetail;
     g.menuOpen = resetMenu != ResetMenu::Closed;
     g.followOnScreen = screen == Screen::Follow;
