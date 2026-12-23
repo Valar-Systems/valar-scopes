@@ -68,6 +68,27 @@ describe("which pictures carry codes", () => {
     expect(res.headers.get("X-Upstream")).toBe("adsb_lol");
     expect(codes((await res.json()) as Body)).toEqual({ cc0001: "" });
   });
+
+  // The second route of each source has its own label, so the rule has to name it too.
+  it("SQ7: adsb.lol's second route answers: blank as well, and every plane is still there", async () => {
+    fetchMock.get(LOL).intercept({ path: "/v2/lat/54.00/lon/50.00/dist/24" }).replyWithError(new Error("down"));
+    fetchMock.get("https://route-b.test").intercept({ path: "/v2/lat/54.00/lon/50.00/dist/24" })
+      .reply(200, pointBody([plane(54, "ee0001", "7700"), plane(54.01, "ee0002", "1200")]));
+    const res = await call(apiRequest("/v1/blips?lat=54&lon=50&r=40"),
+      { ...FI_ON, UPSTREAM_ADSB_LOL_BASE_B: "https://route-b.test", UPSTREAM_FEED_ORDER: "adsb_lol,adsb_lol_b" });
+    expect(res.headers.get("X-Upstream")).toBe("adsb_lol_b");
+    expect(codes((await res.json()) as Body)).toEqual({ ee0001: "", ee0002: "" });
+  });
+
+  it("SQ8: adsb.fi's second route answers: its codes are sent", async () => {
+    fetchMock.get(FI).intercept({ path: "/api/v3/lat/55.00/lon/50.00/dist/24" }).replyWithError(new Error("down"));
+    fetchMock.get("https://route-b.test").intercept({ path: "/fi/v3/lat/55.00/lon/50.00/dist/24" })
+      .reply(200, pointBody([plane(55, "ff0001", "7700"), plane(55.01, "ff0002", "1200")]));
+    const res = await call(apiRequest("/v1/blips?lat=55&lon=50&r=40"),
+      { ...FI_ON, UPSTREAM_ADSB_FI_BASE_B: "https://route-b.test/fi", UPSTREAM_FEED_ORDER: "adsb_fi,adsb_fi_b" });
+    expect(res.headers.get("X-Upstream")).toBe("adsb_fi_b");
+    expect(codes((await res.json()) as Body)).toEqual({ ff0001: "7700", ff0002: "1200" });
+  });
 });
 
 describe("boards that read ten fields", () => {
