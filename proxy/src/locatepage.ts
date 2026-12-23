@@ -156,7 +156,8 @@ export async function locateResponse(): Promise<Response> {
       "Content-Length": String(bytes.byteLength),
       "Content-Security-Policy": await locateCsp(),
       "Referrer-Policy": "no-referrer",
-      "Cache-Control": "public, max-age=300",
+      // no-transform: nothing on the way out may add a script to this page.
+      "Cache-Control": "public, max-age=300, no-transform",
     },
   });
 }
