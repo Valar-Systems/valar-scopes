@@ -102,9 +102,10 @@ corrected to what was read, in a commit of their own that changes no firmware an
 all as predicted. Two earlier runs did not count: the test's struct did not compile as C++11, and two new anchor names in the driver
 replaced older ones.
 
-**If the key that Verify saved is refused as well:** the save starts the 75 s again, so the sweep turns over an empty sky for at most
-75 s, then the line is NO DATA. NEEDS VERIFY follows 15 minutes after the first refusal, and refusals from before the key was saved
-count, because a save does not clear that clock. The radar is never without a line for longer than 75 s.
+**If the key that Verify saved is refused as well:** the save starts the 75 s again, from the next picture request, which
+follows the config and airports requests. The sweep turns over an empty sky until then, and the line is NO DATA after it. NEEDS
+VERIFY follows 15 minutes after the first refusal, once there are five; refusals from before the key was saved count, because a save
+does not clear them. If NEEDS VERIFY was already up from those 15 minutes, it stays up through the save.
 
 Also from the review: the `[perf]` line's `episodes=` now counts an outage at the start too.
 
@@ -115,3 +116,6 @@ Set My own ADS-B receiver to an address where nothing answers, then restart. Not
 - **V1, main:** 3 minutes after the restart the sweep still turns and no line shows.
 - **V2, the fix:** NO DATA in red, and no sweep, 75 to 80 s after the first request. The FEED row on the Stats screen is amber.
 - **V3, the fix:** the source put back to Blipscope Cloud: the line goes and the planes come at the first picture.
+- **V4, the fix, on a board that has no key** (Blipscope Cloud, a location saved): NEEDS VERIFY with the address row, 75 to 80 s after
+  the first picture request, and never NO DATA before it. The key cannot be taken off through the settings page, so this needs a
+  board that never had one.
