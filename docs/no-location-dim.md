@@ -57,7 +57,12 @@ there yet.
 
 ## On the bench: a 1.28, between 18:05Z and 05:50Z
 
-The board's settings are read out first, and written back and compared at the end. The location is cleared by a partial
+The board's settings are kept as a byte copy of its NVS partition, read before the first write. At the end that copy is
+written back and the partition is read again and compared: a save cannot remove a setting, so posting the old values back
+would leave new keys behind. The copy holds the Wi-Fi password and keys: it stays on the bench PC, is never printed, and is
+removed once the compare passes.
+
+The location is cleared by a partial
 POST to `/save` holding only `latitude=` and `longitude=`; with no `cfg-form` marker nothing else on the page changes.
 Configured brightness and auto-dim are read first. Below, B is the configured brightness.
 
@@ -68,6 +73,6 @@ Configured brightness and auto-dim are read first. Below, B is the configured br
 | B3 | main | restart, location still cleared: the first light is already at B/5 (`bright=` on the first health line) |
 | B4 | the fix | app-only flash, location still cleared: `[dim] brightness -> B (day)`, then `bright=B/B`, no NIGHT. **Gone.** |
 | B5 | the fix | a location where it is night now, saved: `[dim] brightness -> B/5 (night)` within 25 s. The dim still works. |
-| B6 | the board's own image | settings written back and read back equal |
+| B6 | the board's own image | the NVS copy written back and read back byte for byte equal |
 
 If B2 does not dim, stop: the fault is not what this page says it is.
