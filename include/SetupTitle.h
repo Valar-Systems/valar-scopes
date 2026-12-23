@@ -73,4 +73,9 @@ inline Shown Current(bool saved, uint8_t persistedReason, bool saveSeen, joinfai
     return { Text(k, persistedReason), Amber(k), false };
 }
 
+/// May "Phone connected" replace the title now? NOT WHILE THE UNIT IS JOINING: a phone can come back to the hotspot by itself
+/// then (shown on the bench, 2026-12-23), and that screen would cover JOINING... and what follows it. Before a Save and
+/// after a verdict it may: someone is about to type.
+inline bool PhoneMayCover(bool saveSeen, joinfail::Verdict v) { return !saveSeen || v.given(); }
+
 }  // namespace setuptitle

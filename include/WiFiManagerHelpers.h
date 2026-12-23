@@ -434,9 +434,11 @@ namespace WiFiManagerHelpers
             // phone is still connected, because the QR and the line are what the buyer needs next. A verdict is persisted
             // when it is drawn, so a later reboot still says it, and cleared by the next successful join (RecordJoinOutcome)
             // or by a Wi-Fi or factory reset (factoryreset::Perform).
+            bool phoneMayCover = true;
             {
                 bool saveSeen = false;
                 const joinfail::Verdict v = savewatch::VerdictNow(millis(), saveSeen);
+                phoneMayCover = setuptitle::PhoneMayCover(saveSeen, v);
                 const setuptitle::Shown s = setuptitle::Current(w.saved, w.persistedReason, saveSeen, v);
                 if (strcmp(s.title, w.title) != 0) {
                     w.title = s.title;
@@ -454,10 +456,12 @@ namespace WiFiManagerHelpers
             if (n > 0) {
                 zeroSince = 0;
                 if (!shownConnected) {
-                    shownConnected = true;
-                    DrawPhoneConnectedScreen(*w.tft, *w.fb, w.fg);
-                    Serial.printf("[setup] t=%lu screen -> Phone connected (%lu ms after association)\n",
-                                  (unsigned long)millis(), (unsigned long)(millis() - AssocMs()));
+                    shownConnected = true;   // also when not drawn: a phone that is still here must not cover the verdict
+                    if (phoneMayCover) {
+                        DrawPhoneConnectedScreen(*w.tft, *w.fb, w.fg);
+                        Serial.printf("[setup] t=%lu screen -> Phone connected (%lu ms after association)\n",
+                                      (unsigned long)millis(), (unsigned long)(millis() - AssocMs()));
+                    }
                 }
             } else if (shownConnected) {
                 if (zeroSince == 0) zeroSince = now ? now : 1;

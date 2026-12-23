@@ -31,7 +31,7 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 78
+CHECKS = 80
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
@@ -64,6 +64,10 @@ PLANTS = [
     ("V28 JOINING... counts as a failure to store", TITLE, "return { JOINING, false, false };", "return { JOINING, false, true };", AFTER_A_SAVE),
     ("V29 JOINING... shows with saved Wi-Fi and no Save", TITLE, "    if (saveSeen) return { JOINING", "    if (saveSeen || saved) return { JOINING", {"F41"}),
     ("V30 the next reason takes the message down", RULE, "        letIn = false;\n        if (Classify", "        letIn = false;\n        verdict = Verdict{ Why::None, 0 };\n        if (Classify", {"F9", "F26", "F40"}),
+    ("V32 a phone may always cover the title", TITLE, "return !saveSeen || v.given(); }", "(void)saveSeen; (void)v; return true; }", {"F44"}),
+    ("V33 the watcher does not ask", GLUE, "if (phoneMayCover) {", "if (true) {", {"F45"}),
+    ("V34 a phone that was not drawn is not counted as seen", GLUE, "                    shownConnected = true;   // also when not drawn: a phone that is still here must not cover the verdict\n                    if (phoneMayCover) {\n",
+     "                    if (phoneMayCover) {\n                        shownConnected = true;\n", {"F45"}),
     ("V31 the watcher stores whatever it draws", GLUE, "if (s.failedSinceSave) PersistJoinFailure(v.reason);", "PersistJoinFailure(v.reason);", {"F43"}),
     ("V16 rejections must come in a row", RULE, "        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n",
      "        if (reason != R_ASSOC_LEAVE && reason != R_STA_LEAVING) rejections = 0;\n        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n", {"F18", "F23"}),

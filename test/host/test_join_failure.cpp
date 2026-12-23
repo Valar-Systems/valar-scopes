@@ -263,6 +263,12 @@ int main(int argc, char** argv)
                      count(wmh + app, "setConnectRetries(") == 1 && count(wmh + app, "setConnectTimeout(") == 1 &&
                      count(wmh + app, "setSaveConnectTimeout(") == 0 && count(wmh + app, "setCleanConnect(") == 0 && count(wmh + app, "_aggresiveReconn") == 0,
           "WiFiManager's tries and their length are the two numbers the limit is computed from");
+    const Verdict none{ Why::None, 0 }, some{ Why::TimeLimit, R_NOT_SAID };
+    wired("F44", setuptitle::PhoneMayCover(false, none) && !setuptitle::PhoneMayCover(true, none) && setuptitle::PhoneMayCover(true, some),
+          "a phone that comes back while the unit is joining does not cover JOINING...; before a Save and after a verdict it may");
+    wired("F45", count(wmh, "phoneMayCover = setuptitle::PhoneMayCover(saveSeen, v);") == 1 && count(wmh, "DrawPhoneConnectedScreen(") == 1 &&
+                     count(wmh, "shownConnected = true;   \n                    if (phoneMayCover) {\n                        DrawPhoneConnectedScreen(") == 1,
+          "the watcher asks before it draws Phone connected, and a phone that was not drawn still counts as seen");
     wired("F43", count(wmh, "if (s.failedSinceSave) PersistJoinFailure(v.reason);") == 1 && count(wmh, "PersistJoinFailure(") == 2,
           "the watcher stores a verdict and nothing else");
     wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
