@@ -8019,7 +8019,7 @@ void AircraftManager::DrawFollowTrack(BandCanvas& backbuffer)
 
 // The on-screen half of the measurement, so the number can be read off the bench
 // without a serial console attached. Serial carries the same figures in the
-// [health] line; this exists because the person measuring is looking at a board.
+// [follow] line; this exists because the person measuring is looking at a board.
 #ifdef FOLLOW_BENCH
 void AircraftManager::DrawFollowHud(BandCanvas& backbuffer) const
 {
