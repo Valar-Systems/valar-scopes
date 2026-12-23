@@ -2,14 +2,15 @@
 requires exactly the named checks to turn red. The tree is never written. Nothing is deleted: the scratch directory is
 left where it is (its path is printed).
 
-  P1  Post reads with getString() again          -> T2 T4 T8-T12
+  P1  Post reads with getString() again          -> T2 T4 T8-T12 T15 T16
   P2  a chunked reply isn't recognised           -> T3 T6 T11 T14
   P3  the Transfer-Encoding header isn't collected -> the same
-  P4  a reply that was cut leaves the socket open  -> T9-T12
+  P4  a reply that was cut leaves the socket open  -> T9-T12 T15 T16
   P5  no limit on the whole time                 -> T10 T11
   P6  no limit on the size                       -> T12
   P7  an empty reply is waited for               -> T5
   P8  15 s of silence instead of 8               -> T8
+  P9  a reply without an end mark always counts as whole -> T15 T16
 
     python -I sabotage_post_reply.py [<repo-root> <c++ compiler>]     exit 0 all as predicted, 1 otherwise, 2 the rig
 """
@@ -32,10 +33,11 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-O1", "-static-libgcc", "-static-lib
 HTTP = os.path.join("src", "HttpRequestManager.cpp")
 TEST = os.path.join(ROOT, "test", "host", "test_post_reply.cpp")
 EXTRACT = os.path.join(ROOT, "test", "host", "extract_post_reply.py")
-TEST_COUNT = 14
+TEST_COUNT = 16
 
-DECLARED = "        const int declared = http.getSize(); // Content-Length, or -1 when chunked/unknown\n        bool whole = true;\n"
-CHUNKED = "        if (http.header(\"Transfer-Encoding\").indexOf(\"chunked\") >= 0)\n            whole = "
+READ = "            whole = ReadMarkedReply(http.getStream(), chunked, declared, result.response);\n"
+CHUNKED = 'indexOf("chunked") >= 0;'
+MARKED = "        if (chunked || declared >= 0) {\n"
 STALL = "constexpr uint32_t REPLY_STALL_MS = 8000;"
 LOOP = "while (out.length() < MAX_REPLY && millis() - start < REPLY_TOTAL_MS && (c = body.read()) >= 0)"
 CUT = "        if (!whole)\n"
@@ -43,16 +45,16 @@ UNPACK = {"T3", "T6", "T11", "T14"}
 
 # (label, old, new, the checks that must go red)
 PLANTS = [
-    ("P1 getString() again", DECLARED + CHUNKED,
-     "        const int declared = 0;\n        bool whole = true;\n        result.response = http.getString();\n        if (declared == 0) {}\n        else if (declared == 1)\n            whole = ",
-     {"T2", "T4", "T8", "T9", "T10", "T11", "T12"}),
+    ("P1 getString() again", MARKED + READ, "        if (chunked || declared >= -1) {\n            result.response = http.getString();\n            whole = true;\n",
+     {"T2", "T4", "T8", "T9", "T10", "T11", "T12", "T15", "T16"}),
     ("P2 chunked not recognised", CHUNKED, CHUNKED.replace("chunked", "packed"), UNPACK),
     ("P3 the header not collected", "    http.collectHeaders(kReplyHeaders, 1);\n", "    http.collectHeaders(kReplyHeaders, 0);\n", UNPACK),
-    ("P4 a cut reply leaves the socket open", CUT, "        if (!whole && declared < -1)\n", {"T9", "T10", "T11", "T12"}),
+    ("P4 a cut reply leaves the socket open", CUT, "        if (!whole && declared < -1)\n", {"T9", "T10", "T11", "T12", "T15", "T16"}),
     ("P5 no limit on the time", LOOP, LOOP.replace("millis() - start < REPLY_TOTAL_MS", "millis() >= start"), {"T10", "T11"}),
     ("P6 no limit on the size", LOOP, LOOP.replace("out.length() < MAX_REPLY && ", ""), {"T12"}),
-    ("P7 an empty reply is waited for", "        else if (declared >= 0)\n", "        else if (declared > 0)\n", {"T5"}),
+    ("P7 an empty reply is waited for", MARKED, MARKED.replace(">= 0", "> 0"), {"T5"}),
     ("P8 15 s of silence", STALL, STALL.replace("8000", "15000"), {"T8"}),
+    ("P9 without an end mark it always counts as whole", "            whole = !http.connected();", "            whole = true;", {"T15", "T16"}),
 ]
 
 

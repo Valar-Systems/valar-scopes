@@ -182,6 +182,14 @@ bool ReadReply(Body&& body, String& out)
         if (!out.concat((char)c)) return false;
     return c < 0 && !body.timedOut();
 }
+
+// A reply whose end is marked, by chunks or by a length. Not inlined: the readers' two 512-byte buffers would otherwise be
+// part of Post()'s frame during the TLS handshake as well.
+__attribute__((noinline)) bool ReadMarkedReply(Stream& src, bool chunked, int declared, String& out)
+{
+    if (chunked) return ReadReply(ChunkedSocketStream(src, REPLY_STALL_MS), out);
+    return ReadReply(BufferedSocketStream(src, (size_t)declared, REPLY_STALL_MS), out);
+}
 } // namespace
 
 String HttpRequestManager::BuildQueryString(const std::vector<std::pair<String, String>>& params) const
@@ -620,13 +628,14 @@ HttpResult HttpRequestManager::Post(const String& url, const String& body, const
         // Not getString(): over HTTPS it waits for bytes without ever pausing, and without a limit. Gaps adding up to 10 s
         // starved core 0's idle task into a Task-WDT restart (test/host/test_post_reply.cpp).
         const int declared = http.getSize(); // Content-Length, or -1 when chunked/unknown
-        bool whole = true;
-        if (http.header("Transfer-Encoding").indexOf("chunked") >= 0)
-            whole = ReadReply(ChunkedSocketStream(http.getStream(), REPLY_STALL_MS), result.response);
-        else if (declared >= 0)
-            whole = ReadReply(BufferedSocketStream(http.getStream(), (size_t)declared, REPLY_STALL_MS), result.response);
-        else
-            result.response = ReadBodyYielding(http); // ended by closing
+        const bool chunked = http.header("Transfer-Encoding").indexOf("chunked") >= 0;
+        bool whole;
+        if (chunked || declared >= 0) {
+            whole = ReadMarkedReply(http.getStream(), chunked, declared, result.response);
+        } else {
+            result.response = ReadBodyYielding(http);
+            whole = !http.connected(); // closing is this reply's end mark: still open means a limit ended it
+        }
         // Cut short: close, or its late bytes would be read as the next request's answer. The status still stands.
         if (!whole)
             if (auto* s = http.getStreamPtr()) s->stop();

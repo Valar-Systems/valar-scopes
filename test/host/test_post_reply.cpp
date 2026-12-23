@@ -310,6 +310,12 @@ int main()
     g = Run("R7b the same, chunked", { 200, -1, true, drip, -1 });
     Check(g.returned && g.success && g.seconds < 22 && !g.open, "T11", "ends after 20 s, the connection closed");
 
+    g = Run("R6b no end mark, stops half-way, stays open", { 200, -1, false, { { 0, body.substr(0, 600) } }, -1 });
+    Check(g.returned && g.success && g.seconds < 9 && !g.open, "T15", "ends after 8 s of silence, the connection closed");
+
+    g = Run("R8b no end mark, 1,000,000 bytes", { 200, -1, false, { { 0, std::string(1000000, 'x') } }, -1 });
+    Check(g.returned && g.success && g.body.size() == 64 * 1024 && !g.open, "T16", "64 KB kept, the connection closed");
+
     g = Run("R8 1,000,000 bytes", { 200, 1000000, false, { { 0, std::string(1000000, 'x') } }, -1 });
     Check(g.returned && g.success && g.body.size() == 64 * 1024 && !g.open, "T12", "64 KB kept, the connection closed");
 
