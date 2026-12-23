@@ -42,8 +42,8 @@
 #                  missileer-photo  E7:94  Missileer photo     YKUSH port 1: any firmware
 #                  weatherscope     6E:64  Weatherscope bench  YKUSH port 2: any firmware
 #                  blipscope-bench  E2:08  Blipscope bench     YKUSH port 3: any firmware
-#                  blipscope-bench-2 E1:30 Blipscope bench 2   own USB port: 1.28 envs only
-#                  pro21b           BC:A0  Blipscope 2.1B      own USB port: blipscope-pro-s3-21* envs only
+#                  blipscope-bench-2 E1:30 Blipscope bench 2   not on the YKUSH hub: 1.28 envs only
+#                  pro21b           BC:A0  Blipscope 2.1B      not on the YKUSH hub: blipscope-pro-s3-21* envs only
 #                  p4-40            74:28  Blipscope 4-inch    own hub: P4 envs only, on the owner's go
 #                (the three YKUSH boards: the owner, 2026-11-22; a reservation first, every
 #                flash and switch logged). A board outside this table is never touched; the

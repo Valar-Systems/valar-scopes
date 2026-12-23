@@ -87,9 +87,9 @@ BOARDS = {
     'blipscope-bench': ('E2:08', 'Blipscope', 'bench',
                         'YKUSH port 3: any firmware, flash, power cycle; reserve first, log each (the owner, 2026-11-22)'),
     'blipscope-bench-2': ('E1:30', 'Blipscope', 'bench 2',
-                        'own USB port, off the YKUSH hub: the second bench 1.28, 1.28 envs only; reserve first, log each (the owner, 2026-12-23)'),
+                        'not on the YKUSH hub, no power switching: the second bench 1.28, 1.28 envs only; reserve first, log each (the owner, 2026-12-23)'),
     'pro21b':          ('BC:A0', 'Blipscope', '2.1B bench',
-                        'own USB port, off the YKUSH hub: `blipscope-pro-s3-21*` envs only; reserve first, log every flash (the owner, 2026-12-07)'),
+                        'not on the YKUSH hub, no power switching: `blipscope-pro-s3-21*` envs only; reserve first, log every flash (the owner, 2026-12-07)'),
     'p4-40':           ('74:28', 'Blipscope 4in', 'bench',
                         'the P4 session\'s board: P4 envs only; flashed on the owner\'s go (-DanielApproved); never on E2:08\'s YKUSH'),
 }
