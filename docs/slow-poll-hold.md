@@ -74,3 +74,15 @@ Before the fix: main 6a38e584. The fix: 251256e3, whose source files for this ch
 - **What the patch count was for:** to rule out that only one thing moved. The reviewer did that instead, on two pictures of the fix (17:29:54Z
   and 17:32:07Z): three planes stand in different places. The first picture is from before STALE, so the pictures don't prove
   the fix by themselves; the pair of copies does.
+
+### V-B3r, a new row, registered on 2026-12-23 before it ran: an own receiver that stops answering
+
+It is **not V-B3**: Blipscope Cloud itself was not tested on a board. It tests the same rule, because `HoldsSky()` asks only how often a source is polled
+(every 75 s or faster), never which source it is.
+
+A PC served three made-up planes for 40 s, always at the same places, and then stopped. **Predicted:** two screen copies 60 s apart, begun 80 to 95 s after
+the last answer: STALE at both ends, no sweep, 0 px of the sky changed. **Control:** the planes stand in different places before the stop and after the
+pair, since they may move until the sweep stops.
+
+**Read, the fix (251256e3):** 18:17:54Z to 18:18:56Z, STALE at both ends, no sweep, **0 px in 0 patches**. Control: all three planes had moved, each along its own
+track. As predicted.
