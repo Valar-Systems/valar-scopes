@@ -69,7 +69,7 @@ PLANTS = [
     ("P17 somebody else sets the storage", WATCHDOG, "    WiFi.mode(WIFI_OFF);\n", "    WiFi.mode(WIFI_OFF);\n    esp_wifi_set_storage(WIFI_STORAGE_RAM);\n", {"K5"}),
     ("P18 a new unit that joined late says it went back", GLUE, MARK, MARK.replace(" && wifikeep::TheState().held", ""), {"K6"}),
     ("P19 a join from the setup page leaves the line up", APP, CLEAR, "", {"K6"}),
-    ("P20 the page names a button it does not have", PAGE, "it had. To change it, use Reset WiFi.", "it had. To change it, use Reset Wi-Fi.", {"K7"}),
+    ("P20 the page names a button it does not have", PAGE, "it had. To change them, use Reset WiFi.", "it had. To change them, use Reset Wi-Fi.", {"K7"}),
     ("P21 one page's button is renamed", PAGE, '<div class="mt"><button type="button" id="resetwifi" class="btn-danger">Reset WiFi<',
      '<div class="mt"><button type="button" id="resetwifi" class="btn-danger">Reset Wi-Fi<', {"K7"}),
 ]

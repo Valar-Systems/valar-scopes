@@ -176,11 +176,12 @@ static const size_t SPACE_SCREEN_DEF_COUNT = sizeof(SPACE_SCREEN_DEFS) / sizeof(
 // the rest of the script.
 #define CONFIG_SHELL_JS \
     R"(<script>)" \
-    /* The unit went back to the Wi-Fi it had (include/WifiKeepEsp.h). It stays until a join from the setup page or a \
+    /* A Save failed and the unit kept the Wi-Fi it had (include/WifiKeepEsp.h). The words must also be true when the SAME \
+       details were typed again while the router was off: that network works. It stays until a join from the setup page or a \
        reset. An edition whose processor doesn't know the name gets an empty text, so no line. */ \
     R"(if('%OLD_WIFI%'==='1'){var wk=document.createElement('div'),wf=document.getElementById('cfg');wk.id='bpOldWifi';)" \
     R"(wk.style.cssText='background:#3a2c00;color:#ffe2a8;border:1px solid #ffb000;border-radius:6px;padding:12px 14px;margin:10px 0';)" \
-    R"(wk.textContent='The last Wi-Fi network you entered could not be joined, so this device went back to the one it had. To change it, use Reset WiFi.';)" \
+    R"(wk.textContent='The last Wi-Fi details you entered did not work when they were tried, so this device kept the ones it had. To change them, use Reset WiFi.';)" \
     R"(wf.parentNode.insertBefore(wk,wf)})" \
     /* The device's answer to a save, shown as it said it. A failure is anything the \
        device did not accept: a status that is not OK -- a save refused because the \

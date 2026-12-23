@@ -29,7 +29,7 @@ struct EspDriver {
     void Wipe(Config& c) { memset(&c, 0, sizeof c); }
 };
 
-/** Loop task only: the setup page's Save and the join both run there. */
+/** Written on the loop task only: the setup page's Save and the join both run there. The setup screen's task reads `held`. */
 inline State& TheState() { static State s; return s; }
 
 inline void AtSaveNow(bool tries, bool networkSaved)

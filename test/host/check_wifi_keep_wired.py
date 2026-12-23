@@ -23,8 +23,8 @@ import sys
 TOKENS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'|//[^\n]*|/\*.*?\*/', re.S)
 
 
-LINE = ("The last Wi-Fi network you entered could not be joined, so this device went back to the one it had. "
-        "To change it, use Reset WiFi.")
+LINE = ("The last Wi-Fi details you entered did not work when they were tried, so this device kept the ones it had. "
+        "To change them, use Reset WiFi.")
 
 
 def code(path):
