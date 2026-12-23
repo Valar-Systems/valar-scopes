@@ -97,8 +97,14 @@ checks.
 | S-ATONCE | U4 | U4, U8, U9, U10, U11, U12 |
 | S-MERGED | U1 | U1, U12 |
 
-Each plant is still caught by its own row. Two earlier runs did not count: the test's struct did not compile as C++11, and two new
-anchor names in the driver replaced older ones.
+Each plant is still caught by its own row, and more widely than predicted. After this was recorded, the three predicted sets were
+corrected to what was read, in a commit of their own that changes no firmware and no test. The whole table then ran again: 68 plants,
+all as predicted. Two earlier runs did not count: the test's struct did not compile as C++11, and two new anchor names in the driver
+replaced older ones.
+
+**If the key that Verify saved is refused as well:** the save starts the 75 s again, so the sweep turns over an empty sky for at most
+75 s, then the line is NO DATA. NEEDS VERIFY follows 15 minutes after the first refusal, and refusals from before the key was saved
+count, because a save does not clear that clock. The radar is never without a line for longer than 75 s.
 
 Also from the review: the `[perf]` line's `episodes=` now counts an outage at the start too.
 
