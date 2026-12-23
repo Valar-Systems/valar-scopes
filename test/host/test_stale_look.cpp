@@ -431,8 +431,9 @@ int main()
         ck(!stalelook::HoldsSky(true, LATE - 1, SLOW, AG), "V4 1 ms before one and a half polls: not held");
         ck(stalelook::HoldsSky(true, LATE, SLOW, AG), "V5 at one and a half polls: held");
 
-        // Frames every 100 ms. Answers merge 5 s after each ask; the fourth ask is never answered, the fifth is.
-        const unsigned long merges[5] = { 5000UL, SLOW + 5000UL, 2 * SLOW + 5000UL, 3 * SLOW + 5000UL, 5 * SLOW + 5000UL };
+        // Frames every 100 ms. The answers merge 5, 2, 9 and 4 s after their asks, as real ones vary; then one ask is never
+        // answered and the next is.
+        const unsigned long merges[5] = { 5000UL, SLOW + 2000UL, 2 * SLOW + 9000UL, 3 * SLOW + 4000UL, 5 * SLOW + 5000UL };
         stalelook::Hold h;
         unsigned long heldInGood = 0, began = 0, last = merges[0];
         bool releasedAt = false;

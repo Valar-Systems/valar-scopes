@@ -115,8 +115,9 @@ PLANTS = [
      "test", {"H1", "H4", "H5"}),
     ("S-RELATCH the hold re-latches every stopped frame", HEADER, [(LATCH, "    h.on = true; h.atMs = nowMs;\n")],
      "test", {"H1", "H4"}),
+    # {H3, V7}: V7 added after its first run (docs/slow-poll-hold.md, amendment 1)
     ("S-STUCK fresh data does not release the hold", HEADER, [(RELEASE, "    if (!holds) return;\n")],
-     "test", {"H3"}),
+     "test", {"H3", "V7"}),
     # {W9, W13}: POST-HOC (REG-OPT1 17:40Z, fe ruling) -- W13 orders StepHold before the jump, so deleting it reds both
     ("S-UNSTEPPED Update never steps the hold", SOURCE, [(STEP, "")], "wired", {"W9", "W13"}),
     ("S-LIVECLOCK the position reads the live clock", TRACKED,
