@@ -166,6 +166,22 @@ private:
     uint32_t fillCount_ = 0;
     size_t totalRead_ = 0;
 };
+
+// Post()'s limits. What it reads is small JSON: a rank, an accepted alert, a sign-in token, a game move.
+constexpr size_t   MAX_REPLY      = 64 * 1024;
+constexpr uint32_t REPLY_STALL_MS = 8000;  // silence
+constexpr uint32_t REPLY_TOTAL_MS = 20000; // in all, plus at most one silence: a reply that drips must not hold the shared client for hours
+
+// Reads a reply through one of the two yielding readers above. False when a limit ended it before its own end.
+template <class Body>
+bool ReadReply(Body&& body, String& out)
+{
+    const uint32_t start = millis();
+    int c = 0;
+    while (out.length() < MAX_REPLY && millis() - start < REPLY_TOTAL_MS && (c = body.read()) >= 0)
+        if (!out.concat((char)c)) return false;
+    return c < 0 && !body.timedOut();
+}
 } // namespace
 
 String HttpRequestManager::BuildQueryString(const std::vector<std::pair<String, String>>& params) const
@@ -586,6 +602,9 @@ HttpResult HttpRequestManager::Post(const String& url, const String& body, const
         http.addHeader(header.first, header.second);
     }
 
+    static const char* kReplyHeaders[] = { "Transfer-Encoding" };
+    http.collectHeaders(kReplyHeaders, 1);
+
     // send request and handle response
     int responseCode = http.POST(body);
     result.statusCode = responseCode;
@@ -598,7 +617,19 @@ HttpResult HttpRequestManager::Post(const String& url, const String& body, const
 
     if (responseCode > 0) {
         result.success = true;
-        result.response = http.getString();
+        // Not getString(): over HTTPS it waits for bytes without ever pausing, and without a limit. Gaps adding up to 10 s
+        // starved core 0's idle task into a Task-WDT restart (test/host/test_post_reply.cpp).
+        const int declared = http.getSize(); // Content-Length, or -1 when chunked/unknown
+        bool whole = true;
+        if (http.header("Transfer-Encoding").indexOf("chunked") >= 0)
+            whole = ReadReply(ChunkedSocketStream(http.getStream(), REPLY_STALL_MS), result.response);
+        else if (declared >= 0)
+            whole = ReadReply(BufferedSocketStream(http.getStream(), (size_t)declared, REPLY_STALL_MS), result.response);
+        else
+            result.response = ReadBodyYielding(http); // ended by closing
+        // Cut short: close, or its late bytes would be read as the next request's answer. The status still stands.
+        if (!whole)
+            if (auto* s = http.getStreamPtr()) s->stop();
     }
     else {
         result.success = false;
