@@ -1,6 +1,7 @@
 import type { Env } from "./types";
 import { handleAirports, handleAirportByCode } from "./airports";
 import { handleBlips } from "./blips";
+import { handleSquawkCount } from "./squawkcount"; // staging only, never merged
 import { handleConfig } from "./config";
 import { handleEnrich } from "./enrich";
 import { recordFleetFirmware } from "./fleet";
@@ -427,6 +428,7 @@ async function route(
   // handler, same auth, same status codes, byte-identical bodies -- which is the
   // alias contract, and is asserted path-family-by-path-family in the tests.
   if (api.suffix === "blips") return handleBlips(request, env, ctx, meta);
+  if (api.suffix === "squawkcount") return handleSquawkCount(request, env); // staging only, never merged
   if (api.suffix === "config") return handleConfig(request, env, auth.deviceId);   // the verified id, never the header
   if (api.suffix === "airports") return handleAirports(request, env);
   // Single airport by code (Follow's arc/globe endpoints, and C5's elevation).

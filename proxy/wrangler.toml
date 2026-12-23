@@ -125,6 +125,7 @@ routes = [
 BUILD_COMMIT = "\"UNSTAMPED\""
 
 [env.staging.vars]
+SQUAWK_COUNT = "on"                       # src/squawkcount.ts, staging only, never merged
 SITE_FEED_BEND = "on"                     # Bend site feed switch (docs/bend-site-feed.md); anything else = off
 # The activation gate (docs/device-activation.md, "Watch mode"): staging ENFORCES. A missing or unknown value enforces.
 ACTIVATION_GATE = "enforce"

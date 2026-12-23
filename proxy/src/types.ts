@@ -44,6 +44,7 @@ export interface Env {
   RELAY_KEY?: string;        // X-Relay-Key: authenticates the Worker to our egress relay (see relay/)
 
   // Vars.
+  SQUAWK_COUNT?: string;                    // "on" in staging only: src/squawkcount.ts, never merged
   UPSTREAM_ADSB_LOL_BASE?: string;          // relay-a base URL; unset -> api.adsb.lol direct (dev/test)
   UPSTREAM_ADSB_LOL_BASE_B?: string;        // relay-b base URL; unset -> the secondary feed is disabled
   UPSTREAM_ADSB_FI_ENABLED?: string;        // "true" in staging + production: adsb.fi is the chain PRIMARY (adsb_fi.ts)
