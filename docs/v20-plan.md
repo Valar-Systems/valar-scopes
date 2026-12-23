@@ -8,6 +8,7 @@ blocked / slip from here on; this file is updated when the date moves.
 ## Scope (the owner, 2026-11-12 15:29Z)
 
 - **Weather and maps together, both on by default, town names on.**
+  - Note (2026-12-01): the owner ruled "towns: off" on 2026-11-25 20:02Z; the code follows that (ConfigMigration.h:70).
 - **The head-read fix** (#660, the same patch as v19's #651).
 - **#630** (W2: X-Blip-Model is the OTA identity) and **#634** (map fetch, step A).
 - **Everything else on main since C** (`3a322758eadc`): 26 commits as of `c73aee2f1a5b`. The code among them:
