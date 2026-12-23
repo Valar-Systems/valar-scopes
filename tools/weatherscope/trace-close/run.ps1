@@ -3,130 +3,25 @@
 # network on its own (b)? A TCP watcher runs throughout; USB is touched only by the trace, the discriminator and the
 # recovery. The verdict table is IN this script (A7.2), so the result is classified before anyone reads it.
 #
-# Run from PowerShell:  .\tools\weatherscope\trace-close\run.ps1 -OutDir <dir>
+# RETIRED (2026-12-17, REG-REPO-TOOLS-GUARD): the test closed with verdict (i) (7763d2ca), and its board run reached
+# a shared bench board with no reservation or serial check: it ran the platform esptool on a port by number. That run
+# is removed. Without -AnalyseOnly this script refuses (exit 6) before anything is created or opened. Only the reading
+# below is kept: it classifies an existing run's watch.csv + events.csv (and is the selftest's input).
+#
+# Run from PowerShell:  .\tools\weatherscope\trace-close\run.ps1 -OutDir <dir> -AnalyseOnly
 param(
     [Parameter(Mandatory=$true)][string]$OutDir,
-    [string]$Name = '',   # default: board-port.py weatherscope --host (the name is not stored in the repo)
+    [string]$Name = '',   # unused: the board run that took it is retired; kept so old command lines still parse
     # Classify an existing run's watch.csv + events.csv in OutDir without touching the board (and the selftest's input).
     [switch]$AnalyseOnly
 )
 $ErrorActionPreference = 'Stop'
-$root   = Resolve-Path (Join-Path $PSScriptRoot '..\..\..')
-if (-not $Name) { $Name = (& python -I (Join-Path $root 'scripts\board-port.py') weatherscope --host).Trim() }
-$py     = "$env:USERPROFILE\.platformio\penv\Scripts\python.exe"
-$esptool = "$env:USERPROFILE\.platformio\packages\tool-esptoolpy\esptool.py"
+if (-not $AnalyseOnly) { Write-Output "REFUSED: the trace-close board run is retired (it ran the platform esptool unguarded); only -AnalyseOnly runs. Nothing opened"; exit 6 }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $watchCsv = Join-Path $OutDir 'watch.csv'
 $events   = Join-Path $OutDir 'events.csv'
 $stopFile = Join-Path $OutDir 'watch.stop'
 $verdictNote = ''
-if (-not $AnalyseOnly) {
-Remove-Item $stopFile -ErrorAction SilentlyContinue
-"utc,event,detail" | Set-Content $events
-
-function Now { (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
-function Event($e, $d = '') { "$(Now),$e,$($d -replace ',',';')" | Add-Content $events; Write-Host "$(Now) $e $d" }
-function Port {
-    $p = (& python -I (Join-Path $root 'scripts\board-port.py') weatherscope --upload | Select-Object -First 1).Trim()
-    if ($p -notmatch '^COM\d+$') { throw "the weatherscope board did not resolve to a port: '$p'" }
-    $p
-}
-function Esptool([string[]]$a) {
-    $out = & $py $esptool --port (Port) @a 2>&1 | Out-String
-    return @{ rc = $LASTEXITCODE; out = $out }
-}
-function Tcp($ip) {
-    $c = New-Object System.Net.Sockets.TcpClient
-    try { $t = $c.ConnectAsync($ip, 80); return ($t.Wait(1500) -and $c.Connected) } catch { return $false } finally { $c.Dispose() }
-}
-
-# ---- the address, pinned for the run ------------------------------------------------------------------------------
-$ip = (Resolve-DnsName -Name $Name -Type A -ErrorAction Stop | Select-Object -First 1).IPAddress
-Event 'address' "the board -> $ip"
-
-# ---- the watcher: TCP :80 every 2 s, never USB --------------------------------------------------------------------
-"utc,ok" | Set-Content $watchCsv
-$watcher = Start-Job -ArgumentList $ip, $watchCsv, $stopFile -ScriptBlock {
-    param($ip, $csv, $stop)
-    while (-not (Test-Path $stop)) {
-        $t0 = Get-Date
-        $c = New-Object System.Net.Sockets.TcpClient
-        $ok = $false
-        try { $task = $c.ConnectAsync($ip, 80); $ok = $task.Wait(1500) -and $c.Connected } catch { $ok = $false } finally { $c.Dispose() }
-        "$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')),$([int]$ok)" | Add-Content $csv
-        $left = 2000 - ((Get-Date) - $t0).TotalMilliseconds
-        if ($left -gt 0) { Start-Sleep -Milliseconds $left }
-    }
-}
-Event 'watcher' "started job $($watcher.Id)"
-
-function Watch($seconds) { Start-Sleep -Seconds $seconds; if ($watcher.State -ne 'Running') { throw 'the watcher stopped' } }
-function DownNow { $l = @(Import-Csv $watchCsv | Select-Object -Last 3); ($l.Count -eq 3) -and (@($l | Where-Object { $_.ok -eq '1' }).Count -eq 0) }
-function WaitUp($seconds) {
-    $deadline = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $deadline) { if (Tcp $ip) { return $true }; Start-Sleep -Seconds 2 }
-    return $false
-}
-function OnDrop($label) {
-    $d = Esptool @('--before', 'no-reset', '--after', 'no-reset', 'read-mac')
-    $connects = ($d.rc -eq 0) -and ($d.out -match 'MAC:')
-    Event "discriminator" "$label connects=$connects rc=$($d.rc)"
-    $d.out | Set-Content (Join-Path $OutDir "discriminator-$label.txt")
-    $r = Esptool @('read-mac')
-    Event 'recovery' "$label read-mac rc=$($r.rc)"
-    $r.out | Set-Content (Join-Path $OutDir "recovery-$label.txt")
-    $up = WaitUp 90
-    Event 'recovered' "$label up=$up"
-    if (-not $up) { throw "the board did not come back within 90 s after $label's recovery" }
-    return $connects
-}
-
-try {
-    # ---- 1. the precondition, read twice -------------------------------------------------------------------------
-    foreach ($n in 1, 2) {
-        $code = try { (Invoke-WebRequest -Uri "http://$ip/" -TimeoutSec 15 -UseBasicParsing).StatusCode } catch { 0 }
-        Event 'precondition' "GET / #$n = $code"
-        if ($code -ne 200) { throw "precondition: GET / #$n returned $code" }
-        if ($n -eq 1) { Start-Sleep -Seconds 30 }
-    }
-
-    # ---- 2. C: the control for (b), three untouched windows --------------------------------------------------------
-    foreach ($w in 1..3) {
-        Event 'C-start' "window $w"
-        Watch 180
-        Event 'C-end' "window $w"
-        if (DownNow) { $null = OnDrop "C$w"; throw "a drop in control window $w (outcome iii)" }
-    }
-
-    # ---- 3. T: three trials, one normally-ending trace each, then 120 s watched -----------------------------------
-    foreach ($t in 1..3) {
-        $p = Port
-        Event 'T-trace-open' "trial $t port=$p"
-        & (Join-Path $root 'scripts\bench-trace.ps1') -Port $p -Label "tc-T$t" -Minutes 1 -OutDir $OutDir | Out-Null
-        Event 'T-trace-closed' "trial $t"
-        Watch 120
-        Event 'T-end' "trial $t"
-        if (DownNow) { $null = OnDrop "T$t" }
-    }
-
-    # ---- 4. D: the discriminator's own control, while the board answers ------------------------------------------
-    if (-not (Tcp $ip)) { throw 'D: the board is not up before its control' }
-    $d = Esptool @('--before', 'no-reset', '--after', 'no-reset', 'read-mac')
-    $dConnects = ($d.rc -eq 0) -and ($d.out -match 'MAC:')
-    $d.out | Set-Content (Join-Path $OutDir 'discriminator-D.txt')
-    Event 'D' "connects=$dConnects rc=$($d.rc)"
-    Watch 120
-    Event 'D-end' ''
-    if (DownNow) { $null = OnDrop 'D-after' }
-}
-catch { $verdictNote = "STOPPED: $($_.Exception.Message)"; Event 'stopped' $_.Exception.Message }
-finally {
-    New-Item -ItemType File $stopFile -Force | Out-Null
-    Start-Sleep -Seconds 4
-    Stop-Job $watcher -ErrorAction SilentlyContinue; Remove-Job $watcher -Force -ErrorAction SilentlyContinue
-}
-
-}  # end of the run (skipped by -AnalyseOnly)
 
 # ---- the reading: drops (>= 3 consecutive failed polls) placed against the phase events ---------------------------
 $polls = @(Import-Csv $watchCsv | ForEach-Object { [pscustomobject]@{ t = [datetime]::Parse($_.utc).ToUniversalTime(); ok = $_.ok -eq '1' } })
