@@ -95,3 +95,18 @@ The code already passes it through `HtmlEscape`; nothing held that.
 - **P8** It is served without `HtmlEscape`. **Predicted red:** E5 alone.
 
 Tests only: no firmware line changes.
+
+**Amendment 2, as read on 2026-12-23:** E5 is True on main and on this branch; P8 turns E5 red alone; P1 to P7 as before.
+
+## Read on the bench, 2026-12-23, one bench 1.28
+
+Main 6a38e584, and this branch's image 8d7e02ee. A "box" is one name among the page's input, select and textarea fields; main's page has 89.
+
+| Step | Read | |
+|---|---|---|
+| C1 | 89 boxes, the Save button present | as predicted |
+| C2 | the box does not hold `50% cabin`; 8 later boxes missing (81 left) | as predicted, the fault |
+| C3 | `loc0-name` still set from C2: the Save button present, the same 8 boxes missing | recorded. **Not `mqtt-user` alone, as the step says,** so it adds nothing to C2 |
+| C4 | `50% cabin` saved again on main first and the fault read again (it had been cleared in between); then the fix flashed: the box holds `50% cabin`, 89 boxes, Save present | as predicted, repaired |
+| C5 | posted again: the box still holds `50% cabin`, 89 boxes | as predicted |
+| C6 | the NVS copy written back last; all 86,016 bytes read back equal | as predicted |
