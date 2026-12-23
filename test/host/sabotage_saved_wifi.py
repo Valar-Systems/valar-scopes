@@ -1,18 +1,19 @@
-"""H0's sabotages (include/SavedWifi.h and its two calls in src/main.cpp; test_saved_wifi.cpp).
+"""H0's sabotages (include/SavedWifi.h and its one call in src/main.cpp; test_saved_wifi.cpp).
 Each plants ONE break into a COPY and requires the named checks to turn red exactly as predicted, no fewer and no more. The
 tree is never touched, and nothing is deleted: the scratch directory's path is printed.
 
   src/main.cpp:
-  A1  HandOver is not called            -> S1-S6, F1: every board that is tied to a router that is gone, as before H0
-  A2  TakeBack is not called            -> F1 F2 F3
-  A3  HandOver comes after autoConnect  -> as A1
-  A4  TakeBack comes before autoConnect -> as A1
+  A1  the call is missing                    -> S1-S6 W1: every board that asks for a router that is gone, as before H0
+  A2  the call comes after autoConnect       -> S1 S3 S4 S5 S6: only the start after it finds the new router
+  A3  H0's first form: WiFiManager gets the name and password -> D1 D2 D3 F1 W1
   include/SavedWifi.h:
-  B1  persistent(true) is dropped       -> F1 F3
-  B2  the pair stays in WiFiManager     -> F2 F3
-  B3  the key loses its last character  -> K5
-  B4  HandOver also runs on a 4-inch    -> P2
-  B5  TakeBack also runs on a 4-inch    -> P2 P3
+  B1  the driver isn't started afresh        -> S1 S3 S4: it is still connecting and refuses the write
+  B2  a board without a saved address too    -> W2
+  B3  the channel stays                      -> W1
+  B4  the empty config is written first      -> D1 D2
+  B5  a refused write is not said            -> W3
+  B6  the 4-inch too                         -> P2
+  B7  it expects a running driver            -> W4
 
     python -I test/host/sabotage_saved_wifi.py [<repo-root> <c++ compiler>]   exit 0 every sabotage as predicted, 1 otherwise,
                                                                               2 rig
@@ -35,25 +36,26 @@ else:
 FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "-static-libstdc++"]
 APP, HEADER = os.path.join("src", "main.cpp"), os.path.join("include", "SavedWifi.h")
 HOST = os.path.join("test", "host")
-SUITES = {"test_saved_wifi": 18, "test_saved_wifi_p4": 3}   # the 1.28's checks, the 4-inch's
+SUITES = {"test_saved_wifi": 23, "test_saved_wifi_p4": 2}   # the 1.28's checks, the 4-inch's
 
-HAND, TAKE = "    savedwifi::HandOver(wm);\n", "    savedwifi::TakeBack(wm);\n"
+CALL = "    savedwifi::ForgetOldRouter();\n"
 AUTO = "    connected = wm.autoConnect(WiFiManagerHelpers::WiFiManagerName().c_str());\n"
-STUCK = {"S1", "S2", "S3", "S4", "S5", "S6", "F1"}
+FIRST_FORM = ("    { wifi_config_t c; esp_wifi_get_config(WIFI_IF_STA, &c); char n[33] = {}; char p[65] = {};\n"
+              "      std::memcpy(n, c.sta.ssid, 32); std::memcpy(p, c.sta.password, 64); wm.preloadWiFi(String(n), String(p)); }\n")
+AFRESH = "    WiFi.mode(WIFI_OFF);\n    WiFi.mode(WIFI_STA);\n"
 PLANTS = [
-    ("A1 HandOver is not called", APP, HAND + AUTO, AUTO, STUCK),
-    ("A2 TakeBack is not called", APP, AUTO + TAKE, AUTO, {"F1", "F2", "F3"}),
-    ("A3 HandOver comes after autoConnect", APP, HAND + AUTO, AUTO + HAND, STUCK),
-    ("A4 TakeBack comes before autoConnect", APP, AUTO + TAKE, TAKE + AUTO, STUCK),
-    ("B1 persistent(true) is dropped", HEADER, "    WiFi.persistent(true);\n", "", {"F1", "F3"}),
-    ("B2 the pair stays in WiFiManager", HEADER, '    wm.preloadWiFi(String(""), String(""));\n', "    (void)wm;\n",
-     {"F2", "F3"}),
-    ("B3 the key loses its last character", HEADER, "std::memcpy(pass, conf.sta.password, sizeof conf.sta.password);",
-     "std::memcpy(pass, conf.sta.password, sizeof conf.sta.password - 1);", {"K5"}),
-    ("B4 HandOver also runs on a 4-inch", HEADER, "    if (variant::WIFI_CREDS_ON_HOST) return false;\n", "", {"P2"}),
-    ("B5 TakeBack also runs on a 4-inch", HEADER, "    if (variant::WIFI_CREDS_ON_HOST) return;\n", "", {"P2", "P3"}),
+    ("A1 the call is missing", APP, CALL + AUTO, AUTO, {"S1", "S2", "S3", "S4", "S5", "S6", "W1"}),
+    ("A2 the call comes after autoConnect", APP, CALL + AUTO, AUTO + CALL, {"S1", "S3", "S4", "S5", "S6"}),
+    ("A3 the first form", APP, CALL, FIRST_FORM, {"D1", "D2", "D3", "F1", "W1"}),
+    ("B1 the driver isn't started afresh", HEADER, AFRESH, "", {"S1", "S3", "S4"}),
+    ("B2 a board without a saved address too", HEADER, " || !conf.sta.bssid_set)", ")", {"W2"}),
+    ("B3 the channel stays", HEADER, "    conf.sta.channel = 0;\n", "", {"W1"}),
+    ("B4 the empty config is written first", HEADER, AFRESH,
+     AFRESH + "    { wifi_config_t none = {}; esp_wifi_set_config(WIFI_IF_STA, &none); }\n", {"D1", "D2"}),
+    ("B5 a refused write is not said", HEADER, "    if (!ok) Serial.println(", "    if (false) Serial.println(", {"W3"}),
+    ("B7 it expects a running driver", HEADER, "    WiFi.mode(WIFI_STA);   // the saved", "    // the saved", {"W4"}),
+    ("B6 the 4-inch too", HEADER, "    if (variant::WIFI_CREDS_ON_HOST) return Freed::NothingToDo;", "    ", {"P2"}),
 ]
-
 
 def run_all(root, tag):
     """The cut, then both builds. Returns their red checks and the counts that were printed."""

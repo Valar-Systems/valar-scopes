@@ -24,8 +24,10 @@ struct WiFiManager
             } else if (sim::W().ram.sta.ssid[0] != 0) {
                 WiFi.begin();
             }
-            if (WiFi.status() == WL_CONNECTED) return true;
-            sim::W().now += 15000;
+            for (int k = 0; k < 150; ++k) {
+                if (WiFi.status() == WL_CONNECTED) return true;
+                sim::W().now += 100;
+            }
         }
         portal = true;
         return false;

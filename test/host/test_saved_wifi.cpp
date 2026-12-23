@@ -1,6 +1,6 @@
 // H0 (v21, include/SavedWifi.h): a board finds a new router that has the same name and password.
 // Run against a made-up driver and a made-up WiFiManager (saved_wifi_shim/, each written from the library's source): the REAL
-// SavedWifi.h, the REAL fast join and the REAL join block of main.cpp (extract_saved_wifi.py). Before H0, S1 to S6 were red.
+// SavedWifi.h, the REAL fast join and the REAL join block of main.cpp (extract_saved_wifi.py). Before H0, S1 to S6 and W1 were red.
 // WHAT THIS CAN'T SHOW: that the closed Wi-Fi driver treats a saved address as binding. The shim assumes it from the
 // driver's header; H0's bench rows show it.
 // Built twice: as a 1.28, and as a 4-inch by test_saved_wifi_p4.cpp (H0 does nothing there).
@@ -11,13 +11,12 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
-#include <cstdarg>
-
+static std::vector<std::string> g_lines;
+static struct { void printf(const char*, ...) {} void println(const char* s) { g_lines.push_back(s); } } Serial;
 #include "SavedWifi.h"
 #include "WifiNvsNames.h"
 
 WiFiClass WiFi;
-static struct { void printf(const char*, ...) {} void println(const char*) {} } Serial;
 static unsigned long millis() { return sim::W().now; }
 static void delay(unsigned long ms) { sim::W().now += ms; }
 
@@ -92,10 +91,10 @@ static void FourInch()
     WiFi.keep = true;
     const Start a = PowerOn();
     Check("P1", a.joined && g_handed == 1, "4-inch: the P4's own copy is handed over, once");
-    Check("P2", !savedwifi::HandOver(wm) && wm._defaultssid.length() == 3, "4-inch: H0 hands nothing over");
-    WiFi.keep = false;
-    savedwifi::TakeBack(wm);
-    Check("P3", !WiFi.keep && wm._defaultssid.length() == 3, "4-inch: and takes nothing back");
+    sim::W().ram.sta.bssid_set = true;
+    sim::W().writes = sim::W().starts = 0;
+    Check("P2", savedwifi::ForgetOldRouter() == savedwifi::Freed::NothingToDo && sim::W().writes == 0 && sim::W().starts == 0,
+          "4-inch: H0 writes nothing and never restarts the radio, which would empty it");
 }
 
 static void EveryOtherBoard()
@@ -138,11 +137,29 @@ static void EveryOtherBoard()
     SetUp(); std::memset(sim::W().flash.sta.password, 0, 64); Only(Router(2, 11, "")); a = PowerOn();
     Check("K6", a.joined, "a network without a password");
 
-    Tied(); Only(Router(2, 11)); a = PowerOn();
-    Check("F1", a.joined && WiFi.keep, "after a missed fast join the core still opens the driver on flash");
-    Check("F2", wm._defaultssid.isEmpty() && wm._defaultpass.isEmpty(), "joined: WiFiManager doesn't keep the pair");
-    Tied(); Only(Router(2, 11, "other")); a = PowerOn();
-    Check("F3", !a.joined && WiFi.keep && wm._defaultpass.isEmpty(), "not joined: the same two");
+    // A router that is slow after a power cut lets a board in long before it gives it an address.
+    Tied(); sim::W().empty = 0; sim::W().addressesFrom = sim::W().now + 60000; a = PowerOn();
+    Check("D1", a.joined && sim::W().empty == 0, "addresses after a minute: joined, the saved network was never erased");
+    Tied(); sim::W().empty = sim::W().links = 0; sim::W().addressesFrom = sim::W().now + 100000000; a = PowerOn();
+    Check("D2", !a.joined && a.portal && sim::W().empty == 0 && PairInFlash(), "never: the setup page, and it was never erased");
+    Check("D3", sim::W().links == 2, "and the link that is up is left alone: the fast join's, then one");
+
+    Tied(); WiFiManagerHelpers::ForgetFastAp(); sim::W().flash.sta.threshold = 7; Only(Router(2, 11)); PowerOn();
+    Check("W1", PairInFlash() && sim::W().flash.sta.threshold == 7 && !sim::W().flash.sta.bssid_set && sim::W().flash.sta.channel == 0,
+          "only the address and the channel go");
+    SetUp(); sim::W().mode = WIFI_OFF; WiFi.mode(WIFI_STA); sim::W().writes = sim::W().starts = 0;
+    Check("W2", savedwifi::ForgetOldRouter() == savedwifi::Freed::NothingToDo && sim::W().writes == 0 && sim::W().starts == 0,
+          "no saved address: nothing is written and the driver is left alone");
+    Tied(); sim::W().mode = WIFI_OFF;
+    Check("W4", savedwifi::ForgetOldRouter() == savedwifi::Freed::Done && !sim::W().flash.sta.bssid_set, "it starts a driver that isn't running yet");
+    Tied(); const wifi_config_t was = sim::W().flash; g_lines.clear(); sim::W().refuse = true;
+    const savedwifi::Freed r = savedwifi::ForgetOldRouter();
+    sim::W().refuse = false;
+    Check("W3", r == savedwifi::Freed::Refused && std::memcmp(&was, &sim::W().flash, sizeof was) == 0 && g_lines.size() == 1 &&
+                g_lines[0] == "[WiFi] the old router's address is still saved: the driver refused the change",
+          "a refused write changes nothing and says so in one fixed line");
+    Tied(); Only(Router(2, 11)); PowerOn();
+    Check("F1", WiFi.keep && sim::W().toFlash && wm._defaultssid.isEmpty(), "the driver stays on flash, WiFiManager holds no pair");
 }
 
 int main()

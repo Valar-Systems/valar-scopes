@@ -3,7 +3,6 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
-#include <WiFiManager.h>
 #include <esp_wifi.h>
 #include <cstring>
 
@@ -13,47 +12,41 @@
  * H0 (v21): a board finds a NEW router that has the same name and password.
  *
  * TryFastJoin() gives WiFi.begin() the last router's address, and the core SAVES that address with the name and the
- * password (bssid_set = 1). After a miss, ForgetFastAp() drops our own note but not the saved address, and autoConnect's
- * WiFi.begin() without arguments sets the saved config again, address and all: every later try and every later start
- * asked for the router that was gone.
+ * password (bssid_set = 1). After a miss, ForgetFastAp() drops our own note but not the saved address, and autoConnect
+ * joins with the saved config as it is: every later try and every later start asked for the router that was gone.
  *
- * So autoConnect gets the saved name and password as a pair, and joins with WiFi.begin(name, password, 0, NULL), as a
- * Save on the setup page does. That saves the pair without an address. ALWAYS, not only after a missed fast join: a board
- * that is stuck already has no note left, so it never tries a fast join.
+ * So the address comes out of the saved config right before autoConnect, which then runs exactly as it always has. ALWAYS
+ * when there is one, not only after a missed fast join: a board that is stuck already has no note left, so it never tries
+ * a fast join.
  *
- * Nothing here prints. On a 4-inch (WIFI_CREDS_ON_HOST) hostwifi::PreloadInto already does this from the P4's own copy.
+ * NOT by giving WiFiManager the name and password (preloadWiFi), which was the first form of this. The core's
+ * connect(name, ...) ERASES the saved network before it writes the new one when a link is up that has no address yet
+ * (STA.cpp, disconnect(true)), so with a slow router every retry left flash without a network for a moment.
  */
 namespace savedwifi {
 
-/** Right before autoConnect. False when nothing is saved, or on a 4-inch: autoConnect then does what it did before. */
-inline bool HandOver(WiFiManager& wm)
-{
-    if (variant::WIFI_CREDS_ON_HOST) return false;
-    wifi_config_t conf = {};
-    if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK || conf.sta.ssid[0] == 0) return false;
-    // A 32-character name and a 64-character key fill their fields without an end mark, so each gets one here.
-    char name[sizeof conf.sta.ssid + 1] = {};
-    char pass[sizeof conf.sta.password + 1] = {};
-    std::memcpy(name, conf.sta.ssid, sizeof conf.sta.ssid);
-    std::memcpy(pass, conf.sta.password, sizeof conf.sta.password);
-    wm.preloadWiFi(String(name), String(pass));
-    std::memset(name, 0, sizeof name);
-    std::memset(pass, 0, sizeof pass);
-    std::memset(&conf, 0, sizeof conf);
-    return true;
-}
+enum class Freed : uint8_t { NothingToDo, Done, Refused };
 
-/**
- * Right after autoConnect, joined or not.
- *   - WiFiManager's join with a pair ends in WiFi.persistent(false). The core reads that at every start of the driver and
- *     then keeps the config in RAM only; NetWatchdog's radio reset is such a start. So it is set back.
- *   - wm is a global: without this it would hold the pair for as long as the board runs.
- */
-inline void TakeBack(WiFiManager& wm)
+/** Right before autoConnect. Without a saved address it writes nothing and leaves a running driver alone. */
+inline Freed ForgetOldRouter()
 {
-    if (variant::WIFI_CREDS_ON_HOST) return;
-    WiFi.persistent(true);
-    wm.preloadWiFi(String(""), String(""));
+    if (variant::WIFI_CREDS_ON_HOST) return Freed::NothingToDo;   // 4-inch: hostwifi::PreloadInto; a restart empties its radio
+    WiFi.mode(WIFI_STA);   // the saved config can't be read before the driver runs; does nothing when it does
+    wifi_config_t conf = {};
+    if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK || conf.sta.ssid[0] == 0 || !conf.sta.bssid_set)
+        return Freed::NothingToDo;
+    // The driver starts afresh first (autoConnect does the same again). The missed fast join has only just ended: a driver
+    // that is still connecting refuses a new config, and the core's own retry could write the old one back.
+    WiFi.mode(WIFI_OFF);
+    WiFi.mode(WIFI_STA);
+    // The same config again, so the name and the password are never out of flash.
+    conf.sta.bssid_set = false;
+    std::memset(conf.sta.bssid, 0, sizeof conf.sta.bssid);
+    conf.sta.channel = 0;
+    const bool ok = esp_wifi_set_config(WIFI_IF_STA, &conf) == ESP_OK;
+    std::memset(&conf, 0, sizeof conf);
+    if (!ok) Serial.println("[WiFi] the old router's address is still saved: the driver refused the change");
+    return ok ? Freed::Done : Freed::Refused;
 }
 
 }   // namespace savedwifi

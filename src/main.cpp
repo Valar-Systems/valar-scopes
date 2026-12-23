@@ -783,10 +783,9 @@ void setup()
     // REG-P4-STALIST fix (a): autoConnect re-initialises the driver, which on a P4 wipes the seed; hand WiFiManager
     // the copy itself so its join does not depend on the radio keeping anything. Nothing on every other env.
     hostwifi::PreloadInto(wm);
-    // H0 (SavedWifi.h): the saved name and password without the last router's address, so that a new router is found.
-    savedwifi::HandOver(wm);
+    // H0 (SavedWifi.h): take the last router's address out of the saved network, so that a new router is found.
+    savedwifi::ForgetOldRouter();
     connected = wm.autoConnect(WiFiManagerHelpers::WiFiManagerName().c_str());
-    savedwifi::TakeBack(wm);
     // The portal is over: stop the setup screen's watcher BEFORE anything else draws.
     WiFiManagerHelpers::StopSetupWatcher();
     Serial.printf("[WiFi] autoConnect() returned %s\n",
