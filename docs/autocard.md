@@ -105,7 +105,7 @@ share the one network worker, so a slow photo holds the alert for as long as it 
 ## The sizing (decided by the owner, 2026-12-08)
 
 **Decided by the owner 2026-12-08: distance 3 / 30 s / 2 min; web and kiosk on** ("auto card: as proposed" and "auto
-card on the web and kiosk: on"). The 30 s became 15 s on 2026-12-10. The shares of time below were worked out with 30 s, so
+card on the web and kiosk: on"; since 2026-12-23 the website only, below). The 30 s became 15 s on 2026-12-10. The shares of time below were worked out with 30 s, so
 with 15 s cards take less of the day. The distance is 3 in the radar's own unit, the Look up! default (`lookup-dist` is
 entered in the radar's unit): 3 km on a km radar, 3 mi on a mile one. The count below measured 3 km.
 
@@ -140,16 +140,15 @@ The proposals, by those frozen rules, which the owner took as proposed:
 - **Altitude.** The 2026-10-08 review said a card that is on for everyone should come with an altitude filter or
   ceiling, so cruise traffic does not trigger it. The 12-07 ruling says "same trigger, same distance", so this card has
   no altitude term, exactly like the ring.
-- **Website and kiosk: on** (2026-12-08). The web build is this firmware compiled to WebAssembly: it compiles this
-  code, and its config map (`tools/web-renderer/web/web_config.cpp`) leaves `lookup-card` unset, so `DEFAULT_ON`
-  applies. `tools/web-renderer/check_autocard_on.mjs`, run by `build.sh` with its selftest before anything compiles,
-  refuses a config entry that turns it off, a web data source other than the cloud (the card opens nowhere else), and
-  `DEFAULT_ON` becoming false. **But no card opens there yet:** the web build fetches no photos
-  (`tools/web-renderer/web/web_http.cpp`), and since 2026-12-10 there is no card without one. The switch stays on, with
-  one condition (the owner, 2026-12-10): **when photos come to the website or the kiosk, the owner is asked before the card
-  starts opening there.** The same check holds it: with the switch on, it fails with "ask the owner first" as soon as that
-  build can get a photo or its code names one. Not covered by it: a page passing
-  `lookup-card` at runtime (`web_config_set`); the website's page code lives in another repo.
+- **The website: on. The screens (the kiosk): not yet** (2026-12-23: "web card: website only. It opens by itself there,
+  the same way as on the board. Not on the screens yet."). One web build serves both: this firmware compiled to
+  WebAssembly. So its config map (`tools/web-renderer/web/web_config.cpp`) says `lookup-card` `"false"`, and the
+  website's page turns the card on for itself at runtime (`web_config_set`); that page's code lives in another repo. A
+  page that says nothing gets no card that opens by itself; a tapped card opens as before, with its photo.
+  `tools/web-renderer/check_autocard_off.mjs`, run by `build.sh` with its selftest before anything compiles, refuses the
+  entry missing (the firmware reads that as on), any value but `"false"`, a second entry, and a web data source other
+  than the cloud (the card opens nowhere else). This replaces "website and kiosk: on" (2026-12-08) and answers that
+  ruling's one condition (2026-12-10: when photos come to the website or the kiosk, the owner is asked first).
 - **Lookups.** An auto card makes the lookups a tapped card makes (its photo, and `/enrich` for a contact not yet
   enriched), before it opens: at most one photo request per plane per pass unless the loading is interrupted, and only while
   every rule above would let a card open. At most 3600 / (GAP + DWELL) cards per daylight hour.
