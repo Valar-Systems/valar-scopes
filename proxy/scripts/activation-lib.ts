@@ -245,6 +245,85 @@ export function coverage(
 }
 
 /* ===========================================================================
+ * C1's two additions (gate-fix/c1-registration.md, Addendum 1; the orchestrator's ruling 2026-12-06):
+ *  (a) an fw: row that cannot be read is COUNTED as unreadable, never taken as "not seen": a row we
+ *      cannot read could be a device that authenticated yesterday (CLAUDE.md, "a dropped row is a gap;
+ *      a truncated row is a lie");
+ *  (b) the live miss control: the same sets with ONE synthetic seen id added in memory must read
+ *      missing +1, or the comparison is not seeing misses.
+ * ======================================================================== */
+
+export interface FwWindow {
+  seen: Set<string>;
+  unreadable: number;
+}
+
+/**
+ * The fw: ids whose lastSeen is inside the window (>= since, inclusive). `rows` maps `fw:<id>` to the raw value
+ * (null or undefined: absent). A fake id is skipped before it is read. A row that is not JSON, is absent, or has no
+ * finite numeric lastSeen is UNREADABLE: counted, never coerced to "not seen".
+ */
+export function fwSeenSince(
+  ids: readonly string[],
+  rows: Readonly<Record<string, string | null | undefined>>,
+  since: number,
+  fakes: ReadonlySet<string>,
+): FwWindow {
+  const seen = new Set<string>();
+  let unreadable = 0;
+  for (const id of ids) {
+    if (fakes.has(id)) continue;
+    let rec: unknown;
+    try {
+      rec = JSON.parse(rows[`fw:${id}`] ?? "null");
+    } catch {
+      unreadable++;
+      continue;
+    }
+    const last = rec !== null && typeof rec === "object" ? (rec as { lastSeen?: unknown }).lastSeen : undefined;
+    if (typeof last !== "number" || !Number.isFinite(last)) {
+      unreadable++;
+      continue;
+    }
+    if (last >= since) seen.add(id);
+  }
+  return { seen, unreadable };
+}
+
+/** The live control's synthetic id: the allowlisted fake (scripts/device-id-allowlist.txt), which production refuses. */
+export const CONTROL_ID = "0000000000000000";
+
+export interface ControlResult {
+  plain: Coverage;
+  withControl: Coverage;
+  seesAMiss: boolean;
+}
+
+/**
+ * The same sets, counted again with ONE synthetic seen id added in memory. It sees a miss only if the union AND the
+ * missing count each go up by exactly one, so it refuses (false) when the id is already seen or already has a row.
+ */
+export function coverageControl(
+  seen: ReadonlySet<string>,
+  listed: ReadonlySet<string>,
+  ledger: ReadonlySet<string>,
+  testDevice: string | null,
+  controlId: string = CONTROL_ID,
+): ControlResult {
+  const plain = coverage(seen, listed, ledger, testDevice);
+  const withControl = coverage(new Set([...seen, controlId]), listed, ledger, testDevice);
+  const seesAMiss = !seen.has(controlId) && withControl.union === plain.union + 1 && withControl.missing === plain.missing + 1;
+  return { plain, withControl, seesAMiss };
+}
+
+/** The exit and the VERDICT line. Exit 0 only when nothing is missing AND nothing was unreadable; counts, never an id. */
+export function coverageVerdict(c: Coverage, unreadable: number): { exit: 0 | 1; line: string } {
+  if (c.missing > 0) return { exit: 1, line: "VERDICT: MISSING ROWS -- the deploy stops" };
+  if (unreadable > 0) return { exit: 1, line: `VERDICT: ${unreadable} UNREADABLE fw: row(s) -- cannot say every device has a row` };
+  return { exit: 0, line: "VERDICT: every authenticated device has a row" };
+}
+
+/* ===========================================================================
  * THE SWEEP (accepted ~20:15Z): after #548 deploys, every grandfathered id is read once
  * through the Worker's `status`, which writes the current generation onto it. What the
  * sweep reports is read back from KV, not inferred from the answers.
