@@ -45,13 +45,13 @@ FLOOR = "        constexpr float floor = stalelook::kPaintFloor;\n"
 BELOW = "            belowY = strip.y + strip.h + STALE_STRIP_GAP;\n"
 PROJECT = "    if (!h.on) return nowMs - fixMs;\n"
 LATCH = "    if (!h.on) { h.on = true; h.atMs = nowMs; }\n"
-RELEASE = "    if (!sweepHidden) { h.on = false; return; }\n"
+RELEASE = "    if (!holds) { h.on = false; return; }\n"
 STEP = "    stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);\n"
 # rule 3 on a slow source (docs/slow-poll-hold.md)
 HIDDEN_ONLY = "    if (!sweepHidden) return false;\n    if (pollMs <= agingMs) return true;\n"
 FAST = "    if (pollMs <= agingMs) return true;\n"
 LATE = "    return ageMs >= pollMs + pollMs / 2;\n"
-ASKS = "DataAgeMs(), CurrentPollIntervalMs(), STALE_AGING_MS); }"
+HOLD_ASKS = "DataAgeMs(), CurrentPollIntervalMs(), STALE_AGING_MS); }"
 CLOCK = "        float localElapsed = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;\n"
 NODATA_WIDEST = '        case Family::NoData: return "NO DATA - 00m";\n'
 STALE_WIDEST = '        case Family::Stale:  return "STALE DATA";\n'
@@ -115,7 +115,7 @@ PLANTS = [
      "test", {"H1", "H4", "H5"}),
     ("S-RELATCH the hold re-latches every stopped frame", HEADER, [(LATCH, "    h.on = true; h.atMs = nowMs;\n")],
      "test", {"H1", "H4"}),
-    ("S-STUCK fresh data does not release the hold", HEADER, [(RELEASE, "    if (!sweepHidden) return;\n")],
+    ("S-STUCK fresh data does not release the hold", HEADER, [(RELEASE, "    if (!holds) return;\n")],
      "test", {"H3"}),
     # {W9, W13}: POST-HOC (REG-OPT1 17:40Z, fe ruling) -- W13 orders StepHold before the jump, so deleting it reds both
     ("S-UNSTEPPED Update never steps the hold", SOURCE, [(STEP, "")], "wired", {"W9", "W13"}),
@@ -198,7 +198,7 @@ PLANTS = [
     ("S-ENDSWEEP the prune ends the hold by the sweep", SOURCE,
      [(ENDS, ENDS.replace("HoldsSky()", "SweepSuppressed()"))], "wired", {"W16"}),
     ("S-SEEDPOLL the rule is given the seed interval", MANAGER,
-     [(ASKS, ASKS.replace("CurrentPollIntervalMs()", "fetchInterval"))], "wired", {"W9"}),
+     [(HOLD_ASKS, HOLD_ASKS.replace("CurrentPollIntervalMs()", "fetchInterval"))], "wired", {"W9"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")

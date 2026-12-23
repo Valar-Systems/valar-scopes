@@ -1342,6 +1342,9 @@ public:
     // exactly the lie this ladder is closing. Cheap, too: suppressing it SAVES
     // the per-frame sweep render rather than adding work.
     bool SweepSuppressed() const { return CurrentStaleStage() >= StaleStage::Aging; }
+    // Do the aircraft hold their place? From the frame the sweep stops, or on a source polled slower than that, once its
+    // poll is late (include/StaleLook.h, rule 3; docs/slow-poll-hold.md).
+    bool HoldsSky() const { return stalelook::HoldsSky(SweepSuppressed(), DataAgeMs(), CurrentPollIntervalMs(), STALE_AGING_MS); }
 
 #ifdef FEATURE_CLOUD_FEED
     // True once a cloud 401/403 has persisted past BOTH debounce thresholds: the

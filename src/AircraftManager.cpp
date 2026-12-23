@@ -1725,7 +1725,7 @@ void AircraftManager::Update()
     // THE HOLD (include/StaleLook.h, rule 3): before the sweep advances and before anything below reads a position, so
     // every reader this frame -- the sweep's paint, the merge's blend, the radar, the list, a tap -- sees one sky.
     const stalelook::Hold holdBefore = TrackedAircraft::skyHold;
-    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);
+    stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);
     // THE JUMP (StaleLook.h, rule 3): on the frame the hold releases, every contact with a fix since the stop
     // finishes its blend, so it is drawn at its new place on this frame -- no slide from where it was held.
     if (holdBefore.on && !TrackedAircraft::skyHold.on)
@@ -4619,7 +4619,7 @@ void AircraftManager::ConsumeFetchResult()
         // EXCEPT at the merge that ends the hold (StaleLook.h, rule 6b; the owner, 2026-12-09): the sky has stood still
         // for a while, so a plane this snapshot does not report is hidden until one does. If it reports again at the
         // next poll it comes back as a new contact, with the repeats listed above.
-        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();
+        const bool endsHold = TrackedAircraft::skyHold.on && !HoldsSky();
         const unsigned long graceMs = constrain(2UL * CurrentPollIntervalMs(), 5000UL, 30000UL);
         for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
             const bool present = std::any_of(res->aircraft.begin(), res->aircraft.end(),
