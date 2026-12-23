@@ -42,6 +42,8 @@
 #                  missileer-photo  E7:94  Missileer photo     YKUSH port 1: any firmware
 #                  weatherscope     6E:64  Weatherscope bench  YKUSH port 2: any firmware
 #                  blipscope-bench  E2:08  Blipscope bench     YKUSH port 3: any firmware
+#                  blipscope-bench-2 E1:30 Blipscope bench 2   not on the YKUSH hub: 1.28 envs only
+#                  pro21b           BC:A0  Blipscope 2.1B      not on the YKUSH hub: blipscope-pro-s3-21* envs only
 #                  p4-40            74:28  Blipscope 4-inch    own hub: P4 envs only, on the owner's go
 #                (the three YKUSH boards: the owner, 2026-11-22; a reservation first, every
 #                flash and switch logged). A board outside this table is never touched; the
@@ -68,7 +70,7 @@
 # script written to close a second-path defect is not a trade worth making.
 param(
     [Parameter(Mandatory=$true)][string]$PioEnv,
-    [Parameter(Mandatory=$true)][ValidateSet('missileer','missileer-photo','weatherscope','blipscope-bench','p4-40')][string]$Board,
+    [Parameter(Mandatory=$true)][ValidateSet('missileer','missileer-photo','weatherscope','blipscope-bench','blipscope-bench-2','pro21b','p4-40')][string]$Board,
     [Parameter(Mandatory=$true)][string]$Label,
     [Parameter(Mandatory=$true)][string]$By,
     [switch]$DanielApproved,
@@ -108,6 +110,14 @@ if ($Board -eq 'p4-40' -and -not $DanielApproved) {
 }
 if (($Board -eq 'p4-40') -ne ($PioEnv -like 'blipscope-p4-40*')) {
     Say "REFUSING: P4 firmware goes only on the P4 board, and the P4 board takes only P4 envs."
+    exit 4
+}
+# Two boards that take only their own size's envs (CLAUDE.md, Bench boards): the 2.1B (pro21b, BC:A0; the owner,
+# 2026-12-07) and the second bench 1.28 (blipscope-bench-2, E1:30; the owner, 2026-12-23). One-way: the three YKUSH
+# boards keep "any firmware" (the owner, 2026-11-22).
+$ownEnv = @{ 'pro21b' = 'blipscope-pro-s3-21*'; 'blipscope-bench-2' = '*-s3-128*' }
+if ($ownEnv.ContainsKey($Board) -and -not ($PioEnv -like $ownEnv[$Board])) {
+    Say "REFUSING: the $Board board takes only $($ownEnv[$Board]) envs (CLAUDE.md, Bench boards)."
     exit 4
 }
 if ($RulesOnly) {
