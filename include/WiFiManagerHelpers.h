@@ -10,6 +10,7 @@
 // NOT inside the diag guard below: the portal ladder ships. (It was briefly put
 // there by an edit whose anchor matched exactly once -- in the wrong block.)
 #include "PortalTimeoutPolicy.h"
+#include "WifiNvsNames.h"      // the two namespace names below, shared with FactoryReset.cpp
 #include "FactoryReset.h"      // REG-WIFI-HOST D5: the portal's /erase goes through Perform on a P4
 #include "PortalLockdown.h"    // v21: the setup network's upload/erase/info/reboot routes are refused
 #include "JoinFailure.h"       // the setup screen names the last failure
@@ -78,7 +79,7 @@ namespace WiFiManagerHelpers
     // hint is dropped so we never chase a dead node twice.
     namespace detail
     {
-        constexpr char     FAST_NS[]      = "wifi-fast";
+        using wifinvs::FAST_NS;                   // "wifi-fast" (WifiNvsNames.h)
         constexpr int32_t  FAST_MIN_RSSI  = -70;  // don't pin a node we barely heard
         constexpr uint32_t FAST_JOIN_MS   = 6000; // then give up and scan properly
 
@@ -86,7 +87,7 @@ namespace WiFiManagerHelpers
         // calls p.clear(), and a counter living there would be wiped by every weak
         // connect -- silently returning a moved board to the vanishing-hotspot
         // behaviour this counter exists to end.
-        constexpr const char* JOIN_NS = "wifi-join";
+        using wifinvs::JOIN_NS;                   // "wifi-join" (WifiNvsNames.h)
     }
 
     /// Consecutive boots that failed to join, persisted because the evidence has
@@ -119,8 +120,9 @@ namespace WiFiManagerHelpers
      *
      * So the reason is persisted and rendered on the SETUP screen itself, which
      * is the screen they are looking at when they come back to try again. It
-     * survives the reboot, and it is cleared by a successful join rather than by
-     * a timer, so it can never outlive the problem it describes.
+     * survives the reboot, and it is cleared by a successful join, or by a Wi-Fi
+     * or factory reset (factoryreset::Perform), rather than by a timer, so it can
+     * never outlive the problem it describes.
      */
     inline void PersistJoinFailure(uint8_t reason)
     {
@@ -436,7 +438,8 @@ namespace WiFiManagerHelpers
             // the title, on the QR screen, at once -- whether or not a phone is still connected, because the QR and the
             // line are what the buyer needs next. The reason named is the one JoinFailure.h HOLDS for this Save (the first
             // classified one), never the latest: our own disconnects record ASSOC_LEAVE after a rejected password. It is
-            // persisted too, so a later reboot still says it (cleared by the next successful join, RecordJoinOutcome).
+            // persisted too, so a later reboot still says it (cleared by the next successful join, RecordJoinOutcome, or a
+            // Wi-Fi or factory reset, factoryreset::Perform).
             // The sequence is read before the hold: the event task writes it last, so a moved sequence comes with its
             // reason; a torn read corrects itself next poll.
             {
