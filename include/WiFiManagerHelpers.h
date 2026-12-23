@@ -819,11 +819,16 @@ namespace WiFiManagerHelpers
         // join is tried (WiFiManager.cpp:1872, then connect=true at :1899). Whether the station is already on decides where
         // this Save's events begin (SaveAttempt::Save). (The save callback below runs only after a SUCCESSFUL join, which is
         // why it could never carry a failure.)
-        wm.setPreSaveConfigCallback([]() {
+        // A Save with nothing to join starts no attempt (WillTry): it said JOINING... and then stored COULD NOT CONNECT.
+        // The form's fields are only asked whether they are empty; nothing here may print them.
+        wm.setPreSaveConfigCallback([&wm]() {
             const bool stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0;
             const uint32_t now = millis();
-            savewatch::With([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });
-            Serial.printf("[setup] t=%lu Save (station %s)\n", (unsigned long)now, stationOn ? "on" : "off");
+            const bool tries = joinfail::WillTry(wm.server->arg("s").c_str()[0] != 0, wm.server->arg("p").c_str()[0] != 0,
+                                                 wm.getWiFiSSID(true).length() != 0);
+            if (tries) savewatch::With([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });
+            Serial.printf("[setup] t=%lu Save (station %s)%s\n", (unsigned long)now, stationOn ? "on" : "off",
+                          tries ? "" : ": nothing to join");
         });
 
         wm.setSaveConfigCallback([]() {

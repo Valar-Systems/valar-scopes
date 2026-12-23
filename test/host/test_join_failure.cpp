@@ -272,6 +272,20 @@ int main(int argc, char** argv)
                      count(wmh, "shownConnected = true;   \n                    if (phoneMayCover) {\n                        DrawPhoneConnectedScreen(") == 1,
           "the watcher asks before it draws Phone connected, and a phone that was not drawn still counts as seen");
     wired("F46", count(wmh, "savewatch::VerdictNow(millis(), saveSeen)") == 1 && count(wmh, "VerdictNow(") == 1, "the watcher gives the attempt the clock");
+    bool tries = true;
+    for (int c = 0; c < 8; ++c) tries = tries && WillTry(c & 1, c & 2, c & 4) == ((c & 1) != 0 || c == 6);
+    wired("F48", tries, "a Save is an attempt with a name, or with a password while a network is saved; an empty one never is");
+    // An empty Save after a failed one: the callback touches nothing, so the message and its clock stay as they were.
+    SaveAttempt kept;
+    kept.Save(false, 0); kept.Started(); kept.Failed(15); kept.Failed(15);
+    const Verdict said = kept.Now(9000);
+    if (WillTry(false, false, true)) kept.Save(false, 20000);
+    const Verdict still = kept.Now(20001);
+    wired("F50", said.why == Why::RejectedTwice && still.why == said.why && still.reason == said.reason, "an empty Save after a failed one leaves its message up");
+    wired("F49", count(wmh, "const bool tries = joinfail::WillTry(wm.server->arg(\"s\").c_str()[0] != 0, wm.server->arg(\"p\").c_str()[0] != 0,") == 1 &&
+                     count(wmh, "wm.getWiFiSSID(true).length() != 0);") == 1 && count(wmh, "a.Save(") == 1 &&
+                     count(wmh, "if (tries) savewatch::With([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });") == 1,
+          "the setup page's callback asks that before it starts the attempt");
     wired("F43", count(wmh, "if (s.failedSinceSave) PersistJoinFailure(v.reason);") == 1 && count(wmh, "PersistJoinFailure(") == 2,
           "the watcher stores a verdict and nothing else");
     wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
