@@ -204,6 +204,9 @@ class String
     }
 };
 
+/// Arduino's: `v` with `places` decimals, at least `width` characters wide.
+inline char* dtostrf(double v, signed char width, unsigned char places, char* out) { std::sprintf(out, "%*.*f", (int)width, (int)places, v); return out; }
+
 inline String operator+(const String& a, const String& b) { String r(a); r.concat(b); return r; }
 inline String operator+(const String& a, const char* b) { String r(a); r.concat(b); return r; }
 inline String operator+(const char* a, const String& b) { String r(a); r.concat(b); return r; }
