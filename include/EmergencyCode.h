@@ -52,7 +52,9 @@ inline const char* CodeText(uint8_t kind)
 
 // TWO REPORTS ARE TWO PICTURES. The same stored picture can be merged at several polls, and it would otherwise count
 // twice. A mark is any number that changes with the picture's own time; 0 = the source gave none, and then every answer
-// counts as a new one.
+// counts as a new one. This relies on each source's time only running forward: an old picture coming back after a newer
+// one would count again. On the cloud feed pictureage::RefuseOlder keeps such a picture out before it gets here; a
+// receiver or OpenSky is one source with one clock.
 inline bool NewPicture(uint32_t mark, uint32_t lastMark) { return mark == 0 || mark != lastMark; }
 
 // One per aircraft, and those sit in the board's fast memory: 8 bytes, the time and one byte.

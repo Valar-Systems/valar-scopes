@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "EmergencyCode.h"
 #include "FollowState.h"
 #include "NtfyPost.h"
 
@@ -80,6 +81,7 @@ static bool enqueueEnrich(int, EnrichRequest* req) { queued.push_back(req); retu
 struct TrackedAircraft {
     struct { String callsign, icao24, squawk; float baroAltitude = 0.0f; } state;
     String typeCode, operatorName;
+    emergencycode::Watch emergency;
 };
 
 class AircraftManager {
@@ -139,6 +141,7 @@ static Outcome Run(const Case& c, const char* address, int answer)
     t.state.callsign = CALLSIGN;
     t.state.icao24 = HEX;
     t.state.squawk = "7700";
+    emergencycode::Seen(t.emergency, "7700", true, 1, 1000);
     t.state.baroAltitude = 3000.0f;
     t.typeCode = "B738";
     t.operatorName = "Example Air";
@@ -232,6 +235,31 @@ int main()
     }
     check(distinct, "every alert kind is graded above, and no two share a name");
     check(filled, "no alert kind has an empty name");
+
+    // E. The emergency text takes the KEPT code: the newest answer may carry none.
+    static const char* const WANT[][2] = {
+        { "7500", "QQTEST42 squawking 7500 - unlawful interference (hijack) at 9843 ft" },
+        { "7600", "QQTEST42 squawking 7600 - radio failure (NORDO) at 9843 ft" },
+        { "7700", "QQTEST42 squawking 7700 - general emergency at 9843 ft" },
+    };
+    for (const auto& w : WANT) {
+        AircraftManager m;
+        m.ntfyTopic = ADDRESS;
+        TrackedAircraft t;
+        t.state.callsign = CALLSIGN;
+        t.state.squawk = "";
+        t.state.baroAltitude = 3000.0f;
+        emergencycode::Seen(t.emergency, w[0], true, 1, 1000);
+        emergencycode::Seen(t.emergency, "", true, 1, 6000);
+        queued.clear();
+        m.SendEmergencyNotification(t);
+        HttpRequestManager http;
+        for (EnrichRequest* req : queued) { delete postNtfy(http, *req); delete req; }
+        queued.clear();
+        const std::string got = http.sent.size() == 1 ? http.sent[0].body.c_str() : "";
+        if (got != w[1]) std::printf("        got [%s]\n", got.c_str());
+        check(got == w[1], std::string("emergency ") + w[0] + ", newest answer blank: the text keeps the code");
+    }
 
     std::printf("phone alerts: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;

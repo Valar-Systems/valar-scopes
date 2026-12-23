@@ -7552,6 +7552,7 @@ void AircraftManager::PollAlertBench()
         benchIcao = icao;
         TrackedAircraft t{ ac, now };
         emergencycode::Seen(t.emergency, squawk, true, 1, now); // it bypasses the merge: its one report is enough
+        // ... and it is the only one, so the bench emergency ends by itself after 5 minutes (HOLD_MS). Inject again for more.
         // A FAKE MUST NEVER LEAVE THE BOARD. Every outbound path is pre-marked as
         // already sent, so the bench contact cannot push an ntfy alert to a real
         // phone or fire a Home Assistant automation. (It bypasses the fetch merge,
