@@ -76,7 +76,7 @@ SHIM = os.path.join("test", "host", "arduino_shim")
 EXTRACT = os.path.join("test", "host", "extract_blips_parse.py")
 WIRED = os.path.join("test", "host", "check_truncated_body_wired.py")
 INC = "blips_parse_real.inc"
-TEST_COUNT = 15
+TEST_COUNT = 22
 
 
 def ajson():

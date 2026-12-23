@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "CloudFeed.h"
+#include "EmergencyCode.h"   // WellFormed, which ParseBlips asks (src/CloudFeed.cpp includes it)
 
 // The serial port the cut gate writes its failure line to.
 struct QuietSerial {
@@ -219,6 +220,24 @@ int main(int argc, char** argv)
                  !a.onGround && a.squawk.isEmpty() && a.originCountry.isEmpty();
         }
         Check(ok, ids[i], std::string("row ") + std::to_string(i + 1) + " as ParseBlips must give it (" + w.icao + ")");
+    }
+
+    // Field 10, the transponder code, appended to the wire 2026-12-23. The 5 rows above have ten fields and read "".
+    {
+        static const char CODES[] =
+            R"JSON({"v":1,"t":1765000000,"n":7,"a":[["0000a1","SQ1",100,200,1000,100,10,0,3,1,"7700"],["0000a2","SQ2",100,200,1000,100,10,0,3,1,"1200"],["0000a3","SQ3",100,200,1000,100,10,0,3,1,""],["0000a4","SQ4",100,200,1000,100,10,0,3,1,"77000"],["0000a5","SQ5",100,200,1000,100,10,0,3,1,7700],["0000a6","SQ6",100,200,1000,100,10,0,3,1,null],["0000a7","SQ7",100,200,1000,100,10,0,3,1]]})JSON";
+        const char* code[7] = { "7700", "1200", "", "", "", "", "" };
+        const char* what[7] = { "7700", "1200", "blank", "five digits: dropped, never trimmed", "a number: dropped",
+                                "null: dropped", "a ten-field row beside them" };
+        JsonDocument doc;
+        std::vector<Aircraft> q;
+        long epoch = 0;
+        const bool parsed = !deserializeJson(doc, CODES) && CloudFeed::ParseBlips(doc, q, epoch) && q.size() == 7;
+        for (size_t i = 0; i < 7; i++) {
+            const bool ok = parsed && q[i].squawk == code[i] && q[i].callsign == ("SQ" + std::to_string(i + 1)).c_str() &&
+                            Near(q[i].trueTrack, 10) && q[i].category == 3 && q[i].timePosition == T - 1;
+            Check(ok, ("Q" + std::to_string(i + 1)).c_str(), std::string("the code field: ") + what[i] + ", the other fields unchanged");
+        }
     }
 
     std::printf("%d checks, %d failures\n", checks, failures);

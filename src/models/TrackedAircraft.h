@@ -5,6 +5,7 @@
 #include "StaleLook.h"    // the paint fade's floor, stated once (stalelook::kPaintFloor)
 
 #include "Aircraft.h"
+#include "EmergencyCode.h"
 
 struct TrackedAircraft {
     Aircraft state;
@@ -61,6 +62,7 @@ struct TrackedAircraft {
     bool watchNotified = false;     // a flyover alert has been sent for this tracking session
     bool overheadNotified = false;  // a "look up" overhead alert has been sent this session
     bool milFlashFired = false;     // visual-alert flash burst fired for this military contact
+    emergencycode::Watch emergency;  // two answers in a row before a code counts (EmergencyCode.h); every alert reads .on
     bool emgFlashFired = false;     // visual-alert flash burst fired for this emergency squawk
                                     // -- taken only once the contact is VISIBLE (AlertEdge.h)
     bool emgToneFired = false;      // the emergency tone has sounded -- on first sight, visible
