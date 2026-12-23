@@ -2705,6 +2705,32 @@ exit "$rc"
 )
 note_block $? "Reset: a Wi-Fi or factory reset clears the join failure"
 
+# v21, H1: a Save that fails does not cost the Wi-Fi that worked. The REAL include/WifiKeep.h against a made-up driver with
+# its own RAM and flash, then its call sites read from the source. Its plants: test/host/sabotage_wifi_keep.py, run by the
+# sabotage passes.
+echo
+echo "== Wi-Fi: a Save that fails keeps the network that worked (WifiKeep.h) =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_wifi_keep.cpp" -o "$OUT/test_wifi_keep.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the Wi-Fi keep test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_wifi_keep.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the Wi-Fi keep test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the wiring check cannot run."
+  exit 2
+fi
+"$PY" -I "$ROOT/test/host/check_wifi_keep_wired.py" "$ROOT" || exit 1
+exit "$rc"
+)
+note_block $? "Wi-Fi: a Save that fails keeps the network that worked"
+
 echo
 echo "== the auto card (#427): a silent open, the idle close spares it, and the v20 fixture =="
 (

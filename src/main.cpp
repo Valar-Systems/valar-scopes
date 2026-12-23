@@ -853,6 +853,9 @@ void setup()
   // restart is exactly what loses it. After a join, never at the portal's save callback, which fires before the
   // join is tried. Writes only when the pair changed. Empty on every S3.
   if (connected) hostwifi::KeepIfJoined();
+  // H1: the same moment on an S3. A network typed over a saved one has been in RAM until now; the restart below would
+  // lose it. Asked of every join, not only of a Save that had a name in it.
+  if (connected) wifikeep::AfterJoinNow();
   if (WiFiManagerHelpers::PortalProvisioned()) {
     // THE JOIN IS RECORDED HERE TOO. This restart comes before the line further down that records it, so a unit whose first
     // tries were rejected kept a stored WRONG PASSWORD about a password that worked, for its next setup screen to show.

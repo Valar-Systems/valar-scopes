@@ -14,6 +14,7 @@
 #include "FactoryReset.h"      // REG-WIFI-HOST D5: the portal's /erase goes through Perform on a P4
 #include "PortalLockdown.h"    // v21: the setup network's upload/erase/info/reboot routes are refused
 #include "JoinFailure.h"       // the setup screen names the last failure
+#include "WifiKeepEsp.h"       // H1: a new network stays in RAM until it has joined
 #include "SaveWatch.h"      // the one attempt the setup page's latest Save makes
 #include "SetupTitle.h"        // v21: ...or that saved Wi-Fi could not be reached
 #ifdef BLIPSCOPE_JOIN_DIAG
@@ -821,12 +822,15 @@ namespace WiFiManagerHelpers
         // why it could never carry a failure.)
         // A Save with nothing to join starts no attempt (WillTry): it said JOINING... and then stored COULD NOT CONNECT.
         // The form's fields are only asked whether they are empty; nothing here may print them.
-        wm.setPreSaveConfigCallback([&wm]() {
+        wm.setPreSaveConfigCallback([&wm, saved]() {
             const bool stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0;
             const uint32_t now = millis();
             const bool tries = joinfail::WillTry(wm.server->arg("s").c_str()[0] != 0, wm.server->arg("p").c_str()[0] != 0,
                                                  wm.getWiFiSSID(true).length() != 0);
             if (tries) savewatch::With([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });
+            // H1: at EVERY Save, because WiFiManager writes the new pair as soon as this callback returns. `saved` is what was
+            // in flash when the setup screen opened, not what the driver holds now: that may be a pair that just failed.
+            wifikeep::AtSaveNow(tries, saved);
             Serial.printf("[setup] t=%lu Save (station %s)%s\n", (unsigned long)now, stationOn ? "on" : "off",
                           tries ? "" : ": nothing to join");
         });
