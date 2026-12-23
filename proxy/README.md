@@ -222,8 +222,8 @@ optional (default 25, max 50).
 
 ```json
 {"v":1,"t":1751970245,"n":2,"a":[
-  ["4b1817","SWR123",473976,85517,37000,451,231,-704,4,2],
-  ["aaaaaa","",474100,85600,-100000,-1,-1,-100000,0,-1]
+  ["4b1817","SWR123",473976,85517,37000,451,231,-704,4,2,"1200"],
+  ["aaaaaa","",474100,85600,-100000,-1,-1,-100000,0,-1,""]
 ]}
 ```
 
@@ -251,6 +251,10 @@ optional (default 25, max 50).
 | 7 | vertical rate | int | ft/min, signed | `-100000` |
 | 8 | category | int | OpenSky emitter-category enum (0 = unknown … 8 = rotorcraft) | `0` |
 | 9 | position age | int | seconds before `t` the position was measured — feed this to the dead-reckoner | `-1` |
+| 10 | squawk | string | transponder code, exactly four octal digits. Sent only when adsb.fi answered; blank for every other source | `""` |
+
+Field 10 was appended on 2026-12-23. Older firmware reads ten fields and ignores it. A row may still have only ten (a tile
+cached before the change, or Santa's row), which means the same as `""`.
 
 Semantics (all part of the contract):
 
