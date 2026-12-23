@@ -3008,7 +3008,7 @@ void ConfigurationWebServer::Initialise() {
             }
             if (!on) {
                 lbStanding = F("<b>Your collection is private.</b><br><span class='hint'>Turn on the "
-                               "spotting leaderboard under Location &amp; Radar to compare claim counts "
+                               "spotting leaderboard below to compare claim counts "
                                "with other spotters. Only a display name and your counts are shared.</span>");
             } else if (nf < 3 || f[0].toInt() <= 0) {
                 lbStanding = "<b>Opted in" + (lbName.isEmpty() ? String() : " as " + lbName) + ".</b><br>"
