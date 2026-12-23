@@ -1,0 +1,73 @@
+# No location set: the night dim must not use the sun at 0,0
+
+Registered before the code. Base: main `c24a32b8`.
+
+## The fault
+
+`AircraftManager::Initialise()` parses an unset location to 0,0 and sets `hasLocation` false. `UpdateBrightness()` asks
+whether it is night at `lat, lon` without reading `hasLocation`, so a unit with no location follows the sun at 0,0. Night
+there runs from about 18:05Z to 05:56Z in late December: 10 AM to 10 PM Pacific. Auto-dim is on by default, so a new
+unit's Connect and SET YOUR LOCATION screens drop to a fifth of their brightness in daylight as soon as the clock is set.
+That level is also carried to the next boot. The auto card's night test copies the dimming's, so it has the same fault.
+
+v20 has the same line.
+
+## The rule
+
+`include/DimNight.h`: it is night only when the clock is set, a location is saved, and the sun there is down. No location
+means "not night", so the panel sits at the owner's own level.
+
+- "Not night", rather than "no change" as `DayNight.h` answers: a unit that already carries the dimmed level would
+  otherwise stay dim.
+- 0,0 typed in as a real place still counts as a location.
+
+## Left alone on purpose
+
+- **The 7-day preventive reboot** (`PreventiveRebootDue`) also asks for the night at `lat, lon`. With this rule a unit
+  with no location would never see a night, and so would never take that reboot.
+- **The poll rate** (`CurrentPollIntervalMs`): a unit with no location would poll at the idle rate instead of the night
+  rate. That is a cost question, not a display fault.
+
+## Host checks (`test/host/test_dim_night.cpp`, `test/host/check_dim_night_wired.py`)
+
+| Row | Claim |
+|---|---|
+| N0 | CONTROL, by `SolarDim.h`: at 2026-12-25 20:00Z the sun is down at 0,0 and up at 40,-100 |
+| N1 | No location, 20:00Z: not night |
+| N2 | No clock: not night, and the sun is not asked |
+| N3 | A location where the sun is down: night |
+| N4 | A location where the sun is up: not night |
+| N5 | 0,0 saved as a location, 20:00Z: night |
+| D1 | `UpdateBrightness` takes its night from the rule, with `hasLocation` |
+| D2 | The auto card takes its night from the rule, with `hasLocation` |
+
+**Red first:** on main's source D1 and D2 are both False (exit 1), and the test does not compile, since the rule is not
+there yet.
+
+**Sabotages** (`test/host/sabotage_dim_night.py`), each with exactly these rows red:
+
+| Plant | Red |
+|---|---|
+| S1 the rule ignores the location | N1 |
+| S2 the rule ignores the clock | N2 |
+| S3 the rule never says night | N3, N5 |
+| S4 the dim asks the sun directly again | D1 |
+| S5 the auto card asks the sun directly again | D2 |
+| S6 the dim passes true for the location | D1 |
+
+## On the bench: a 1.28, between 18:05Z and 05:50Z
+
+The board's settings are read out first, and written back and compared at the end. The location is cleared by a partial
+POST to `/save` holding only `latitude=` and `longitude=`; with no `cfg-form` marker nothing else on the page changes.
+Configured brightness and auto-dim are read first. Below, B is the configured brightness.
+
+| Step | Image | Prediction |
+|---|---|---|
+| B1 | main | location saved, daytime there: `bright=B/B`, no NIGHT |
+| B2 | main | location cleared, clock set: `[dim] brightness -> B/5 (night)` within 25 s, and the glass visibly dims. **The fault.** |
+| B3 | main | restart, location still cleared: the first light is already at B/5 (`bright=` on the first health line) |
+| B4 | the fix | app-only flash, location still cleared: `[dim] brightness -> B (day)`, then `bright=B/B`, no NIGHT. **Gone.** |
+| B5 | the fix | a location where it is night now, saved: `[dim] brightness -> B/5 (night)` within 25 s. The dim still works. |
+| B6 | the board's own image | settings written back and read back equal |
+
+If B2 does not dim, stop: the fault is not what this page says it is.
