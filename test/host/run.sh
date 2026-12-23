@@ -344,9 +344,9 @@ if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
 fi
 [ "$rc" -ne 0 ] && fail=1
 
-"$OUT/test_join_failure.exe"
+"$OUT/test_join_failure.exe" "$ROOT"
 rc=$?
-if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
   exit 2
 fi
@@ -1487,6 +1487,17 @@ elif [ "$rc" -eq 2 ]; then
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1
+
+# --- when the setup screen may name a failed join (JoinFailure.h SaveAttempt, v21) ---
+#
+# The rows are test_join_failure's F rows, run far above; their plants are here because they need Python, found below them.
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the setup screen's verdict sabotages cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/sabotage_join_verdict.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
 
 # --- an alert is never consumed unseen (AlertEdge.h, 2026-09-26) ------------
 #

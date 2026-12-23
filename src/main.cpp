@@ -52,6 +52,8 @@ static_assert(joinfail::R_4WAY_HANDSHAKE_TIMEOUT == WIFI_REASON_4WAY_HANDSHAKE_T
 static_assert(joinfail::R_NO_AP_FOUND            == WIFI_REASON_NO_AP_FOUND, "");
 static_assert(joinfail::R_AUTH_FAIL              == WIFI_REASON_AUTH_FAIL, "");
 static_assert(joinfail::R_HANDSHAKE_TIMEOUT      == WIFI_REASON_HANDSHAKE_TIMEOUT, "");
+static_assert(joinfail::R_ASSOC_LEAVE            == WIFI_REASON_ASSOC_LEAVE, "");
+static_assert(joinfail::R_STA_LEAVING            == WIFI_REASON_STA_LEAVING, "");
 // The active app is a compile-time choice: the radar (default), the FEATURE_EAM monitor, the
 // FEATURE_SPACE (Spacescope) monitor, the FEATURE_SEISMIC earthquake radar, the FEATURE_BIRDING
 // sightings radar, the FEATURE_FISHING (Reelscope) console, the FEATURE_CLAUDESCOPE usage gauge,
@@ -648,7 +650,9 @@ void setup()
   // These fire on the WiFi event task even while autoConnect() blocks below.
   WiFi.onEvent([](arduino_event_id_t event, arduino_event_info_t info) {
     switch (event) {
+      // The setup page's latest Save follows these events (JoinFailure.h SaveAttempt): a few plain writes under a spinlock.
       case ARDUINO_EVENT_WIFI_STA_START:
+        savewatch::With([](joinfail::SaveAttempt& a) { a.Started(); });
         // Re-apply the hostname the instant the STA interface starts -- before the DHCP
         // request goes out -- so it's sent as DHCP option 12 and the router registers it.
         // That's what lets Angry IP Scanner (and the router's device list) resolve the
@@ -660,13 +664,19 @@ void setup()
         WiFi.setTxPower(WIFI_POWER_19_5dBm);
         Serial.printf("[WiFi] STA started; TX 19.5dBm\n");
         break;
+      case ARDUINO_EVENT_WIFI_STA_STOP:
+        // For the log only: it was not seen after every failed join (JoinFailure.h), so nothing may rest on it.
+        Serial.println("[WiFi] STA stopped");
+        break;
       case ARDUINO_EVENT_WIFI_STA_CONNECTED:
+        savewatch::With([](joinfail::SaveAttempt& a) { a.Associated(); });
         Serial.printf("[WiFi] Associated, waiting for IP...\n");
 #ifdef BLIPSCOPE_JOIN_DIAG
         joindiag::RecordAssociated(WiFi.SSID().c_str()); // POD write only
 #endif
         break;
       case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+        savewatch::With([](joinfail::SaveAttempt& a) { a.GotAddress(); });
         Serial.printf("[WiFi] CONNECTED  IP=%s  RSSI=%d dBm\n",
                       WiFi.localIP().toString().c_str(), WiFi.RSSI());
 #ifdef BLIPSCOPE_JOIN_DIAG
@@ -677,10 +687,10 @@ void setup()
         const auto reason = (wifi_err_reason_t)info.wifi_sta_disconnected.reason;
         Serial.printf("[WiFi] DISCONNECTED  reason=%d (%s)\n",
                       reason, WiFi.disconnectReasonName(reason));
-        // RECORD ONLY -- one byte, no SPI, no allocation. The loop task turns
-        // this into a sentence on the glass after a failed portal provisioning;
+        // RECORD ONLY -- no SPI, no allocation. The setup watcher turns this into
+        // a sentence on the glass, when there is enough to say one;
         // see JoinFailure.h for why the screen and not the setup page.
-        joinfail::RecordReason((uint8_t)reason);
+        savewatch::With([reason](joinfail::SaveAttempt& a) { a.Failed((uint8_t)reason); });
 #ifdef BLIPSCOPE_JOIN_DIAG
         // RECORD ONLY. Rendering from here would put a blocking SPI write on the
         // WiFi event task and perturb the timing this exists to measure.
@@ -708,8 +718,9 @@ void setup()
 #endif
         if (reason == WIFI_REASON_NO_AP_FOUND)
           Serial.println("       SSID not found: check spelling/range. The ESP32-C3 is 2.4GHz-only and cannot see 5GHz networks.");
-        else if (reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
-                 reason == WIFI_REASON_AUTH_EXPIRE)
+        else if (reason == WIFI_REASON_AUTH_EXPIRE)
+          Serial.println("       The router did not finish the first exchange: busy, or out of range. Not proof of a wrong password.");
+        else if (reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT)
           Serial.println("       Auth/key mismatch: most likely a wrong password.");
         else if (reason == WIFI_REASON_HANDSHAKE_TIMEOUT)
           Serial.println("       Handshake frames lost (not a key mismatch): RF/power instability or weak signal. Try lower TX power / better supply.");
@@ -806,15 +817,18 @@ void setup()
       // false and alarming. Same reason code, opposite meaning, decided by who
       // asked.
       if (WiFiManagerHelpers::PortalProvisioned()) {
-        const joinfail::Advice a = joinfail::AdviceFor(joinfail::LastCause());
+        bool saveSeen = false;
+        const joinfail::Verdict v = savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen);
+        const uint8_t why = v.given() ? v.reason : joinfail::R_NOT_SAID;
+        const joinfail::Advice a = joinfail::AdviceFor(joinfail::Classify(why));
         Serial.printf("[WiFi] portal provisioning FAILED: reason=%u -> \"%s\"\n",
-                      (unsigned)joinfail::LastReason(), a.l0);
+                      (unsigned)why, a.l0);
         // PERSIST BEFORE SHOWING. The splash below lasts 8 s and is then replaced
         // by the setup screen -- a toast timed to land while the owner is still
         // looking at their phone. Persisting it puts the same answer on the setup
         // screen they come back to, so the diagnosis outlives the moment nobody
         // was watching. Cleared by a successful join, never by a timer.
-        WiFiManagerHelpers::PersistJoinFailure(joinfail::LastReason());
+        WiFiManagerHelpers::PersistJoinFailure(why);
         DrawSplash(tft, backbuffer, a.l0, a.l1, a.l2);
         delay(8000);   // still shown, for whoever IS looking
       } else {
@@ -840,6 +854,9 @@ void setup()
   // join is tried. Writes only when the pair changed. Empty on every S3.
   if (connected) hostwifi::KeepIfJoined();
   if (WiFiManagerHelpers::PortalProvisioned()) {
+    // THE JOIN IS RECORDED HERE TOO. This restart comes before the line further down that records it, so a unit whose first
+    // tries were rejected kept a stored WRONG PASSWORD about a password that worked, for its next setup screen to show.
+    if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);
     Serial.println("[WiFi] provisioned via the portal -- restarting so the config server can bind :80");
     DrawSplash(tft, backbuffer, "Wi-Fi saved", "Starting up...");
     delay(1200);
