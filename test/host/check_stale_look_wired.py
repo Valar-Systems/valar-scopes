@@ -48,6 +48,10 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
   W16 the freeze's end removes the absent (rule 6b): the prune's one test is stalelook::DropAbsent(endsHold, now -
       it->second.lastSeen, graceMs), with endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed(), read after this
       merge's age is set.
+  W17 no picture since the start (rule 7, docs/no-first-picture.md): CurrentStaleStage and IsDataStale, with nothing
+      merged, answer from NoPictureYet(), which asks stalelook::NoPictureYet once with STALE_AGING_MS; Update stamps
+      pictureAskedMs once, at the first request; Initialise clears it only while nothing has been merged; and
+      StaleBanner takes the line with no age from stalelook::NoPictureLine.
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
 so an extractor that reads nothing cannot pass by finding nothing.
@@ -282,6 +286,21 @@ def main():
            and 0 <= cfr.find("lastGoodDataMs = now;") < cfr.find(ends) < cfr.find(drop)
            < cfr.find("trackedAircraft.erase(it)"))
 
+    stale, asks = body(am, "IsDataStale"), body(am, "NoPictureYet") or ""
+    if stale is None or "lastGoodDataMs == 0" not in stale or "lastGoodDataMs == 0" not in stage:
+        print("RIG: CONTROL blind: IsDataStale or CurrentStaleStage has no nothing-merged case")
+        return 2
+    first = "if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;"
+    rule = "return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);"
+    line = "NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf)"
+    w17 = (re.search(r"if \(lastGoodDataMs == 0\)\s*return NoPictureYet\(\) \? StaleStage::NoData : StaleStage::Live;",
+                     stage) is not None
+           and re.search(r"if \(lastGoodDataMs == 0\)\s*return NoPictureYet\(\);", stale) is not None
+           and am.count("stalelook::NoPictureYet(") == 1 and rule in asks
+           and upd is not None and re.search(re.escape(first) + r"\s*RequestFetch\(\);", upd) is not None
+           and len(re.findall(r"\bpictureAskedMs = ", am)) == 2
+           and init.count("if (lastGoodDataMs == 0) pictureAskedMs = 0;") == 1 and banner.count(line) == 1)
+
     rows = (("W1 the banner is painted last on the radar, before only the touch strip", w1),
             ("W2 one test hides the sweep and stops the pulse", w2),
             ("W3 one floor, and no literal steady value", w3),
@@ -297,7 +316,8 @@ def main():
             ("W13 the jump: the release frame completes every fresh contact's blend", w13),
             ("W14 the from-point keeps flying at the old fix's speed and track", w14),
             ("W15 a repeated snapshot changes nothing while the sky is held", w15),
-            ("W16 the freeze's end removes the absent", w16))
+            ("W16 the freeze's end removes the absent", w16),
+            ("W17 no picture since the start is NO DATA, not an empty sky", w17))
     for name, ok in rows:
         print(f"{name}: {ok}")
     return 0 if all(ok for _, ok in rows) else 1

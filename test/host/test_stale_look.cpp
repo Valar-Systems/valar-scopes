@@ -419,6 +419,22 @@ int main()
         std::printf("  Q   the absent: 4 cases\n");
     }
 
+    // U: RULE 7, no picture since the start (docs/no-first-picture.md).
+    {
+        const unsigned long L = AGING_S * 1000UL, T = 9000UL;   // asked 9 s after the start
+        const uint32_t top = 0xFFFFFF00u;                       // asked just before millis() wraps
+        ck(!stalelook::NoPictureYet(true, true, T, T + 10 * L, L), "U1 a picture was merged: never");
+        ck(!stalelook::NoPictureYet(false, true, 0, 10 * L, L), "U2 nothing asked for yet: never");
+        ck(!stalelook::NoPictureYet(false, false, T, T + 10 * L, L), "U3 no location saved: never");
+        ck(!stalelook::NoPictureYet(false, true, T, T + L - 1, L), "U4 1 ms before the limit: still starting up");
+        ck(stalelook::NoPictureYet(false, true, T, T + L, L), "U5 at the limit: no picture");
+        ck(stalelook::NoPictureYet(false, true, top, (uint32_t)(top + L), L), "U6 at the limit, across the wrap");
+        char b[24];
+        const stalelook::Family f = stalelook::NoPictureLine(b);
+        ck(f == stalelook::Family::NoData && std::string(b) == "NO DATA", "U7 the line: NO DATA, no age, in NO DATA's box");
+        std::printf("  U   no picture since the start: 7 cases\n");
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

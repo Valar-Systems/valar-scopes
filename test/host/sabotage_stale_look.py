@@ -80,6 +80,13 @@ SKIPS = "        if (nothingNew) {\n            delete res;\n            return;
 FORGETS = "    mergedEpoch = 0;\n"
 OTHER_PLACE = "    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);\n"
 ENDS = "        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();\n"
+# rule 7, no picture since the start (docs/no-first-picture.md)
+WAITS = "    if (merged || !placed || askedMs == 0) return false;\n"
+LASTS = "    return (uint32_t)(nowMs - askedMs) >= limitMs;\n"
+LADDER = "        return NoPictureYet() ? StaleStage::NoData : StaleStage::Live;"
+ASKED = "            if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;"
+AGAIN = "    if (lastGoodDataMs == 0) pictureAskedMs = 0;"
+NOAGE = "NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf)"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
 # W ids for the wiring check)
@@ -182,11 +189,28 @@ PLANTS = [
     ("S-OLDPLACE an answer from the old place keeps the mark", SOURCE, [(OTHER_PLACE, "")], "wired", {"W15"}),
     ("S-NOEND the prune never sees the hold end", SOURCE, [(ENDS, "        const bool endsHold = false;\n")], "wired",
      {"W16"}),
+    # RULE 7, NO PICTURE SINCE THE START (docs/no-first-picture.md; U rows and W17).
+    ("S-FOREVER the rule never fires", HEADER, [(LASTS, "    (void)nowMs; (void)limitMs; return false;\n")], "test",
+     {"U5", "U6"}),
+    ("S-ATONCE the 75 s are ignored", HEADER, [(LASTS, "    (void)nowMs; (void)limitMs; return true;\n")], "test",
+     {"U4"}),
+    ("S-NOPLACE the location is ignored", HEADER,
+     [(WAITS, "    (void)placed;\n    if (merged || askedMs == 0) return false;\n")], "test", {"U3"}),
+    ("S-UNASKED a board that has not asked counts as waiting", HEADER,
+     [(WAITS, "    if (merged || !placed) return false;\n")], "test", {"U2"}),
+    ("S-MERGED a merged picture is ignored", HEADER,
+     [(WAITS, "    (void)merged;\n    if (!placed || askedMs == 0) return false;\n")], "test", {"U1"}),
+    ("S-EMPTYSKY the ladder answers starting up again", SOURCE, [(LADDER, "        return StaleStage::Live;")], "wired",
+     {"W17"}),
+    ("S-RESTAMP every request starts the time again", SOURCE, [(ASKED, "            pictureAskedMs = now ? now : 1;")],
+     "wired", {"W17"}),
+    ("S-NOSECOND a settings save keeps the old time", SOURCE, [(AGAIN, "")], "wired", {"W17"}),
+    ("S-ZEROAGE the line gives an age", SOURCE, [(NOAGE, "stalelook::Wording(rung, ageS, buf)")], "wired", {"W17"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 48
+TEST_COUNT = 55
 WIRED_READS = (SOURCE, MANAGER, TRACKED, HEADER)
 
 
@@ -205,7 +229,7 @@ def deps(rel, seen=None):
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNPQR]\d+[a-z]?)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNPQRU]\d+[a-z]?)\s", output, re.M)}
 
 
 def wired_red(output):
