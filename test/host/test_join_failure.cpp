@@ -28,6 +28,13 @@
 #include <string>
 #include "../../include/JoinFailure.h"
 #include "../../include/SetupTitle.h"
+// The lock of SaveWatch.h, as counters: every entry must have its exit.
+typedef int portMUX_TYPE;
+static int entered = 0, left = 0;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(m) ((void)(m), (void)++entered)
+#define portEXIT_CRITICAL(m) ((void)(m), (void)++left)
+#include "../../include/SaveWatch.h"
 
 static int checks = 0, failures = 0;
 static void check(bool ok, const char* what)
@@ -195,6 +202,17 @@ int main(int argc, char** argv)
     plays("F31", "off start 15 15 in ip +200", "SETUP | 4. 15: WRONG PASSWORD | 6. ip: SETUP", "a join after the verdict takes it down for good");
 
     plays("F32", "off start 2 in ip +200", QUIET, "and after a join the time limit says nothing");
+
+    // Each step by a caller of its own, as in the firmware, through the real SaveWatch.h.
+    savewatch::With([](SaveAttempt& a) { a.Save(false, 0); });
+    savewatch::With([](SaveAttempt& a) { a.Started(); });
+    savewatch::With([](SaveAttempt& a) { a.Failed(R_NO_AP_FOUND); });
+    bool seen = false;
+    const Verdict before = savewatch::VerdictNow(1000, seen);
+    savewatch::With([](SaveAttempt& a) { a.Stopped(); });
+    const Verdict after = savewatch::VerdictNow(1000, seen);
+    wired("F33", seen && !before.given() && after.why == Why::TriesOver && after.reason == R_NO_AP_FOUND && entered == 6 && left == 6,
+          "the Save, the radio's events and the screen share one attempt, and every lock is let go");
 
     // ---- the wiring, from the firmware's own source ------------------------------------------------------------------
     const std::string wmh = code(root + "/include/WiFiManagerHelpers.h"), app = code(root + "/src/main.cpp");

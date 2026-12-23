@@ -13,6 +13,7 @@
 #include "FactoryReset.h"      // REG-WIFI-HOST D5: the portal's /erase goes through Perform on a P4
 #include "PortalLockdown.h"    // v21: the setup network's upload/erase/info/reboot routes are refused
 #include "JoinFailure.h"       // the setup screen names the last failure
+#include "SaveWatch.h"      // the one attempt the setup page's latest Save makes
 #include "SetupTitle.h"        // v21: ...or that saved Wi-Fi could not be reached
 #ifdef BLIPSCOPE_JOIN_DIAG
 #include "JoinDiagScreen.h"
@@ -413,24 +414,6 @@ namespace WiFiManagerHelpers
         SemaphoreHandle_t done = nullptr;
     };
     inline SetupWatch& Watch() { static SetupWatch w; return w; }
-    // THE LATEST SAVE AT THE SETUP PAGE (JoinFailure.h SaveAttempt), and the one lock around it: three tasks touch it. Every
-    // use is a few plain assignments, so a spinlock is right and nothing under it may print or allocate.
-    inline portMUX_TYPE& AttemptMux() { static portMUX_TYPE m = portMUX_INITIALIZER_UNLOCKED; return m; }
-    template <typename Fn>
-    inline void WithAttempt(Fn fn)
-    {
-        static joinfail::SaveAttempt attempt;
-        portENTER_CRITICAL(&AttemptMux());
-        fn(attempt);
-        portEXIT_CRITICAL(&AttemptMux());
-    }
-    inline joinfail::Verdict SaveVerdict(bool& saveSeen)
-    {
-        joinfail::Verdict v = { joinfail::Why::None, 0 };
-        const uint32_t now = millis();
-        WithAttempt([&](joinfail::SaveAttempt& a) { v = a.Now(now); saveSeen = a.SaveSeen(); });
-        return v;
-    }
     inline volatile uint32_t& AssocMs() { static volatile uint32_t v = 0; return v; }
     inline volatile uint32_t& ReqSinceAssoc() { static volatile uint32_t v = 0; return v; }
 
@@ -450,7 +433,7 @@ namespace WiFiManagerHelpers
             // when it is drawn, so a later reboot still says it, and cleared by the next successful join (RecordJoinOutcome).
             {
                 bool saveSeen = false;
-                const joinfail::Verdict v = SaveVerdict(saveSeen);
+                const joinfail::Verdict v = savewatch::VerdictNow(millis(), saveSeen);
                 const setuptitle::Shown s = setuptitle::Current(w.saved, w.persistedReason, saveSeen, v);
                 if (strcmp(s.title, w.title) != 0) {
                     w.title = s.title;
@@ -831,7 +814,7 @@ namespace WiFiManagerHelpers
         wm.setPreSaveConfigCallback([]() {
             const bool stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0;
             const uint32_t now = millis();
-            WithAttempt([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });
+            savewatch::With([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });
             Serial.printf("[setup] t=%lu Save (station %s)\n", (unsigned long)now, stationOn ? "on" : "off");
         });
 

@@ -652,7 +652,7 @@ void setup()
     switch (event) {
       // The setup page's latest Save follows these events (JoinFailure.h SaveAttempt): a few plain writes under a spinlock.
       case ARDUINO_EVENT_WIFI_STA_START:
-        WiFiManagerHelpers::WithAttempt([](joinfail::SaveAttempt& a) { a.Started(); });
+        savewatch::With([](joinfail::SaveAttempt& a) { a.Started(); });
         // Re-apply the hostname the instant the STA interface starts -- before the DHCP
         // request goes out -- so it's sent as DHCP option 12 and the router registers it.
         // That's what lets Angry IP Scanner (and the router's device list) resolve the
@@ -665,18 +665,18 @@ void setup()
         Serial.printf("[WiFi] STA started; TX 19.5dBm\n");
         break;
       case ARDUINO_EVENT_WIFI_STA_STOP:
-        WiFiManagerHelpers::WithAttempt([](joinfail::SaveAttempt& a) { a.Stopped(); });
+        savewatch::With([](joinfail::SaveAttempt& a) { a.Stopped(); });
         Serial.println("[WiFi] STA stopped");
         break;
       case ARDUINO_EVENT_WIFI_STA_CONNECTED:
-        WiFiManagerHelpers::WithAttempt([](joinfail::SaveAttempt& a) { a.Associated(); });
+        savewatch::With([](joinfail::SaveAttempt& a) { a.Associated(); });
         Serial.printf("[WiFi] Associated, waiting for IP...\n");
 #ifdef BLIPSCOPE_JOIN_DIAG
         joindiag::RecordAssociated(WiFi.SSID().c_str()); // POD write only
 #endif
         break;
       case ARDUINO_EVENT_WIFI_STA_GOT_IP:
-        WiFiManagerHelpers::WithAttempt([](joinfail::SaveAttempt& a) { a.GotAddress(); });
+        savewatch::With([](joinfail::SaveAttempt& a) { a.GotAddress(); });
         Serial.printf("[WiFi] CONNECTED  IP=%s  RSSI=%d dBm\n",
                       WiFi.localIP().toString().c_str(), WiFi.RSSI());
 #ifdef BLIPSCOPE_JOIN_DIAG
@@ -690,7 +690,7 @@ void setup()
         // RECORD ONLY -- no SPI, no allocation. The setup watcher turns this into
         // a sentence on the glass, when there is enough to say one;
         // see JoinFailure.h for why the screen and not the setup page.
-        WiFiManagerHelpers::WithAttempt([reason](joinfail::SaveAttempt& a) { a.Failed((uint8_t)reason); });
+        savewatch::With([reason](joinfail::SaveAttempt& a) { a.Failed((uint8_t)reason); });
 #ifdef BLIPSCOPE_JOIN_DIAG
         // RECORD ONLY. Rendering from here would put a blocking SPI write on the
         // WiFi event task and perturb the timing this exists to measure.
@@ -818,7 +818,7 @@ void setup()
       // asked.
       if (WiFiManagerHelpers::PortalProvisioned()) {
         bool saveSeen = false;
-        const joinfail::Verdict v = WiFiManagerHelpers::SaveVerdict(saveSeen);
+        const joinfail::Verdict v = savewatch::VerdictNow(millis(), saveSeen);
         const uint8_t why = v.given() ? v.reason : joinfail::R_NOT_SAID;
         const joinfail::Advice a = joinfail::AdviceFor(joinfail::Classify(why));
         Serial.printf("[WiFi] portal provisioning FAILED: reason=%u -> \"%s\"\n",

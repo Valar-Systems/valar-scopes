@@ -26,11 +26,12 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 
 RULE = os.path.join("include", "JoinFailure.h")
 TITLE = os.path.join("include", "SetupTitle.h")
+WATCH = os.path.join("include", "SaveWatch.h")
 GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 70
+CHECKS = 71
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
@@ -42,7 +43,7 @@ JOINED = "    if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);\n    S
 PLANTS = [
     ("V1 one rejection is enough", RULE, "if (rejections >= 2 &&", "if (rejections >= 1 &&", {"F4", "F5", "F8", "F9", "F11", "F14", "F18", "F20b", "F21", "F23", "F25", "F26", "F31"}),
     ("V2 a 2 is a rejection again", RULE, "        case R_AUTH_FAIL:\n", "        case R_AUTH_FAIL:\n        case R_AUTH_EXPIRE:\n", {"F1", "F6", "F8", "F13", "F15", "F16", "F20", "F23"}),
-    ("V3 STA_STOP is ignored", RULE, STOPPED, STOPPED.replace("!counting || !any", "true"), {"F3", "F5", "F6", "F7", "F11b", "F14", "F15", "F15b", "F18"}),
+    ("V3 STA_STOP is ignored", RULE, STOPPED, STOPPED.replace("!counting || !any", "true"), {"F3", "F5", "F6", "F7", "F11b", "F14", "F15", "F15b", "F18", "F33"}),
     ("V4 there is no time limit", RULE, LIMIT, LIMIT.replace("saved &&", "false &&"), {"F10", "F24"}),
     ("V5 the limit is 95 s", RULE, "LIMIT_MS = 100000;", "LIMIT_MS = 95000;", {"F10"}),
     ("V6 a Save does not start again", RULE, "        *this = SaveAttempt();\n        saved = true;\n", "        saved = true;\n", {"F11", "F11b"}),
@@ -62,6 +63,8 @@ PLANTS = [
     ("V18 the Save does not ask whether the station is on", GLUE, "stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0;", "stationOn = false;", {"F27"}),
     ("V19 STA_STOP is not passed on", APP, "[](joinfail::SaveAttempt& a) { a.Stopped(); }", "[](joinfail::SaveAttempt&) {}", {"F28"}),
     ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([]() {\n", {"F29"}),
+    ("V21 every caller has an attempt of its own", WATCH, "    fn(TheAttempt());\n", "    static joinfail::SaveAttempt own;\n    fn(own);\n", {"F33"}),
+    ("V22 the lock is not let go", WATCH, "    portEXIT_CRITICAL(&Mux());\n", "", {"F33"}),
 ]
 
 
@@ -98,7 +101,7 @@ def main():
                 print(f"  RIG {label}: the anchor occurs {original.count(old)} times: {old!r}")
                 return 2
             root = os.path.join(tmp, f"p{i}")
-            for f in (RULE, TITLE, GLUE, APP, os.path.join(TESTDIR, TEST + ".cpp")):
+            for f in (RULE, TITLE, WATCH, GLUE, APP, os.path.join(TESTDIR, TEST + ".cpp")):
                 os.makedirs(os.path.dirname(os.path.join(root, f)), exist_ok=True)
                 shutil.copy(os.path.join(ROOT, f), os.path.join(root, f))
             target = os.path.join(root, rel)
