@@ -1,7 +1,14 @@
 """The trace-close test's classifier, proven able to reach every verdict in A7.2 before it grades a real run.
 
 Builds one synthetic run per outcome (watch.csv + events.csv), runs `run.ps1 -AnalyseOnly` on each, and compares the
-VERDICT line's outcome with the one the case was built for. Run: python -I tools/weatherscope/trace-close/selftest.py"""
+VERDICT line's outcome with the one the case was built for. Run: python -I tools/weatherscope/trace-close/selftest.py
+
+The board run is retired (REG-REPO-TOOLS-GUARD), so a 7th check, "refusal", runs run.ps1 WITHOUT -AnalyseOnly and wants
+exit 6 and no out dir. It runs only a script that no longer holds the board run (no board-port call, no Port
+function); anything else is never started without -AnalyseOnly, and reads FAIL.
+  --sabotage  S-TC1: a copy of run.ps1 with the refusal removed, in its own temp dir. Exactly [refusal] must fail, and the
+              real run.ps1 must be unchanged."""
+import hashlib
 import os
 import shutil
 import subprocess
@@ -51,19 +58,81 @@ CASES = [
     ("(v)", [(600, 10)], [], False),                              # a drop while a trace is open
 ]
 
-ok = True
-for want, drops, extra, d_conn in CASES:
+REFUSAL = "trace-close board run is retired"
+# R3, the refusal S-TC1 removes. It must occur exactly once in run.ps1.
+R3 = ('if (-not $AnalyseOnly) { Write-Output "REFUSED: the trace-close board run is retired (it ran the platform esptool '
+      'unguarded); only -AnalyseOnly runs. Nothing opened"; exit 6 }\n')
+# What only the retired board run held (old l.15 and l.29-30). A script holding either is never run without
+# -AnalyseOnly.
+BOARD_RUN = (b"board-port.py", b"function Port")
+
+
+def checks(script):
+    """The six verdict cases and the refusal, against `script`. Prints one line each; returns the failing names."""
+    failing = []
+    for want, drops, extra, d_conn in CASES:
+        tmp = tempfile.mkdtemp(prefix="tc-selftest-")
+        try:
+            build(tmp, drops, extra, d_conn)
+            r = subprocess.run(["pwsh", "-NoProfile", "-File", script, "-OutDir", tmp, "-AnalyseOnly"],
+                               capture_output=True, text=True)
+            line = next((l for l in r.stdout.splitlines() if l.startswith("VERDICT")), f"(no verdict) {r.stderr.strip()[:200]}")
+            got = line.split(": ", 1)[1][:5].strip() if ": " in line else "?"
+            good = got.startswith(want)
+            if not good:
+                failing.append(f"verdict {want}")
+            print(f"  {'ok  ' if good else 'FAIL'} built for {want:6s} -> {line}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    held = [m.decode() for m in BOARD_RUN if m in open(script, "rb").read()]
+    if held:
+        failing.append("refusal")
+        print(f"  FAIL refusal: the script still holds the board run ({', '.join(held)}): NOT run without -AnalyseOnly")
+        return failing
     tmp = tempfile.mkdtemp(prefix="tc-selftest-")
     try:
-        build(tmp, drops, extra, d_conn)
-        r = subprocess.run(["pwsh", "-NoProfile", "-File", os.path.join(HERE, "run.ps1"), "-OutDir", tmp, "-AnalyseOnly"],
-                           capture_output=True, text=True)
-        line = next((l for l in r.stdout.splitlines() if l.startswith("VERDICT")), f"(no verdict) {r.stderr.strip()[:200]}")
-        got = line.split(": ", 1)[1][:5].strip() if ": " in line else "?"
-        good = got.startswith(want)
-        ok &= good
-        print(f"  {'ok  ' if good else 'FAIL'} built for {want:6s} -> {line}")
+        out = os.path.join(tmp, "out")
+        r = subprocess.run(["pwsh", "-NoProfile", "-File", script, "-OutDir", out], capture_output=True, text=True)
+        made = os.path.exists(out)
+        good = r.returncode == 6 and REFUSAL in r.stdout and not made
+        if not good:
+            failing.append("refusal")
+        print(f"  {'ok  ' if good else 'FAIL'} refusal: without -AnalyseOnly -> exit {r.returncode}, "
+              f"refusal line {'seen' if REFUSAL in r.stdout else 'MISSING'}, out dir {'made' if made else 'absent'}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-print("selftest " + ("PASSED" if ok else "FAILED"))
-sys.exit(0 if ok else 1)
+    return failing
+
+
+def sabotage():
+    real = os.path.join(HERE, "run.ps1")
+    before = hashlib.sha256(open(real, "rb").read()).hexdigest()
+    src = open(real, "rb").read().decode("utf-8").replace("\r\n", "\n")
+    n = src.count(R3)
+    if n != 1:
+        print(f"S-TC1: the anchor occurs {n} times -- the plant cannot apply: the instrument")
+        return 2
+    planted = src.replace(R3, "# SABOTAGE S-TC1: the refusal removed\n")
+    if planted == src:
+        print("S-TC1: the copy is identical -- the plant did not apply: the instrument")
+        return 2
+    td = tempfile.mkdtemp(prefix="tc-sab-")
+    try:
+        p = os.path.join(td, "run.ps1")
+        open(p, "wb").write(planted.encode("utf-8"))
+        failing = checks(p)
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+    good = failing == ["refusal"]
+    print(f"S-TC1: failing {failing or '-'} (want ['refusal']) -> {'AS PREDICTED' if good else 'OFF-PREDICTION'}")
+    after = hashlib.sha256(open(real, "rb").read()).hexdigest()
+    print(f"the real run.ps1 unchanged: {before == after} (run.ps1 {after[:12]})")
+    return 0 if good and before == after else 1
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--sabotage"]:
+        sys.exit(sabotage())
+    failing = checks(os.path.join(HERE, "run.ps1"))
+    print("selftest " + ("PASSED" if not failing else "FAILED"))
+    sys.exit(0 if not failing else 1)

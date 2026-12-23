@@ -15,6 +15,13 @@ arithmetic; this proves AircraftManager asks it, at both places that decide, rea
   W7  the marks belong to a place. Initialise() moves placeSeq on; RequestFetch's cloud request takes it; RunFetchTask
       copies it to the answer; and ConsumeFetchResult passes both marks (newestPictureT, and StaleLook.h's mergedEpoch)
       through pictureage::MarkFor and then stores the answer's place, in that order, BEFORE RefuseOlder is asked.
+  W8  the picture's time is asked for, once: RunFetchTask's /blips GetJson passes `true` for wantServedTime and no
+      other GetJson call in src/ does; the answer brings servedEpoch and servedAtMs back (H74).
+  W9  no picture is judged by the board's clock: ParseBlips, and in ConsumeFetchResult RefuseTooOld, LagMs and Advance,
+      all take pictureNow, which each function makes once, by pictureage::NowFor from that reply's servedEpoch.
+  W10 the time can arrive: GetJsonImpl (HttpRequestManager.cpp) lists Date LAST, collects the whole list for a caller that
+      asked and all but the last for one that did not, and reads servedEpoch and servedAtMs before the body. A count left
+      at the old number would collect no Date, fall back to the board's clock, and nothing would fail.
 
 CONTROLS: ConsumeFetchResult's body holds graceMs, IsOverhead's holds CentreDistanceKm, Initialise's holds lastFetch,
 RequestFetch's holds rangeKmCfg and RunFetchTask's holds ParseBlips, so an extractor that reads nothing cannot pass by
@@ -22,6 +29,8 @@ finding nothing.
 
     python -I test/host/check_picture_age_wired.py <repo root>   exit 0 wired; 1 a rule not wired; 2 the rig
 """
+import glob
+import os
 import re
 import sys
 
@@ -93,15 +102,51 @@ def main():
     w7 = (other["Initialise"].count("++placeSeq;") == 1 and other["RequestFetch"].count("req->place = placeSeq;") == 1
           and other["RunFetchTask"].count("res->place = req->place;") == 1
           and at[0] >= 0 and at[1] >= 0 and max(at[0], at[1]) < at[2] < at[3])
+    # Every GetJson statement in src/, comments stripped (one of them holds a ';'), that passes `true` last.
+    asks = []
+    for path in glob.glob(os.path.join(sys.argv[1], "src", "**", "*.cpp"), recursive=True):
+        code = strip_comments(open(path, encoding="utf-8").read())
+        asks += [c for c in re.findall(r"\.GetJson\([^;]*;", code) if re.search(r",\s*true\);$", c)]
+    w8 = (len(asks) == 1 and "CloudFeed::BlipsUrl(" in asks[0]
+          and other["RunFetchTask"].count("res->servedEpoch = result.servedEpoch;") == 1
+          and other["RunFetchTask"].count("res->servedAtMs = result.servedAtMs;") == 1)
+    flat_run, flat_m = " ".join(other["RunFetchTask"].split()), " ".join(m.split())
+    now_run = ("const long pictureNow = pictureage::NowFor(result.servedEpoch, millis() - result.servedAtMs, "
+               "(long)time(nullptr));")
+    now_m = "const long pictureNow = pictureage::NowFor(res->servedEpoch, millis() - res->servedAtMs, (long)time(nullptr));"
+    lags = re.findall(r"pictureage::LagMs\(([^,]*),", flat_m)
+    w9 = (flat_run.count(now_run) == 1 and flat_m.count(now_m) == 1
+          and "CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch, pictureNow)" in flat_run
+          and len(lags) >= 3 and set(lags) == {"pictureNow"}
+          and "pictureage::Advance(newestPictureT, res->dataEpoch, pictureNow)" in flat_m)
+    try:
+        http = " ".join(strip_comments(open(f"{sys.argv[1]}/src/HttpRequestManager.cpp", encoding="utf-8").read()).split())
+    except OSError as e:
+        print(f"RIG: cannot read src/HttpRequestManager.cpp ({type(e).__name__})")
+        return 2
+    impl = http[http.find("HttpResult HttpRequestManager::GetJsonImpl("):]
+    impl = impl[:impl.find("HttpResult HttpRequestManager::GetJson(")]
+    if "deserializeJson(doc" not in impl:
+        print("RIG: CONTROL blind: GetJsonImpl's body was not found, or parses nothing")
+        return 2
+    order = [impl.find(x) for x in ('"Date" };', "const size_t collectAll = sizeof(kCollectHeaders) / sizeof(kCollectHeaders[0]);",
+                                    "const size_t collectCount = wantServedTime ? collectAll : collectAll - 1;",
+                                    "http.collectHeaders(kCollectHeaders, collectCount);", "responseCode = http.GET();",
+                                    'result.servedEpoch = httpdate::Parse(http.header("Date").c_str());',
+                                    "result.servedAtMs = result.servedEpoch != 0 ? millis() : 0;", "deserializeJson(doc")]
+    w10 = min(order) >= 0 and order == sorted(order)
     for name, ok in (("W1 the merge refuses an older picture onto the keep path, before any emplace", w1),
                      ("W2 IsOverhead asks PictureFreshForAlert before it reads a position", w2),
                      ("W3 each merged contact stores its picture's lag (twice)", w3),
                      ("W4 the newest-merged mark moves only by Advance", w4),
                      ("W5 the lag comes from LagMs", w5),
                      ("W6 the merge refuses a picture over the merge limit onto the keep path, before any emplace", w6),
-                     ("W7 the marks belong to a place: the save, the request, the answer and the merge carry it", w7)):
+                     ("W7 the marks belong to a place: the save, the request, the answer and the merge carry it", w7),
+                     ("W8 the picture poll, and nothing else, asks for the reply's time and brings it back", w8),
+                     ("W9 every age is judged by pictureNow, made from the reply's own time", w9),
+                     ("W10 the reply's time is collected for the caller that asks, and read before the body", w10)):
         print(f"{name}: {ok}")
-    return 0 if (w1 and w2 and w3 and w4 and w5 and w6 and w7) else 1
+    return 0 if (w1 and w2 and w3 and w4 and w5 and w6 and w7 and w8 and w9 and w10) else 1
 
 
 if __name__ == "__main__":

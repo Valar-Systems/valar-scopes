@@ -27,6 +27,7 @@ FLAGS = ["-std=c++11", "-Wall", "-Wextra", "-Werror", "-O1", "-static-libgcc", "
 
 HEADER = os.path.join("include", "PictureAge.h")
 SOURCE = os.path.join("src", "AircraftManager.cpp")
+HTTP = os.path.join("src", "HttpRequestManager.cpp")
 REFUSE = "    return t > 0 && newestT > 0 && t < newestT;"
 FRESH = "    return !aging && lagMs <= ALERT_MAX_PICTURE_AGE_S * 1000UL;"
 TOO_OLD = "    return lagMs > MAX_PICTURE_AGE_S * 1000UL;"
@@ -34,6 +35,12 @@ SLACK = "    if (!ClockSynced(nowEpoch) || t > nowEpoch + FUTURE_SLACK_S)"
 SATURATE = "    return ms > 0xFFFFFFFFULL ? 0xFFFFFFFFu : (uint32_t)ms;"
 MERGE_ASKS = "    if (res->ok && pictureage::RefuseOlder(newestPictureT, res->dataEpoch)) {"
 MERGE_LIMIT_ASKS = "    if (res->ok && pictureage::RefuseTooOld("
+NOW_FOR = "    return ClockSynced(servedEpoch) ? servedEpoch + (long)(msSinceReply / 1000UL) : deviceNow;"
+ASKS_TIME = "                /*wantServedTime=*/true);"
+COLLECTS = "    const size_t collectCount = wantServedTime ? collectAll : collectAll - 1;"
+PARSE_NOW = "CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch, pictureNow)"
+LAG_NOW = "            dataLagAtMergeMs = pictureage::LagMs(pictureNow, res->dataEpoch);"
+BRINGS_TIME = "            res->servedEpoch = result.servedEpoch;"
 MARK_FOR = "    return markPlace == answerPlace ? mark : 0;"
 SAVE_MOVES = "    ++placeSeq;"
 ANSWER_CARRIES = "        res->place = req->place;"
@@ -56,8 +63,9 @@ PLANTS = [
      {"A2", "I2"}),
     ("S9 the merge reads the alert limit", HEADER, [(TOO_OLD, "    return lagMs > ALERT_MAX_PICTURE_AGE_S * 1000UL;")],
      {"M2", "I1"}),
-    ("S10 a too-old picture merges", HEADER, [(TOO_OLD, "    (void)lagMs; return false;")], {"M1"}),
-    ("S4 a future t moves the mark", HEADER, [(SLACK, "    if (!ClockSynced(nowEpoch))")], {"P8"}),
+    ("S10 a too-old picture merges", HEADER, [(TOO_OLD, "    (void)lagMs; return false;")],
+     {"M1", "D5", "D6", "D7"}),
+    ("S4 a future t moves the mark", HEADER, [(SLACK, "    if (!ClockSynced(nowEpoch))")], {"P8", "D10"}),
     ("S7 the lag wraps", HEADER, [(SATURATE, "    return (uint32_t)ms;")], {"L4"}),
     ("S5 the merge does not ask", SOURCE, [(MERGE_ASKS, "    if (false) {")], {"W1", "W7"}),
     ("S6 IsOverhead does not ask", SOURCE, [(OVERHEAD_ASKS, "    return CentreDistanceKm(tracked) <= (float)overheadKm;")],
@@ -70,19 +78,34 @@ PLANTS = [
     ("S14 a save does not move the place", SOURCE, [(SAVE_MOVES, "    ;")], {"W7"}),
     ("S15 the answer does not carry its place", SOURCE, [(ANSWER_CARRIES, "        ;")], {"W7"}),
     ("S16 the merge does not ask whose the marks are", SOURCE, [(MARKS_ASKED, "")], {"W7"}),
+    # H74: the board's own clock judging a picture, in the rule and at each place that asks it.
+    ("S17 the board's clock decides", HEADER,
+     [(NOW_FOR, "    (void)servedEpoch; (void)msSinceReply; return deviceNow;")],
+     {"D1", "D2", "D3", "D4", "D7", "D9", "D10"}),
+    ("S18 the reply's time stands still", HEADER,
+     [(NOW_FOR, "    (void)msSinceReply; return ClockSynced(servedEpoch) ? servedEpoch : deviceNow;")], {"D9"}),
+    ("S19 no Date is taken for a time", HEADER,
+     [(NOW_FOR, "    (void)deviceNow; return servedEpoch + (long)(msSinceReply / 1000UL);")], {"D8"}),
+    ("S20 the poll does not ask for the time", SOURCE, [(ASKS_TIME, "                false);")], {"W8"}),
+    ("S21 the time is not brought back", SOURCE, [(BRINGS_TIME, "            ;")], {"W8"}),
+    ("S22 positions by the board's clock", SOURCE,
+     [(PARSE_NOW, "CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch, (long)time(nullptr))")], {"W9"}),
+    ("S24 Date is listed and never collected", HTTP, [(COLLECTS, "    const size_t collectCount = 4;")], {"W10"}),
+    ("S23 the merge's lag by the board's clock", SOURCE,
+     [(LAG_NOW, "            dataLagAtMergeMs = pictureage::LagMs((long)time(nullptr), res->dataEpoch);")], {"W9"}),
 ]
 
 TEST = os.path.join("test", "host", "test_picture_age.cpp")
 WIRED = os.path.join("test", "host", "check_picture_age_wired.py")
-TEST_COUNT = 31
+TEST_COUNT = 41
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([PLAMIN]\d+)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([PLAMIND]\d+)\s", output, re.M)}
 
 
 def wired_red(output):
-    return {m.group(1) for m in re.finditer(r"^(W\d) .*: False$", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^(W\d+) .*: False$", output, re.M)}
 
 
 def build_and_run(root, tmp, tag):
@@ -127,6 +150,9 @@ def main():
             if rel == HEADER:
                 os.makedirs(os.path.join(root, "test", "host"))
                 shutil.copy(os.path.join(ROOT, TEST), os.path.join(root, TEST))
+            else:   # the wiring check reads both sources: the one not planted goes in as it is
+                for other in (SOURCE, HTTP):
+                    shutil.copy(os.path.join(ROOT, other), os.path.join(root, other))
             target = os.path.join(root, rel)
             open(target, "w", encoding="utf-8", newline="").write(planted)
             assert open(target, encoding="utf-8", newline="").read() != original, "the plant did not apply"
