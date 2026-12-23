@@ -51,7 +51,12 @@ THE OWNER, THE 1.28's FAST MEMORY (2026-12-12, the running sum). S18: the candid
 960 B, under ALWAYSINTERNAL's 4,096 B, so internal, held for good. S12 now also asks that the block is grown to hold every
 contact the map holds (trackedAircraft.size() > candCap -> std::max(trackedAircraft.size(), ...)).
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S18 off; 2 the rig (a
+ONLY A TOUCH MAKES IT THE OWNER'S (docs/autocard-save.md). S19: UpdateAutoCard goes by the mark autoCardGlass, not by the touch
+clock, which a settings save also stamps. The mark is set in NoteTouch and nowhere else, ProcessTouchSample calls that first
+for a touched sample, AutoOpenCard clears it, and Initialise neither sets it nor calls NoteTouch. CONTROL: Initialise's own
+stamp of the touch clock is found.
+
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S19 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -231,8 +236,22 @@ def main():
              and uac.count("heap_caps_malloc(") == 1 and "std::vector<autocard::Candidate>" not in uac
              and uac.count("static autocard::Candidate* cand = nullptr;") == 1)
     print(f"S18 the candidate list is one PSRAM block, never a vector in fast memory: {psram}")
+    glass, init = body(src, "ProcessTouchSample"), body(src, "Initialise")
+    glass, init = strip_comments(glass or ""), strip_comments(init or "")
+    if "touchLastX = tx;" not in glass or "lastTouchActivityMs = millis();" not in init:
+        print("RIG: CONTROL blind: ProcessTouchSample's body, or Initialise's stamp of the touch clock, was not found")
+        return 2
+    note, every_line = strip_comments(body(src, "NoteTouch") or ""), strip_comments(src)
+    ours = (re.search(r"if \(!autoCard\.touched && autoCardGlass\) \{\s*autoCard\.touched = true;", uac) is not None
+            and uac.count("autoCard.touched = true;") == 1 and uac.count("lastTouchActivityMs") == 1
+            and "g.lastTouchMs = (uint32_t)lastTouchActivityMs;" in uac
+            and "lastTouchActivityMs = now;" in note and "if (autoCardOpen) autoCardGlass = true;" in note
+            and every_line.count("autoCardGlass = true;") == 1 and "autoCardGlass = false;" in code
+            and re.search(r"if \(touched\) \{\s*NoteTouch\(now\);", glass) is not None
+            and "NoteTouch(" not in init and "autoCardGlass" not in init)
+    print(f"S19 only a touched sample makes an auto card the owner's, never a settings save: {ours}")
     ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts and every
-          and caption and not old and served and decided and one and psram)
+          and caption and not old and served and decided and one and psram and ours)
     return 0 if ok else 1
 
 

@@ -1725,7 +1725,7 @@ void AircraftManager::Update()
     // THE HOLD (include/StaleLook.h, rule 3): before the sweep advances and before anything below reads a position, so
     // every reader this frame -- the sweep's paint, the merge's blend, the radar, the list, a tap -- sees one sky.
     const stalelook::Hold holdBefore = TrackedAircraft::skyHold;
-    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);
+    stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);
     // THE JUMP (StaleLook.h, rule 3): on the frame the hold releases, every contact with a fix since the stop
     // finishes its blend, so it is drawn at its new place on this frame -- no slide from where it was held.
     if (holdBefore.on && !TrackedAircraft::skyHold.on)
@@ -4619,7 +4619,7 @@ void AircraftManager::ConsumeFetchResult()
         // EXCEPT at the merge that ends the hold (StaleLook.h, rule 6b; the owner, 2026-12-09): the sky has stood still
         // for a while, so a plane this snapshot does not report is hidden until one does. If it reports again at the
         // next poll it comes back as a new contact, with the repeats listed above.
-        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();
+        const bool endsHold = TrackedAircraft::skyHold.on && !HoldsSky();
         const unsigned long graceMs = constrain(2UL * CurrentPollIntervalMs(), 5000UL, 30000UL);
         for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
             const bool present = std::any_of(res->aircraft.begin(), res->aircraft.end(),
@@ -7587,7 +7587,7 @@ void AircraftManager::PollAlertBench()
             StepZoom(ch == '+' ? -1 : +1, ch == '+' ? "bench in" : "bench out");
         } else if (ch == 'k') {
             // Exactly what a touched sample does to the idle clock (HandleTouch).
-            lastTouchActivityMs = millis();
+            NoteTouch(millis());
             Serial.printf("[alert-bench] t=%lu touch stamped\n", now);
         }
     }
@@ -10622,11 +10622,19 @@ void AircraftManager::HandleTouch()
 #endif
 }
 
+// A finger is on the glass. The only thing that makes an auto card the owner's (docs/autocard-save.md): Initialise() stamps
+// the same clock at every settings save, to rest the lookups, so the clock alone cannot say that somebody touched the card.
+void AircraftManager::NoteTouch(unsigned long now)
+{
+    lastTouchActivityMs = now; // proof the controller is alive
+    if (autoCardOpen) autoCardGlass = true;
+}
+
 void AircraftManager::ProcessTouchSample(bool touched, int32_t tx, int32_t ty)
 {
     const unsigned long now = millis();
     if (touched) {
-        lastTouchActivityMs = now; // proof the controller is alive
+        NoteTouch(now);
         // Reset 1 of the touch-wedge cap: the controller answered, so the chain is broken.
         if constexpr (variant::TOUCH_WATCHDOG)
             touchCap.OnRealTouch(touchwedge::Device());
@@ -11987,9 +11995,10 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
             lastAutoCardEndMs = now;
             return;
         }
-        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touch sample after it opened (lastTouchActivityMs is the one
-        // touch clock). The logbook claim a tap would have made at open is made now; nothing here closes it again.
-        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {
+        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touched sample after it opened (NoteTouch's mark, not the touch clock:
+        // a settings save stamps that too). The logbook claim a tap would have made at open is made now; nothing here closes
+        // it again.
+        if (!autoCard.touched && autoCardGlass) {
             autoCard.touched = true;
             Serial.println("[autocard] touched: now the owner's card");
             auto sel = trackedAircraft.find(selectedIcao);
@@ -12111,6 +12120,7 @@ void AircraftManager::AutoOpenCard(TrackedAircraft& tracked, const String& icao,
     detailPage = 0;
     autoCardOpen = true;
     autoCard = autocard::Open{(uint32_t)now, false};
+    autoCardGlass = false;   // no touch on this card yet
     Serial.printf("[autocard] open d=%.1f km (within %.1f)\n", CentreDistanceKm(tracked), overheadKm);
 }
 
