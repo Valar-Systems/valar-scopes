@@ -3615,6 +3615,29 @@ fi
 )
 note_block $? "a cut-off blips body: every prefix refused, the whole body parsed, the order wired"
 
+# A POST's reply is read with pauses and with limits (src/HttpRequestManager.cpp, Post). The real Post() and its readers, cut
+# out by extract_post_reply.py, against a made-up HTTPS connection. Its sabotages: sabotage_post_reply.py.
+echo
+echo "== a POST's reply: read with pauses, with limits, and whole =="
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; Post() cannot be cut out."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/extract_post_reply.py" "$ROOT" "$OUT/post_reply_real.inc" || exit 2
+if ! "$CXX" $FLAGS -I"$OUT" "$ROOT/test/host/test_post_reply.cpp" -o "$OUT/test_post_reply.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the POST reply test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_post_reply.exe"
+rc=$?
+[ "$rc" -le 1 ] && exit "$rc"
+echo "FAIL: the POST reply test did not run (exit $rc). This is the RIG, not the code."
+exit 2
+)
+note_block $? "a POST's reply: read with pauses, with limits, and whole"
+
 # Weatherscope's reference controls (docs/weatherscope-stage3.md A12.18): ref35.py's R0 against the reviewer's 3.5a
 # mockups and geo35.py's R0b against the Bend mockups, from the pinned fixtures in test/fixtures/wx/r0/. Pillow is
 # required (R0a' rests on its polygon rasteriser, pinned in CI); a missing Pillow or a refused pin is the RIG (exit 2),
