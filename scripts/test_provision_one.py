@@ -31,6 +31,18 @@ def load(name, file):
 po = load("provision_one", "provision_one.py")
 batch = load("provision_batch", "provision-batch.py")
 
+# The bench-board guard (REG-PROVISION-GUARD) reads the owner's local board registry and
+# the USB port list. These tests plant both: a registry holding one made-up serial, and a
+# port list in which COMX is NOT a bench board. test_provision_guard.py tests the guard.
+_REG_DIR = tempfile.mkdtemp(prefix="prov-reg-")
+_REG = os.path.join(_REG_DIR, "boards")
+with open(_REG, "w", encoding="ascii") as _f:
+    _f.write("# EXAMPLE -- not a real board\nplanted-bench=0000000000B1\n")
+os.chmod(_REG, 0o600)
+os.environ["BLIPSCOPE_BOARDS_FILE"] = _REG
+for _m in (po.pd, batch.pd, batch.po.pd):
+    _m.PORT_LISTER = lambda: [("COMX", "02000000FF01")]
+
 FAKE = [sys.executable, str(HERE / "fake_esptool.py")]
 MAC = "02:00:00:00:00:01"            # not a real board (locally administered)
 SALT = "test-salt"
