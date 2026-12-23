@@ -86,6 +86,13 @@ LASTS = "    return (uint32_t)(nowMs - askedMs) >= limitMs;\n"
 LADDER = "        return NoPictureYet() ? StaleStage::NoData : StaleStage::Live;"
 ASKED = "    if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;"
 AGAIN = "    if (lastGoodDataMs == 0) pictureAskedMs = 0;"
+# rule 8, a board with no key (docs/no-first-picture.md, amendment 2)
+FIRSTKEY = "    return cloud && !haveKey && refusedLast && late;\n"
+SHOWS = "    if (NeedsVerifyLine()) {\n"
+ADDRESS = "    if (!NeedsVerifyLine()) return false;\n"
+LAST = "        cloudRefusedLast = res->cloudAuthRejected;\n"
+FORGET8 = "    cloudRefusedLast = false;"
+LATCH = "    bool NeedsReverify() const { return cloudAuthLatched; }\n"
 NOAGE = "NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf)"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
@@ -206,11 +213,30 @@ PLANTS = [
      "wired", {"W17"}),
     ("S-NOSECOND a settings save keeps the old time", SOURCE, [(AGAIN, "")], "wired", {"W17"}),
     ("S-ZEROAGE the line gives an age", SOURCE, [(NOAGE, "stalelook::Wording(rung, ageS, buf)")], "wired", {"W17"}),
+    # RULE 8, A BOARD WITH NO KEY (amendment 2; U8-U12 and W18).
+    ("S-NOVERIFY rule 8 never fires", HEADER,
+     [(FIRSTKEY, "    (void)cloud; (void)haveKey; (void)refusedLast; (void)late; return false;\n")], "test", {"U8", "U12"}),
+    ("S-TOOSOON the 75 s are ignored", HEADER, [(FIRSTKEY, "    (void)late; return cloud && !haveKey && refusedLast;\n")],
+     "test", {"U8", "U12"}),
+    ("S-ANYKEY the key is ignored", HEADER, [(FIRSTKEY, "    (void)haveKey; return cloud && refusedLast && late;\n")],
+     "test", {"U9"}),
+    ("S-NONETWORK the refusal is ignored", HEADER,
+     [(FIRSTKEY, "    (void)refusedLast; return cloud && !haveKey && late;\n")], "test", {"U10", "U12"}),
+    ("S-ANYSOURCE the source is ignored", HEADER,
+     [(FIRSTKEY, "    (void)cloud; return !haveKey && refusedLast && late;\n")], "test", {"U11"}),
+    ("S-OLDBANNER the banner asks only for the latch", SOURCE, [(SHOWS, "    if (NeedsReverify()) {\n")], "wired", {"W18"}),
+    ("S-NOADDRESS the address row asks only for the latch", SOURCE,
+     [(ADDRESS, "    if (!NeedsReverify()) return false;\n")], "wired", {"W18"}),
+    ("S-STICKS a request that was not refused does not end it", SOURCE,
+     [(LAST, "        if (res->cloudAuthRejected) cloudRefusedLast = true;\n")], "wired", {"W18"}),
+    ("S-REMEMBERS a settings save keeps the last answer", SOURCE, [(FORGET8, "")], "wired", {"W18"}),
+    ("S-PAGE the settings page is told too", MANAGER,
+     [(LATCH, "    bool NeedsReverify() const { return cloudAuthLatched || cloudKey.isEmpty(); }\n")], "wired", {"W18"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 55
+TEST_COUNT = 60
 WIRED_READS = (SOURCE, MANAGER, TRACKED, HEADER)
 
 

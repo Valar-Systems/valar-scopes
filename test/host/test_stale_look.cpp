@@ -435,6 +435,46 @@ int main()
         std::printf("  U   no picture since the start: 7 cases\n");
     }
 
+    // U8-U12: RULE 8, a board with no key (docs/no-first-picture.md, amendment 2). The glass second by second: a request
+    // every 15 s, its answer 1 s later. 'n' nothing, 'D' NO DATA, 'V' NEEDS VERIFY.
+    {
+        enum Answer { Refused, NoNetwork, Picture };
+        const unsigned long L = AGING_S * 1000UL;
+        struct Glass {
+            bool cloud, haveKey;
+            unsigned long asked = 0;
+            bool merged = false, refusedLast = false;
+            char At(unsigned long nowMs, Answer a, unsigned long limit)
+            {
+                const unsigned long s = nowMs / 1000UL;
+                if (s % 15 == 1 && asked == 0) asked = nowMs;
+                if (s % 15 == 2) { refusedLast = a == Refused; if (a == Picture) merged = true; }
+                const bool late = stalelook::NoPictureYet(merged, true, asked, nowMs, limit);
+                if (stalelook::NeedsFirstKey(cloud, haveKey, refusedLast, late)) return 'V';
+                return late ? 'D' : 'n';
+            }
+        };
+        auto all = [&](bool cloud, bool haveKey, Answer a, char after) {
+            Glass g{ cloud, haveKey };
+            for (unsigned long s = 1; s <= 14 * 60; ++s)
+                if (g.At(s * 1000UL, a, L) != (s * 1000UL >= 1000UL + L ? after : 'n')) return false;
+            return true;
+        };
+        ck(all(true, false, Refused, 'V'), "U8 no key, refused: NEEDS VERIFY from 75 s, never NO DATA before it");
+        ck(all(true, true, Refused, 'D'), "U9 a key that is refused: not by this rule");
+        ck(all(true, false, NoNetwork, 'D'), "U10 no key and no network: NO DATA");
+        ck(all(false, false, Refused, 'D'), "U11 own receiver or OpenSky: never");
+        Glass g{ true, false };
+        bool ok = true;
+        for (unsigned long s = 1; s <= 480; ++s) {
+            const Answer a = s < 120 ? Refused : s < 240 ? NoNetwork : s < 360 ? Refused : Picture;
+            const char want = s < 76 ? 'n' : s < 122 ? 'V' : s < 242 ? 'D' : s < 362 ? 'V' : 'n';
+            ok = ok && g.At(s * 1000UL, a, L) == want;
+        }
+        ck(ok, "U12 the network goes and comes back, then a picture");
+        std::printf("  U   a board with no key: 5 cases\n");
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
