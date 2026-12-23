@@ -2344,6 +2344,44 @@ fi
 )
 note_block $? "the night the panel dims for"
 
+# A percent sign in a saved box (docs/config-percent.md): the library's placeholder routine over the real settings page;
+# that the page's file uses the one HtmlEscape (check_config_percent_wired.py); and the plants
+# (test/host/sabotage_config_percent.py), each with its own red rows.
+echo
+echo "== A percent sign in a saved settings box (HtmlEscape.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/test/host/arduino_shim" "$ROOT/test/host/test_config_percent.cpp" \
+      -o "$OUT/test_config_percent.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: test_config_percent did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_config_percent.exe" "$ROOT/src/ConfigurationWebServer.cpp"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: test_config_percent did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the page's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_config_percent_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_config_percent.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "a percent sign in a saved settings box"
+
 # WD5o, the dot marker's black outline (docs/wx-device.md, WD5 addendum 3): the construction is read from
 # src/AircraftManager.cpp and rasterised with LovyanGFX's fillCircle, ported. The bench cannot grade it, since
 # markers are triangles by default. Its sabotages: test/host/sabotage_wx_outline.py, run below.
