@@ -31,7 +31,7 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 74
+CHECKS = 78
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
@@ -41,11 +41,11 @@ JOINED = "    if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);\n    S
 # Every row that begins with a Save shows JOINING... at that step.
 AFTER_A_SAVE = {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F11b",
                 "F14", "F15", "F15b", "F18", "F19", "F20b", "F21", "F23", "F24", "F25", "F26", "F31",
-                "F34", "F35", "F36", "F37", "F32"}
+                "F34", "F35", "F36", "F37", "F32", "F40", "F42"}
 
 # (label, file, old, new, the F rows that must go red)
 PLANTS = [
-    ("V1 one rejection is enough", RULE, "if (rejections >= 2 &&", "if (rejections >= 1 &&", {"F4", "F5", "F8", "F9", "F11", "F14", "F18", "F20b", "F21", "F23", "F25", "F26", "F31"}),
+    ("V1 one rejection is enough", RULE, "if (rejections >= 2 &&", "if (rejections >= 1 &&", {"F4", "F5", "F8", "F9", "F11", "F14", "F18", "F20b", "F21", "F23", "F25", "F26", "F31", "F40"}),
     ("V2 a 2 is a rejection again", RULE, "        case R_AUTH_FAIL:\n", "        case R_AUTH_FAIL:\n        case R_AUTH_EXPIRE:\n", {"F1", "F6", "F8", "F13", "F15", "F23", "F34"}),
     ("V4 there is no time limit", RULE, LIMIT, LIMIT.replace("saved &&", "false &&"), {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37", "F33"}),
     ("V5 the limit is 1 s shorter", RULE, " + 10000;", " + 9000;", {"F10", "F34", "F35", "F36"}),
@@ -60,6 +60,11 @@ PLANTS = [
     ("V14 a join does not end the attempt", RULE, "        *this = SaveAttempt();\n        saved = was;\n        over = true;\n", "        (void)was;\n", {"F31", "F32", "F35", "F37"}),
     ("V15 the title from before the Save stays up", TITLE, "    if (saveSeen) return { JOINING, false, false };\n", "", AFTER_A_SAVE),
     ("V26 the title is SETUP after a Save too", TITLE, "return { JOINING, false, false };", "return { SETUP, false, false };", AFTER_A_SAVE),
+    ("V27 JOINING... is amber", TITLE, "return { JOINING, false, false };", "return { JOINING, true, false };", {"F42"}),
+    ("V28 JOINING... counts as a failure to store", TITLE, "return { JOINING, false, false };", "return { JOINING, false, true };", AFTER_A_SAVE),
+    ("V29 JOINING... shows with saved Wi-Fi and no Save", TITLE, "    if (saveSeen) return { JOINING", "    if (saveSeen || saved) return { JOINING", {"F41"}),
+    ("V30 the next reason takes the message down", RULE, "        letIn = false;\n        if (Classify", "        letIn = false;\n        verdict = Verdict{ Why::None, 0 };\n        if (Classify", {"F9", "F26", "F40"}),
+    ("V31 the watcher stores whatever it draws", GLUE, "if (s.failedSinceSave) PersistJoinFailure(v.reason);", "PersistJoinFailure(v.reason);", {"F43"}),
     ("V16 rejections must come in a row", RULE, "        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n",
      "        if (reason != R_ASSOC_LEAVE && reason != R_STA_LEAVING) rejections = 0;\n        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n", {"F18", "F23"}),
     ("V17 the join is not recorded before the restart", APP, JOINED, "    Serial", {"F22"}),

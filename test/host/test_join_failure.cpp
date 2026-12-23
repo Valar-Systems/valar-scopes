@@ -203,6 +203,24 @@ int main(int argc, char** argv)
     plays("F37", "off start 201 +98 in ip +200", "SETUP | 1. off: JOINING... | 4. +98: NETWORK NOT FOUND | 6. ip: JOINING...", "a join after the limit takes the message down for good");
     plays("F32", "off start 2 in ip +200", "SETUP | 1. off: JOINING...", "and after a join the time limit says nothing");
 
+    plays("F40", "off start 15 15 2 201 15 +70 201 +40", "SETUP | 1. off: JOINING... | 4. 15: WRONG PASSWORD",
+          "the message stays while the unit goes on trying, and past the limit");
+
+    // JOINING... for every saved state, stored reason and verdict: only after a Save in this boot, so never after a restart;
+    // green, and never a failure to store.
+    bool onlyAfterASave = true, plain = true;
+    for (int r = 0; r <= 255; ++r)
+        for (const bool haveSaved : { false, true }) {
+            const Verdict none{ Why::None, 0 }, some{ Why::TimeLimit, (uint8_t)r };
+            for (const Verdict& v : { none, some })
+                onlyAfterASave = onlyAfterASave && std::strcmp(setuptitle::Current(haveSaved, (uint8_t)r, false, v).title, "JOINING...") != 0;
+            const setuptitle::Shown s = setuptitle::Current(haveSaved, (uint8_t)r, true, none);
+            plain = plain && std::strcmp(s.title, "JOINING...") == 0 && !s.amber && !s.failedSinceSave &&
+                    std::strcmp(setuptitle::Current(haveSaved, (uint8_t)r, true, some).title, "JOINING...") != 0;
+        }
+    wired("F41", onlyAfterASave, "with no Save in this boot it never says JOINING...");
+    wired("F42", plain, "after a Save it says JOINING..., green, not a failure; a verdict never does");
+
     // The watcher reads the clock, then takes the lock; the Save can land between the two.
     SaveAttempt raced;
     raced.Save(false, 1001);
@@ -245,6 +263,8 @@ int main(int argc, char** argv)
                      count(wmh + app, "setConnectRetries(") == 1 && count(wmh + app, "setConnectTimeout(") == 1 &&
                      count(wmh + app, "setSaveConnectTimeout(") == 0 && count(wmh + app, "setCleanConnect(") == 0 && count(wmh + app, "_aggresiveReconn") == 0,
           "WiFiManager's tries and their length are the two numbers the limit is computed from");
+    wired("F43", count(wmh, "if (s.failedSinceSave) PersistJoinFailure(v.reason);") == 1 && count(wmh, "PersistJoinFailure(") == 2,
+          "the watcher stores a verdict and nothing else");
     wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
           "WiFiManager's asynchronous scans stay off: 'the station is on, so nothing old is waiting' rests on it");
 
