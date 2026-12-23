@@ -53,6 +53,11 @@
 //       feed that ran steadily late would freeze the sky for good.
 //    b. At the merge that ends the hold, a contact that is not in the snapshot is dropped with no grace (DropAbsent).
 //
+// 7. NO PICTURE SINCE THE START (docs/no-first-picture.md). A board that restarted during an outage showed a turning sweep
+//    over empty rings for as long as the outage lasted, which reads as "no planes nearby". Starting up now ends when the
+//    ladder's own Aging time has passed since the board first asked for a picture: from then on it is NO DATA, with no age,
+//    because there has been no picture to give the age of. A board with no location has its own screen and never says it.
+//
 // Header-only, including only DiscGeometry.h (itself pure), <cmath>, <cstdint> and <cstdio>, so
 // test/host/test_stale_look.cpp compiles it as is.
 
@@ -220,6 +225,21 @@ inline bool NothingNew(const Hold& h, long snapshotT, long mergedT)
 inline bool DropAbsent(bool endsHold, unsigned long sinceSeenMs, unsigned long graceMs)
 {
     return endsHold || sinceSeenMs > graceMs;
+}
+
+// RULE 7. merged: a picture has been merged since the start. placed: a location is saved. askedMs: millis() at the first
+// request, 0 = none yet. The difference is taken in 32 bits, as millis() wraps.
+inline bool NoPictureYet(bool merged, bool placed, unsigned long askedMs, unsigned long nowMs, unsigned long limitMs)
+{
+    if (merged || !placed || askedMs == 0) return false;
+    return (uint32_t)(nowMs - askedMs) >= limitMs;
+}
+
+// Rule 7's line, in NO DATA's own box.
+inline Family NoPictureLine(char (&buf)[24])
+{
+    std::snprintf(buf, sizeof(buf), "NO DATA");
+    return Family::NoData;
 }
 
 }  // namespace stalelook

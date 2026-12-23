@@ -946,6 +946,7 @@ private:
     // cloud mode's SWR-served stale tiles keep their original t, so the lag is
     // part of the honest total data age. Non-cloud sources leave the lag at 0.
     unsigned long lastGoodDataMs = 0;   // millis() at merge; 0 = no data yet
+    unsigned long pictureAskedMs = 0;   // millis() at the first picture request while none has been merged; 0 = not asked
     unsigned long dataLagAtMergeMs = 0; // (device epoch - snapshot t) * 1000 at merge
     // The ghosts rule (include/PictureAge.h): the newest snapshot t merged. A picture older than this is refused onto
     // the keep path. Moves only through pictureage::Advance; 0 = nothing merged yet, or no clock to vouch for a t.
@@ -1297,6 +1298,7 @@ private:
     // age too). Drawn as a small tag on the radar so a quietly-failing feed is
     // visible instead of a frozen-looking sky.
     bool IsDataStale() const;
+    bool NoPictureYet() const;     // asked, and nothing for 75 s since the start (StaleLook.h, rule 7)
     // The banner's text, colour and box this frame -- the one computation DrawStaleIndicator paints and the badge
     // keep-out reads (include/StaleLook.h). False when nothing shows.
     bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;

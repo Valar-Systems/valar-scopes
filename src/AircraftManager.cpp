@@ -1683,6 +1683,8 @@ void AircraftManager::Initialise()
     // a full interval; subtracting the interval (unsigned millis() wraparound)
     // makes the next "now - lastFetch >= fetchInterval" check true at any uptime.
     lastFetch = millis() - fetchInterval;
+    // Nothing merged yet: what was just saved may be the cure, so it gets its own full time (docs/no-first-picture.md).
+    if (lastGoodDataMs == 0) pictureAskedMs = 0;
     pollOwn = pollcadence::OwnNumber(DeviceIdentity::LeaderboardId().c_str());
 #ifdef FEATURE_CLOUD_FEED
     // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
@@ -2042,6 +2044,7 @@ void AircraftManager::Update()
         // comes after the board's own share of it, so boards that restarted together part (docs/poll-share.md).
         if (pollcadence::RequestDue(pollPace, now - lastFetch, CurrentPollIntervalMs(), pollOwn)) {
             lastFetch = now;
+            if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;
             RequestFetch();
         }
 #ifdef FEATURE_CLOUD_FEED
@@ -2104,10 +2107,16 @@ unsigned long AircraftManager::CurrentPollIntervalMs() const
 // clears that and is EXACTLY today's idle-tier threshold (3 x 15 s) -- so the floor
 // introduces no new number anywhere: idle (45 s) and night (180 s) are unchanged,
 // and only the fast tiers stop being stricter than the data can possibly be.
+// Rule 7 of StaleLook.h (docs/no-first-picture.md): "starting up" has an end.
+bool AircraftManager::NoPictureYet() const
+{
+    return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);
+}
+
 bool AircraftManager::IsDataStale() const
 {
     if (lastGoodDataMs == 0)
-        return false; // nothing merged yet: that's "starting up", not "stale"
+        return NoPictureYet(); // nothing merged yet: that's "starting up", not "stale", for the first 75 s
     const unsigned long ageMs = (millis() - lastGoodDataMs) + dataLagAtMergeMs;
     unsigned long thresholdMs = 3UL * CurrentPollIntervalMs();
 #ifdef FEATURE_CLOUD_FEED
@@ -2132,7 +2141,7 @@ unsigned long AircraftManager::DataAgeMs() const
 AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
 {
     if (lastGoodDataMs == 0)
-        return StaleStage::Live; // starting up, not stale
+        return NoPictureYet() ? StaleStage::NoData : StaleStage::Live; // starting up, not stale, until rule 7 ends it
 
     // Escalate once the picture is old enough that a passing glance must not read
     // it as live. 75 s is deliberately well past a few missed polls (which are
@@ -2197,7 +2206,7 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
                                    : stage == StaleStage::Aging   ? stalelook::Rung::Aging
                                                                   : stalelook::Rung::NoData;
         colour = rung == stalelook::Rung::NoData ? lgfx::color888(255, 64, 48) : lgfx::color888(255, 176, 40);
-        family = stalelook::Wording(rung, ageS, buf);
+        family = NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf);
     }
 
     // LARGER, ON ITS OWN BOX (the owner, 2026-12-08): Font0 at twice its size -- 14 px capitals on the 1.28, the zoom
