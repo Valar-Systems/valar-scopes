@@ -559,6 +559,8 @@ struct FetchResult {
     bool cloudAuthRejected = false;  // the PROXY said 401/403: this board's key is refused
     long dataEpoch = 0;              // cloud blips snapshot time t (0 = not cloud)
     uint32_t place = 0;              // the request's place, brought back (0 = not cloud)
+    long servedEpoch = 0;            // the reply's Date, 0 = none: what the picture's age is judged by (PictureAge.h)
+    unsigned long servedAtMs = 0;    // millis() when it arrived
     CloudFeed::Config config;        // CloudConfig kind only
     std::vector<CloudFeed::CloudAirport> airports; // Airports kind only
     int wxStatus = 0;                // Weather: HTTP status (<= 0 = network failure)
@@ -3385,7 +3387,8 @@ void AircraftManager::RunFetchTask()
                   { "lon", wireloc::Center(req->lon) },
                   { "r", String((int)lround(req->rangeKm)) },
                   { "limit", String(BLIPS_LIMIT) } },
-                CloudFeed::Headers(req->cloudKey, req->otaMem, req->usage, req->bootReason));
+                CloudFeed::Headers(req->cloudKey, req->otaMem, req->usage, req->bootReason),
+                /*wantServedTime=*/true);   // the picture's age is judged by the server's time (PictureAge.h)
         }
 #endif
         else {
@@ -3449,7 +3452,11 @@ void AircraftManager::RunFetchTask()
         }
 #ifdef FEATURE_CLOUD_FEED
         else if (req->cloud) {
-            if (CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch))
+            res->servedEpoch = result.servedEpoch;
+            res->servedAtMs = result.servedAtMs;
+            const long pictureNow = pictureage::NowFor(result.servedEpoch, millis() - result.servedAtMs,
+                                                       (long)time(nullptr));
+            if (CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch, pictureNow))
                 res->ok = true;
             else // schema-version mismatch or malformed body: never wipe the picture over it
                 Serial.println("[WARN] Blipscope Cloud: blips schema mismatch; keeping current picture");
@@ -4438,11 +4445,20 @@ void AircraftManager::ConsumeFetchResult()
         res->ok = false;
     }
     // Rule 2: a picture older than the merge limit on arrival (120 s, the Worker's own limit) is refused the same way.
-    // It matters most for the first picture after a boot, which has no newer one to lose to. No clock: the lag is 0,
-    // and it merges as it always did.
-    if (res->ok && pictureage::RefuseTooOld(pictureage::LagMs((long)time(nullptr), res->dataEpoch))) {
+    // It matters most for the first picture after a boot, which has no newer one to lose to. Its age is measured by the
+    // time in its own reply, not by this board's clock (H74). Neither known: the lag is 0, and it merges.
+    const long pictureNow = pictureage::NowFor(res->servedEpoch, millis() - res->servedAtMs, (long)time(nullptr));
+#ifdef CLOCK_BENCH
+    if (res->ok)
+        Serial.printf("[clock-bench] reply: Date %s, server minus board %ld s, picture %lu s old, %s\n",
+                      res->servedEpoch != 0 ? "present" : "MISSING",
+                      res->servedEpoch != 0 ? pictureNow - (long)time(nullptr) : 0L,
+                      (unsigned long)(pictureage::LagMs(pictureNow, res->dataEpoch) / 1000UL),
+                      pictureage::RefuseTooOld(pictureage::LagMs(pictureNow, res->dataEpoch)) ? "refused" : "merges");
+#endif
+    if (res->ok && pictureage::RefuseTooOld(pictureage::LagMs(pictureNow, res->dataEpoch))) {
         Serial.printf("[feed] refused a picture %lu s old (limit %lu s); keeping current picture\n",
-                      (unsigned long)(pictureage::LagMs((long)time(nullptr), res->dataEpoch) / 1000UL),
+                      (unsigned long)(pictureage::LagMs(pictureNow, res->dataEpoch) / 1000UL),
                       (unsigned long)pictureage::MAX_PICTURE_AGE_S);
         res->ok = false;
     }
@@ -4471,9 +4487,8 @@ void AircraftManager::ConsumeFetchResult()
             // LagMs keeps the old test (a set clock, a t in the past) but SATURATES where the old
             // (unsigned long)(now - t) * 1000UL wrapped on a 32-bit long -- a wrapped lag can read as fresh. Then the
             // newest-merged mark moves, only for a t the clock can vouch for (pictureage::Advance).
-            const long nowEpoch = (long)time(nullptr);
-            dataLagAtMergeMs = pictureage::LagMs(nowEpoch, res->dataEpoch);
-            newestPictureT = pictureage::Advance(newestPictureT, res->dataEpoch, nowEpoch);
+            dataLagAtMergeMs = pictureage::LagMs(pictureNow, res->dataEpoch);
+            newestPictureT = pictureage::Advance(newestPictureT, res->dataEpoch, pictureNow);
         }
         // A REPEATED TILE IS NOT A REPORT (StaleLook.h, rule 6a). The fetch worked, so the poll clock above is stamped;
         // the picture is the one already drawn, so its age runs on.
