@@ -20,6 +20,8 @@ means "not night", so the panel sits at the owner's own level.
 - "Not night", rather than "no change" as `DayNight.h` answers: a unit that already carries the dimmed level would
   otherwise stay dim.
 - 0,0 typed in as a real place still counts as a location.
+- The night clock follows the same verdict (`NightClockActive` reads `nightNow`), so a unit with no location no longer
+  shows it during the night at 0,0.
 
 ## Left alone on purpose
 
@@ -59,12 +61,16 @@ there yet.
 
 The board's settings are kept as a byte copy of its NVS partition, read before the first write. At the end that copy is
 written back and the partition is read again and compared: a save cannot remove a setting, so posting the old values back
-would leave new keys behind. The copy holds the Wi-Fi password and keys: it stays on the bench PC, is never printed, and is
-removed once the compare passes.
+would leave new keys behind. The copy holds the Wi-Fi password and keys: it stays on the bench PC and is never printed.
+Deleting it needs the owner's word.
 
-The location is cleared by a partial
-POST to `/save` holding only `latitude=` and `longitude=`; with no `cfg-form` marker nothing else on the page changes.
-Configured brightness and auto-dim are read first. Below, B is the configured brightness.
+The location is cleared by a partial POST to `/save` holding only `latitude=` and `longitude=`; with no `cfg-form` marker
+nothing else on the page changes. Two settings are read first, and corrected in that same POST if they are off:
+
+- **auto-dim must be on.** With it off B2 cannot dim, and that says nothing about the fault. B2, B3 and B5 count only while
+  it reads on.
+- **the configured brightness, B, must be at least 50.** The dimmed level is B/5 but never under 10, so below 50 the number
+  in B2 would be wrong while the code is right.
 
 | Step | Image | Prediction |
 |---|---|---|
@@ -73,6 +79,6 @@ Configured brightness and auto-dim are read first. Below, B is the configured br
 | B3 | main | restart, location still cleared: the first light is already at B/5 (`bright=` on the first health line) |
 | B4 | the fix | app-only flash, location still cleared: `[dim] brightness -> B (day)`, then `bright=B/B`, no NIGHT. **Gone.** |
 | B5 | the fix | a location where it is night now, saved: `[dim] brightness -> B/5 (night)` within 25 s. The dim still works. |
-| B6 | the board's own image | the NVS copy written back and read back byte for byte equal |
+| B6 | the board's own image | the app image written first, then the NVS copy last, read back byte for byte equal with the chip still in its loader. The app does not run after the copy is written, or it could write settings of its own |
 
-If B2 does not dim, stop: the fault is not what this page says it is.
+If B2 does not dim with auto-dim on, stop: the fault is not what this page says it is.
