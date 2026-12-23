@@ -1158,7 +1158,9 @@ private:
     // Follow Mode stage 1. DrawFollowTrack is const-except-for-instrumentation,
     // so it is not const: it writes the timing counters that are its whole point.
     void DrawFollowTrack(BandCanvas& backbuffer);
-    void DrawFollowHud(BandCanvas& backbuffer) const;
+#ifdef FOLLOW_BENCH
+    void DrawFollowHud(BandCanvas& backbuffer) const;   // the bench's timing line (docs/follow-line-and-tab.md)
+#endif
     bool MatchesFollow(const TrackedAircraft& tracked) const;
     void UpdateFollowTrack();
     // One screen slot, several faces (C6). DrawFollow is the router (§7.1); the

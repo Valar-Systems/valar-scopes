@@ -5318,9 +5318,11 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
 
     // Follow Mode stage 1: the draw-cost readout, last so it sits on top of the
     // scene. Bench instrumentation, not product UI -- it exists so the §18.1
-    // number can be read off a board without a serial console, and it disappears
-    // entirely when no aircraft is being followed.
+    // number can be read off a board without a serial console. It is the bench's
+    // alone (docs/follow-line-and-tab.md): the [follow] serial line has the same numbers.
+#ifdef FOLLOW_BENCH
     DrawFollowHud(backbuffer);
+#endif
 }
 
 void AircraftManager::DrawList(BandCanvas& backbuffer)
@@ -8017,7 +8019,8 @@ void AircraftManager::DrawFollowTrack(BandCanvas& backbuffer)
 
 // The on-screen half of the measurement, so the number can be read off the bench
 // without a serial console attached. Serial carries the same figures in the
-// [health] line; this exists because the person measuring is looking at a board.
+// [follow] line; this exists because the person measuring is looking at a board.
+#ifdef FOLLOW_BENCH
 void AircraftManager::DrawFollowHud(BandCanvas& backbuffer) const
 {
     if (followTarget.isEmpty())
@@ -8049,6 +8052,7 @@ void AircraftManager::DrawFollowHud(BandCanvas& backbuffer) const
     backbuffer.setTextColor(lgfx::color888(0, 150, 200));
     backbuffer.drawString(buf, SCREEN_SIZE_DIV_2 - w / 2, SCREEN_SIZE - 12);
 }
+#endif
 
 // ===========================================================================
 // THE LOCAL FACE (§10) -- the flight-school regime, which ships first (§1.1)

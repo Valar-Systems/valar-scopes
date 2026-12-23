@@ -2308,6 +2308,32 @@ fi
 )
 note_block $? "the board's own share of a slower pace"
 
+# Two texts an owner should not see (docs/follow-line-and-tab.md): the bench's timing line on the radar, and a tab that does
+# not exist. And a Save that says nothing when the box at fault is on another tab (docs/save-other-tab.md, row T3; the browser
+# half, save_other_tab.mjs, needs Chrome or Edge and is run by hand). The rows (check_follow_line_and_tab.py) and their plants
+# (test/host/sabotage_follow_line_and_tab.py).
+echo
+echo "== Two texts an owner should not see, and a Save that says nothing =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the check and its sabotages cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/check_follow_line_and_tab.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" -I "$ROOT/test/host/sabotage_follow_line_and_tab.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "two texts an owner should not see"
+
 # WD5o, the dot marker's black outline (docs/wx-device.md, WD5 addendum 3): the construction is read from
 # src/AircraftManager.cpp and rasterised with LovyanGFX's fillCircle, ported. The bench cannot grade it, since
 # markers are triangles by default. Its sabotages: test/host/sabotage_wx_outline.py, run below.

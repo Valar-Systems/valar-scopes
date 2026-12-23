@@ -1539,6 +1539,18 @@ R"(
             for (const b of navs) {
                 b.addEventListener('click', function () { showSection(b.dataset.go); });
             }
+            // Save covers every tab, and the browser cannot point at a box that is not showing:
+            // it would send nothing and say nothing. Show the first refused box; the browser
+            // then says what is wrong with it.
+            let refused = false;
+            document.getElementById('cfg').addEventListener('invalid', function (e) {
+                if (refused) return;
+                refused = true;
+                setTimeout(function () { refused = false; }, 0);
+                const sec = e.target.closest('.sec');
+                if (sec && !sec.classList.contains('on')) showSection(sec.dataset.sec.split(' ')[0]);
+                for (let d = e.target.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+            }, true);   // capture: this event does not bubble
             // PRESETS for the label fields. The asymmetry is the whole design:
             //
             //   refresh()  READS the boxes and lights whichever chip matches
@@ -3008,7 +3020,7 @@ void ConfigurationWebServer::Initialise() {
             }
             if (!on) {
                 lbStanding = F("<b>Your collection is private.</b><br><span class='hint'>Turn on the "
-                               "spotting leaderboard under Location &amp; Radar to compare claim counts "
+                               "spotting leaderboard below to compare claim counts "
                                "with other spotters. Only a display name and your counts are shared.</span>");
             } else if (nf < 3 || f[0].toInt() <= 0) {
                 lbStanding = "<b>Opted in" + (lbName.isEmpty() ? String() : " as " + lbName) + ".</b><br>"
