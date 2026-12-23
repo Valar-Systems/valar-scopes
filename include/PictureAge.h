@@ -54,6 +54,22 @@ constexpr long FUTURE_SLACK_S = 30;
 // The "the clock is set" test the merge and CloudFeed::ParseBlips already use.
 inline bool ClockSynced(long nowEpoch) { return nowEpoch > 1600000000L; }
 
+// WHAT TIME IT IS, for judging a picture's age (H74). A picture's t is the server's time, so its age is measured against
+// the server's time too: servedEpoch is the Date header of the reply that brought it (HttpDate.h, 0 = none or
+// unreadable), carried forward by the milliseconds since. The board's own clock decides only when there is no such time.
+//
+// THE CASE IT CLOSES. The board's clock comes from whatever answers its time request, and a router that answers with a
+// wrong one is believed. Two minutes fast, and every healthy picture measured as over the merge limit: every one was
+// refused, and after a restart the radar stayed empty with no STALE line. Fifty-one seconds fast silenced "Look up!",
+// and at any error the aircraft were flown on by it (CloudFeed::ParseBlips): 16 nm at 450 kt and 130 s.
+//
+// Per reply, never a stored offset, so nothing here can go stale. Every "now" that meets a picture's t comes from here;
+// check_picture_age_wired.py holds that (W8, W9).
+inline long NowFor(long servedEpoch, uint32_t msSinceReply, long deviceNow)
+{
+    return ClockSynced(servedEpoch) ? servedEpoch + (long)(msSinceReply / 1000UL) : deviceNow;
+}
+
 // How old the picture already was when it arrived, in ms: the merge's dataLagAtMergeMs. 0 when it cannot be known
 // (no clock, no t) or t is not in the past -- as before. SATURATES rather than wrapping: the old
 // (unsigned long)(now - t) * 1000UL wraps on a 32-bit long past 49.7 days, and a wrapped age can read as fresh, the
