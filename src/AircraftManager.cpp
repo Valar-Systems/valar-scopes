@@ -4,6 +4,7 @@
 #include "DrawHelpers.h"       // DrawRadarSweepBeam: today's beam over the weather sweep (WD6)
 #include "BrightnessCarry.h"
 #include "NightOverride.h"
+#include "DimNight.h"          // is it night, for the panel: never without a saved location
 #include "BrightnessLog.h"
 #include "LocalOffset.h"
 #include "FollowLabel.h"
@@ -6182,7 +6183,8 @@ void AircraftManager::UpdateBrightness()
     // below is untouched production logic, so a board with auto-dim off still
     // does not dim and the bench run is invalid for the same reason a real
     // night would be. See include/NightOverride.h.
-    const bool night = nightoverride::Resolve(synced && isNightNow(lat, lon, utc));
+    const bool night = nightoverride::Resolve(
+        dimnight::IsNight(synced, hasLocation, [&] { return isNightNow(lat, lon, utc); }));
     nightNow = night; // cached for NightClockActive (same 20 s cadence)
     if (autoDim && night) {
         target = configuredBrightness / 5; // ~20% of day level at night
@@ -12026,7 +12028,8 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
     g.enabled = autoCardEnabled;
     g.clockSynced = utc > 1600000000;   // the same "NTP has set the clock" test the dimming uses
     // The dimming's own night: solar night at the radar centre, the bench override applied the same way.
-    g.night = nightoverride::Resolve(g.clockSynced && isNightNow(lat, lon, utc));
+    g.night = nightoverride::Resolve(
+        dimnight::IsNight(g.clockSynced, hasLocation, [&] { return isNightNow(lat, lon, utc); }));
     g.cardOpen = inDetail;
     g.menuOpen = resetMenu != ResetMenu::Closed;
     g.followOnScreen = screen == Screen::Follow;
