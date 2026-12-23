@@ -31,7 +31,7 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 80
+CHECKS = 82
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
@@ -41,13 +41,13 @@ JOINED = "    if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);\n    S
 # Every row that begins with a Save shows JOINING... at that step.
 AFTER_A_SAVE = {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F11b",
                 "F14", "F15", "F15b", "F18", "F19", "F20b", "F21", "F23", "F24", "F25", "F26", "F31",
-                "F34", "F35", "F36", "F37", "F32", "F40", "F42"}
+                "F34", "F35", "F36", "F37", "F32", "F40", "F42", "F47"}
 
 # (label, file, old, new, the F rows that must go red)
 PLANTS = [
     ("V1 one rejection is enough", RULE, "if (rejections >= 2 &&", "if (rejections >= 1 &&", {"F4", "F5", "F8", "F9", "F11", "F14", "F18", "F20b", "F21", "F23", "F25", "F26", "F31", "F40"}),
     ("V2 a 2 is a rejection again", RULE, "        case R_AUTH_FAIL:\n", "        case R_AUTH_FAIL:\n        case R_AUTH_EXPIRE:\n", {"F1", "F6", "F8", "F13", "F15", "F23", "F34"}),
-    ("V4 there is no time limit", RULE, LIMIT, LIMIT.replace("saved &&", "false &&"), {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37", "F33"}),
+    ("V4 there is no time limit", RULE, LIMIT, LIMIT.replace("saved &&", "false &&"), {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37", "F33", "F47"}),
     ("V5 the limit is 1 s shorter", RULE, " + 10000;", " + 9000;", {"F10", "F34", "F35", "F36"}),
     ("V6 a Save does not start again", RULE, "        *this = SaveAttempt();\n        saved = true;\n", "        saved = true;\n", {"F11", "F11b"}),
     ("V7 a missed network outranks everything but a rejection", RULE, "        if (weak) return R_HANDSHAKE_TIMEOUT;\n" + MISSED,
@@ -68,6 +68,9 @@ PLANTS = [
     ("V33 the watcher does not ask", GLUE, "if (phoneMayCover) {", "if (true) {", {"F45"}),
     ("V34 a phone that was not drawn is not counted as seen", GLUE, "                    shownConnected = true;   // also when not drawn: a phone that is still here must not cover the verdict\n                    if (phoneMayCover) {\n",
      "                    if (phoneMayCover) {\n                        shownConnected = true;\n", {"F45"}),
+    ("V35 the watcher does not store the verdict it draws", GLUE, "                    if (s.failedSinceSave) PersistJoinFailure(v.reason);\n", "", {"F43"}),
+    ("V36 the watcher gives no clock", GLUE, "VerdictNow(millis(), saveSeen)", "VerdictNow(0, saveSeen)", {"F46"}),
+    ("V37 our own disconnect counts as a router's answer", RULE, "reason != R_ASSOC_LEAVE && reason != R_STA_LEAVING) other", "reason != R_STA_LEAVING) other", {"F47"}),
     ("V31 the watcher stores whatever it draws", GLUE, "if (s.failedSinceSave) PersistJoinFailure(v.reason);", "PersistJoinFailure(v.reason);", {"F43"}),
     ("V16 rejections must come in a row", RULE, "        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n",
      "        if (reason != R_ASSOC_LEAVE && reason != R_STA_LEAVING) rejections = 0;\n        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n", {"F18", "F23"}),
@@ -75,7 +78,7 @@ PLANTS = [
     ("V18 the Save does not ask whether the station is on", GLUE, "stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0;", "stationOn = false;", {"F27"}),
     ("V3 a second Save keeps the first one's clock", RULE, "        *this = SaveAttempt();\n        saved = true;\n        counting = stationOn;\n        savedMs = nowMs;\n",
      "        const uint32_t first = saved ? savedMs : nowMs;\n        *this = SaveAttempt();\n        saved = true;\n        counting = stationOn;\n        savedMs = first;\n", {"F11b", "F36"}),
-    ("V13 the limit's own count of tries is six", RULE, "TRIES = 5;", "TRIES = 6;", {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37"}),
+    ("V13 the limit's own count of tries is six", RULE, "TRIES = 5;", "TRIES = 6;", {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37", "F47"}),
     ("V19 STA_STOP speaks to the attempt again", APP, "        Serial.println(\"[WiFi] STA stopped\");\n",
      "        savewatch::With([](joinfail::SaveAttempt& a) { a.GotAddress(); });\n        Serial.println(\"[WiFi] STA stopped\");\n", {"F28"}),
     ("V23 WiFiManager makes six tries", GLUE, "setConnectRetries(joinfail::TRIES)", "setConnectRetries(6)", {"F38"}),
