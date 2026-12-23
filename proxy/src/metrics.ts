@@ -99,6 +99,7 @@ export const KNOWN_ROUTES = new Set([
   "/",
   // Edition-namespaced (current)
   "/api/v1/blipscope/blips",
+  "/api/v1/blipscope/squawkcount", // staging only, never merged
   "/api/v1/blipscope/config",
   "/api/v1/blipscope/airports",
   // The map under the planes (docs/basemap-route.md): unlisted from #486 (2026-10-29) to docs/route-labels.md, so every
@@ -136,6 +137,7 @@ export const KNOWN_ROUTES = new Set([
   "/enroll",
   // DEPRECATED aliases + redirects (retire when these read zero -- see above)
   "/v1/blips",
+  "/v1/squawkcount", // staging only, never merged
   "/v1/config",
   "/v1/airports",
   "/v1/basemap",
