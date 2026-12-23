@@ -23,10 +23,10 @@ inline void With(Fn fn)
     portEXIT_CRITICAL(&Mux());
 }
 
-inline joinfail::Verdict VerdictNow(uint32_t nowMs, bool& saveSeen)
+inline joinfail::Verdict VerdictNow(uint32_t nowMs, bool stationOn, bool& saveSeen)
 {
     joinfail::Verdict v = { joinfail::Why::None, 0 };
-    With([&](joinfail::SaveAttempt& a) { v = a.Now(nowMs); saveSeen = a.SaveSeen(); });
+    With([&](joinfail::SaveAttempt& a) { if (!stationOn) a.StationOff(); v = a.Now(nowMs); saveSeen = a.SaveSeen(); });
     return v;
 }
 

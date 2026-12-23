@@ -436,7 +436,7 @@ namespace WiFiManagerHelpers
             // or by a Wi-Fi or factory reset (factoryreset::Perform).
             {
                 bool saveSeen = false;
-                const joinfail::Verdict v = savewatch::VerdictNow(millis(), saveSeen);
+                const joinfail::Verdict v = savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen);
                 const setuptitle::Shown s = setuptitle::Current(w.saved, w.persistedReason, saveSeen, v);
                 if (strcmp(s.title, w.title) != 0) {
                     w.title = s.title;
@@ -444,7 +444,7 @@ namespace WiFiManagerHelpers
                     if (s.failedSinceSave) PersistJoinFailure(v.reason);
                     DrawSetupQrScreen(*w.tft, *w.fb, w.fg, w.title, WiFiManagerName().c_str());
                     static const char* const WHY[] = { "a new Save, still trying", "the key was rejected twice",
-                                                       "the time limit" };
+                                                       "the time limit", "the tries are over" };
                     Serial.printf("[setup] t=%lu screen -> QR titled \"%s\" (%s; reason %u)\n", (unsigned long)millis(),
                                   w.title, WHY[(int)v.why], (unsigned)v.reason);
                 }

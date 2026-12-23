@@ -145,7 +145,7 @@ constexpr uint32_t TRY_SECONDS = 15;
 /// Worked out for the ESP32-S3; the tries have never been timed on a P4, whose radio is a separate chip.
 constexpr uint32_t LIMIT_MS = 2000 + TRIES * (TRY_SECONDS * 1000 + 2100) + 10000;
 
-enum class Why : uint8_t { None, RejectedTwice, TimeLimit };
+enum class Why : uint8_t { None, RejectedTwice, TimeLimit, TriesOver };
 
 struct Verdict {
     Why why;         ///< None: nothing to say yet
@@ -206,6 +206,14 @@ public:
         if (saved && !over && !verdict.given() && (int32_t)(nowMs - savedMs) >= (int32_t)LIMIT_MS)   // signed: the clock may be read just before the Save
             verdict = Verdict{ Why::TimeLimit, Strongest() };
         return verdict;
+    }
+    /// The screen's poll found the station switched off. During an attempt only WiFiManager does that, when all its tries are
+    /// over (WiFiManager.cpp:937), so a rejection already seen is the last word: no second one can come. WPA3 needs this: the
+    /// library's free retry is once per boot (STA.cpp:117), so a second wrong password brings ONE rejection and then nothing.
+    /// ASKED, not taken from STA_STOP: that event did not come after every failed join.
+    void StationOff()
+    {
+        if (rejections != 0 && !verdict.given()) verdict = Verdict{ Why::TriesOver, rejection };
     }
     bool SaveSeen() const { return saved; }
 

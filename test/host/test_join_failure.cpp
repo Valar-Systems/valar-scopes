@@ -214,10 +214,27 @@ int main(int argc, char** argv)
     savewatch::With([](SaveAttempt& a) { a.Started(); });
     savewatch::With([](SaveAttempt& a) { a.Failed(R_NO_AP_FOUND); });
     bool seen = false;
-    const Verdict before = savewatch::VerdictNow(LIMIT_MS - 1, seen);
-    const Verdict after = savewatch::VerdictNow(LIMIT_MS, seen);
+    const Verdict before = savewatch::VerdictNow(LIMIT_MS - 1, true, seen);
+    const Verdict after = savewatch::VerdictNow(LIMIT_MS, true, seen);
     wired("F33", seen && !before.given() && after.why == Why::TimeLimit && after.reason == R_NO_AP_FOUND && entered == 5 && left == 5,
           "the Save, the radio's events and the screen share one attempt, and every lock is let go");
+
+    // THE TRIES ARE OVER: the station was switched off under an attempt that has a rejection (a second wrong password on WPA3).
+    SaveAttempt one, none202, joined;
+    one.Save(false, 0); one.Started(); one.Failed(202);
+    const Verdict waiting = one.Now(4000);
+    one.StationOff();
+    const Verdict over = one.Now(4001);
+    one.Save(false, 9000);
+    one.StationOff();
+    wired("F51", !waiting.given() && over.why == Why::TriesOver && over.reason == 202 && !one.Now(9001).given(),
+          "one rejection and the station off: the message at once; a new Save starts clean");
+    none202.Save(false, 0); none202.StationOff(); none202.Started(); none202.Failed(R_NO_AP_FOUND); none202.StationOff();
+    joined.Save(false, 0); joined.Started(); joined.Failed(202); joined.GotAddress(); joined.StationOff();
+    wired("F52", !none202.Now(LIMIT_MS - 1).given() && none202.Now(LIMIT_MS).reason == R_NO_AP_FOUND && !joined.Now(LIMIT_MS).given(),
+          "with no rejection the clock still decides, and after a join nothing does");
+    savewatch::With([](SaveAttempt& a) { a.Save(false, 0); a.Started(); a.Failed(202); });
+    const bool early = savewatch::VerdictNow(4000, true, seen).given(), late = savewatch::VerdictNow(4001, false, seen).why == Why::TriesOver;
 
     // ---- the wiring, from the firmware's own source ------------------------------------------------------------------
     const std::string wmh = code(root + "/include/WiFiManagerHelpers.h"), app = code(root + "/src/main.cpp");
@@ -246,6 +263,9 @@ int main(int argc, char** argv)
                      count(wmh + app, "setConnectRetries(") == 1 && count(wmh + app, "setConnectTimeout(") == 1 &&
                      count(wmh + app, "setSaveConnectTimeout(") == 0 && count(wmh + app, "setCleanConnect(") == 0 && count(wmh + app, "_aggresiveReconn") == 0,
           "WiFiManager's tries and their length are the two numbers the limit is computed from");
+    wired("F53", !early && late && count(wmh, "savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)") == 1 &&
+                     count(wmh, "\"the time limit\", \"the tries are over\" };") == 1,
+          "the watcher asks whether the station is on every time, and says which of the three it was");
     wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
           "WiFiManager's asynchronous scans stay off: 'the station is on, so nothing old is waiting' rests on it");
 
