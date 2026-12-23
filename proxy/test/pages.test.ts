@@ -71,7 +71,16 @@ describe("the support page names the Verify step", () => {
     const help = between("The radar looks empty, or the aircraft", "I need to move it to a different Wi-Fi network");
     expect(help.indexOf("Verify this device")).toBeGreaterThan(-1);
     expect(help.indexOf("Verify this device")).toBeLessThan(help.indexOf("Check your location"));
-    expect(help).toMatch(/If your Blipscope is verified[^.]*you are seeing everything there is/);
+    expect(help).toMatch(/If your Blipscope is verified[^.]*most likely nothing is flying near you/);
+    // v20 shows no banner until the first picture since power-on, so "no banner" proves nothing.
+    expect(help).not.toContain("you are seeing everything there is");
+    expect(help).toContain("until its first answer arrives, the screen shows no warning");
+  });
+
+  it("only for a board that asks for it: one that left us with a key shows no button", () => {
+    expect(text).not.toContain("It needs three things from you");
+    expect(between("Your Blipscope is already running", "First boot")).toContain("shows Verify this device");
+    expect(between("Blipscope Cloud — on by default", "How the cloud service works")).toContain("shows Verify this device");
   });
 
   it("in the part on Blipscope Cloud, which used to promise nothing to set up", () => {

@@ -720,9 +720,9 @@ export const supportHtml = `<!DOCTYPE html>
   <section class="blk">
     <h2 id="setup">Setting it up</h2>
     <p>Your Blipscope is already running; a DIY Kit is too, once it's
-       <a href="#kit">assembled</a>. It needs three things from you: your Wi-Fi,
-       where you are, and one press of <b>Verify this device</b>. Your Wi-Fi must be
-       2.4 GHz; it cannot see a network that is 5 GHz only.</p>
+       <a href="#kit">assembled</a>. It needs your Wi-Fi and where you are.
+       If its config page shows <b>Verify this device</b>, press that once too. Your
+       Wi-Fi must be 2.4 GHz; it cannot see a network that is 5 GHz only.</p>
 
     <h3>First boot</h3>
     <ol>
@@ -860,9 +860,10 @@ export const supportHtml = `<!DOCTYPE html>
          to colour and the sweep restarts. If it stays red, the device has lost
          its internet connection; power-cycle it, and check your network is up.</p>
       <p>And sometimes the sky really is empty. If your Blipscope is verified, the
-         location is right, and the sweep runs with no banner, you are seeing
-         everything there is — which at night, or away from the
-         airways, can genuinely be nothing.</p>
+         location is right, and the sweep runs with no banner, most likely nothing is
+         flying near you, which at night, or away from the airways, is normal.</p>
+      <p>If you use your own receiver, check its address on the config page as well:
+         until its first answer arrives, the screen shows no warning.</p>
     </div>
 
     <div class="fix">
@@ -923,7 +924,7 @@ export const supportHtml = `<!DOCTYPE html>
     <h3>Blipscope Cloud — on by default</h3>
     <p>Your device ships pointed at <b>Blipscope Cloud</b>, and for almost everyone
        that is the whole story. There is no account to make and no key to paste.
-       You press <b>Verify this device</b> once.
+       If the config page shows <b>Verify this device</b>, press it once.
        Three years of cloud service are included. The three years start the day you
        first set Blipscope up, and after that the cloud service continues with an
        optional subscription. Every Blipscope on our list of earlier devices, frozen
