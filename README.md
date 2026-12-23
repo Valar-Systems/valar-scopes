@@ -240,10 +240,9 @@ If the hotspot doesn't appear straight away, give it a moment. If it still hasn'
 
 ### Moving it, or a router that comes back slowly
 
-Your scope remembers your Wi-Fi. If it boots and your network isn't there yet —
-after a power cut, a router reboot, or because you've carried it to another room
-or another house — it does **not** forget your details and it does **not** need
-setting up again.
+Your scope remembers your Wi-Fi. If it boots and your network isn't there yet,
+after a power cut or a router reboot, it does **not** forget your details and it
+does **not** need setting up again.
 
 It falls back to showing its setup hotspot, but it keeps retrying your saved
 network in the background, roughly every five minutes. As soon as your network
@@ -251,8 +250,16 @@ is back it joins on its own, with nothing for you to do.
 
 **So if you plug it in somewhere and it shows the setup screen, give it up to
 five minutes before doing anything.** Most of the time it sorts itself out.
-Only go through setup again if you're genuinely moving it to a *different*
-network with a different name or password.
+
+**Do you have a new router, did you replace or remove one unit of a mesh system,
+or have you taken your scope to another house?** Then don't wait, even if the
+network name and password are the same. Unplug your scope and plug it back in. Within
+about two minutes its setup hotspot comes up: connect to it and enter your Wi-Fi
+again. If the hotspot goes away before you connect, wait about two minutes and it
+comes back.
+
+You also need to go through setup again if your Wi-Fi has a new name or a new
+password.
 
 ### Configuration
 

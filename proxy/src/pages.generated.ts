@@ -785,9 +785,19 @@ export const supportHtml = `<!DOCTYPE html>
 </p>
 <p>
   <strong>Give it up to five minutes before doing anything, or up to 20 if the
-  network was down for more than about ten minutes.</strong> You only
-  need to run setup again if you are moving it to a genuinely different network
-  — a new name or a new password.
+  network was down for more than about ten minutes.</strong>
+</p>
+<p>
+  <strong>Do you have a new router, did you replace or remove one unit of a mesh
+  system, or have you taken your Blipscope to another house?</strong> Then don’t
+  wait, even if the network name and password are the same. Unplug Blipscope and plug it back
+  in. Within about two minutes its setup hotspot comes up: connect to it and enter
+  your Wi-Fi again, as in First boot above. If the hotspot goes away before you
+  connect, wait about two minutes and it comes back.
+</p>
+<p>
+  You also need to run setup again if your Wi-Fi has a new name or a new
+  password.
 </p>
 
 <h2 id="problems">Troubleshooting</h2>
