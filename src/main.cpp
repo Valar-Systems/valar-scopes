@@ -25,6 +25,7 @@
 #include "HeapHealth.h"
 #include "WiFiManagerHelpers.h"
 #include "HostWifiCopyEsp.h"  // REG-WIFI-HOST: the P4 keeps its Wi-Fi across a restart
+#include "SavedWifi.h"  // H0: a new router with the same name and password
 #include "ApStaListWrap.h"    // REG-P4-STALIST: the P4's station count from events, not an RPC
 #include "ConfigurationWebServer.h"
 #include "HttpRequestManager.h"
@@ -782,7 +783,10 @@ void setup()
     // REG-P4-STALIST fix (a): autoConnect re-initialises the driver, which on a P4 wipes the seed; hand WiFiManager
     // the copy itself so its join does not depend on the radio keeping anything. Nothing on every other env.
     hostwifi::PreloadInto(wm);
+    // H0 (SavedWifi.h): the saved name and password without the last router's address, so that a new router is found.
+    savedwifi::HandOver(wm);
     connected = wm.autoConnect(WiFiManagerHelpers::WiFiManagerName().c_str());
+    savedwifi::TakeBack(wm);
     // The portal is over: stop the setup screen's watcher BEFORE anything else draws.
     WiFiManagerHelpers::StopSetupWatcher();
     Serial.printf("[WiFi] autoConnect() returned %s\n",
