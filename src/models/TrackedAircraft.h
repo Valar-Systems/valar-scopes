@@ -48,6 +48,9 @@ struct TrackedAircraft {
     // cooldown the manager re-picks the same aircraft every cycle (a tight retry
     // storm). This holds it off until millis() passes the deadline (0 = ready now).
     unsigned long metadataRetryAfter = 0;
+    // Two reports in a row before a code counts (EmergencyCode.h); every alert reads .on. Here, beside another 4-byte field,
+    // it costs its own 8 bytes; between the one-byte flags below it cost 12.
+    emergencycode::Watch emergency;
     // Cloud mode: an all-empty /v1/enrich response is either the proxy still
     // warming its caches (retry shortly) or a genuinely unknown aircraft (stop
     // asking). Bounded retries tell them apart; at the cap the empty answer is
@@ -62,7 +65,6 @@ struct TrackedAircraft {
     bool watchNotified = false;     // a flyover alert has been sent for this tracking session
     bool overheadNotified = false;  // a "look up" overhead alert has been sent this session
     bool milFlashFired = false;     // visual-alert flash burst fired for this military contact
-    emergencycode::Watch emergency;  // two answers in a row before a code counts (EmergencyCode.h); every alert reads .on
     bool emgFlashFired = false;     // visual-alert flash burst fired for this emergency squawk
                                     // -- taken only once the contact is VISIBLE (AlertEdge.h)
     bool emgToneFired = false;      // the emergency tone has sounded -- on first sight, visible

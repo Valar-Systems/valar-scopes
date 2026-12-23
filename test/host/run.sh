@@ -2365,11 +2365,11 @@ fi
 )
 note_block $? "the ghosts rule: picture age"
 
-# Emergency codes (include/EmergencyCode.h): an alert needs two answers in a row. The test holds the rule;
+# Emergency codes (include/EmergencyCode.h): an alert needs two reports in a row, at most 5 minutes apart. The test holds the rule;
 # check_emergency_wired.py proves every place that acts on an emergency asks it and nothing reads the code itself; the
 # sabotages (test/host/sabotage_emergency_code.py) break each part once and must see exactly the named cases go red.
 echo
-echo "== emergency codes: two answers in a row (EmergencyCode.h) =="
+echo "== emergency codes: two reports in a row (EmergencyCode.h) =="
 (
   fail=0
 if ! "$CXX" $FLAGS "$ROOT/test/host/test_emergency_code.cpp" -o "$OUT/test_emergency_code.exe" 2>"$OUT/build.log"; then
@@ -2385,7 +2385,7 @@ if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
 fi
 [ "$rc" -ne 0 ] && fail=1
 if [ -z "$PY" ]; then
-  echo "FAIL: no WORKING python found; the two-answer rule's wiring check and sabotages cannot run."
+  echo "FAIL: no WORKING python found; the two-report rule's wiring check and sabotages cannot run."
   fail=1
 else
   "$PY" "$ROOT/test/host/check_emergency_wired.py" "$ROOT"
@@ -2400,7 +2400,7 @@ else
 fi
   exit "$fail"
 )
-note_block $? "emergency codes: two answers in a row"
+note_block $? "emergency codes: two reports in a row"
 
 # The gold NEW (include/NewFlags.h): only the three nearest aircraft that qualify carry it. The test holds the rule;
 # check_new_flags_wired.py proves DrawRadar asks it, and that NEAR measures with the same distance; the sabotages

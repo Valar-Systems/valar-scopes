@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""The two-answer rule is WIRED (include/EmergencyCode.h). test_emergency_code.cpp proves the rule; this proves the
+"""The two-report rule is WIRED (include/EmergencyCode.h). test_emergency_code.cpp proves the rule; this proves the
 firmware asks it, and that nothing acts on an emergency any other way. Read from the source, comments removed.
 
-  W1  No firmware file compares a code with "7600" or "7700", or names isEmergencySquawk, except to WORD an alert that
-      is already on: the only code comparisons are the two descriptors ("7500", "7600"), each in its own function.
+  W1  No firmware file compares a code with "7500", "7600" or "7700", or names isEmergencySquawk; the marker's label and
+      the phone text take the kept kind and never the newest answer's code, which may be blank.
   W2  Exactly six places read emergency.on: the arrival chirp, the marker, the flash and tone, the aircraft of the day,
       the phone alert and the Home Assistant event.
-  W3  ConsumeFetchResult counts: Seen( for the new contact and for the known one, Missed( for an absent one before the
-      eviction decides, and newPicture is taken from the mark BEFORE the mark is moved.
-  W4  RunFetchTask gives each of the three sources its own mark, and the one-answer rule only to a token-less OpenSky.
+  W3  ConsumeFetchResult counts: Seen( for the new contact and for the known one, and newPicture is taken from the mark
+      BEFORE the mark is moved. UpdateVisualAlerts runs Expire( on every contact each frame, before its first skip and
+      before it reads emergency.on, so the 5 minutes also end an emergency while no answers arrive.
+  W4  RunFetchTask gives each of the three sources its own mark, the receiver's filter keeps the time that mark is made
+      from, and the one-answer rule goes only to a token-less OpenSky.
   W5  ParseBlips takes field 10 through WellFormed.
 
     python -I test/host/check_emergency_wired.py <repo root>     exit 0 wired; 1 a rule not wired; 2 the rig
@@ -52,11 +54,11 @@ def main():
         print("RIG: src/AircraftManager.cpp or src/CloudFeed.cpp is missing")
         return 2
     fn = {n: body(am, "AircraftManager::" + n) for n in
-          ("ConsumeFetchResult", "RunFetchTask", "DrawEmergencyAlert", "SendEmergencyNotification")}
+          ("ConsumeFetchResult", "RunFetchTask", "DrawEmergencyAlert", "SendEmergencyNotification", "UpdateVisualAlerts")}
     fn["ParseBlips"] = body(cf, "ParseBlips")
     # CONTROLS: each body was found and holds a word only it would hold, so nothing passes by reading nothing.
     for n, word in (("ConsumeFetchResult", "graceMs"), ("RunFetchTask", "ParseBlips"), ("DrawEmergencyAlert", "ringRadius"),
-                    ("SendEmergencyNotification", "QueueNtfyPost"), ("ParseBlips", "dataEpoch")):
+                    ("SendEmergencyNotification", "QueueNtfyPost"), ("ParseBlips", "dataEpoch"), ("UpdateVisualAlerts", "emgToneFired")):
         if fn[n] is None or word not in fn[n]:
             print(f"RIG: CONTROL blind: {n}'s body was not found, or holds no {word}")
             return 2
@@ -70,25 +72,29 @@ def main():
 
     code_cmp = [(f, m.group(0)) for f, s in files.items() if f != "include/EmergencyCode.h"
                 for m in re.finditer(r'isEmergencySquawk|[=!]=\s*"7[567]00"|"7[567]00"\s*[=!]=', s)]
-    words = sum(len(re.findall(r'==\s*"7[56]00"', fn[n])) for n in ("DrawEmergencyAlert", "SendEmergencyNotification"))
-    row("W1", len(code_cmp) == 4 and words == 4, f"code comparisons outside the rule: {len(code_cmp)}, all four of them descriptors: {words}")
+    kept = [("emergencycode::CodeText(kind)" in fn[n] and "kind = tracked.emergency.kind;" in fn[n] and "state.squawk" not in fn[n])
+            for n in ("DrawEmergencyAlert", "SendEmergencyNotification")]
+    row("W1", not code_cmp and all(kept), f"code comparisons outside the rule: {len(code_cmp)}, want 0; label and phone text from the kept kind: {kept}")
     reads = sum(len(re.findall(r"emergency\.on\b(?!\s*=[^=])", s)) for s in files.values())
     row("W2", reads == 6, f"places that read emergency.on: {reads}, want 6")
 
     c = fn["ConsumeFetchResult"]
     i_new, i_move = c.find("emergencycode::NewPicture(res->pictureMark, emergencyMark)"), c.find("emergencyMark = res->pictureMark;")
     i_seen = [m.start() for m in re.finditer(r"emergencycode::Seen\(", c)]
-    i_miss, i_drop = c.find("if (!present) emergencycode::Missed("), c.find("stalelook::DropAbsent(")
-    row("W3", 0 <= i_new < i_move and len(i_seen) == 2 and i_move < i_seen[0] and 0 <= i_miss < i_drop,
-        "newPicture, then the mark, then Seen twice; Missed before the eviction")
+    u = fn["UpdateVisualAlerts"]
+    loop = u.find("for (auto& [icao, t] : trackedAircraft)")
+    i_exp, i_skip, i_on = u.find("emergencycode::Expire(t.emergency, now);", loop), u.find("continue;", loop), u.find("t.emergency.on", loop)
+    row("W3", 0 <= i_new < i_move and len(i_seen) == 2 and i_move < i_seen[0] and 0 <= loop < i_exp < i_skip < i_on,
+        "newPicture, then the mark, then Seen twice; the 5 minutes run each frame, before any contact is skipped")
 
     t = fn["RunFetchTask"]
     marks = [bool(re.search(p, t)) for p in (r"pictureMark = \(uint32_t\)res->dataEpoch;", r'pictureMark = [^;]*doc\["now"\]',
                                              r'pictureMark = doc\["time"\]')]
     anon = re.findall(r"([^\n]*)ANSWERS_NEEDED_OPENSKY_ANON", t)
     after_time = t.find('doc["time"]') >= 0 and t.find("ANSWERS_NEEDED_OPENSKY_ANON") > t.find('doc["time"]')
-    row("W4", all(marks) and len(anon) == 1 and "if (req->token.isEmpty())" in anon[0] and after_time,
-        f"marks from cloud, receiver, OpenSky: {marks}; the one-answer rule set {len(anon)} time(s)")
+    kept = 'filter["now"] = true;' in t   # the receiver's answer is filtered: a field not named there never reaches the mark
+    row("W4", all(marks) and kept and len(anon) == 1 and "if (req->token.isEmpty())" in anon[0] and after_time,
+        f"marks from cloud, receiver, OpenSky: {marks}; the receiver's time kept by its filter: {kept}; the one-answer rule set {len(anon)} time(s)")
     p = fn["ParseBlips"]
     row("W5", bool(re.search(r"row\[10\]", p)) and "emergencycode::WellFormed(" in p and len(re.findall(r"a\.squawk\s*=", p)) == 1,
         "field 10 through WellFormed")

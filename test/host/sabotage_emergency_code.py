@@ -1,4 +1,4 @@
-"""The two-answer rule's sabotages (include/EmergencyCode.h). Each plants ONE break into a copy of the header,
+"""The two-report rule's sabotages (include/EmergencyCode.h). Each plants ONE break into a copy of the header,
 src/AircraftManager.cpp or src/CloudFeed.cpp and requires the named check to turn red in exactly the cases named, no
 fewer and no more. The tree itself is never touched.
 
@@ -29,48 +29,64 @@ SOURCE = os.path.join("src", "AircraftManager.cpp")
 FEED = os.path.join("src", "CloudFeed.cpp")
 NEEDED = "constexpr uint8_t ANSWERS_NEEDED = 2;"
 ANON = "constexpr uint8_t ANSWERS_NEEDED_OPENSKY_ANON = 1;"
+HOLD = "constexpr uint32_t HOLD_MS = 5UL * 60UL * 1000UL;"
 NEW = "{ return mark == 0 || mark != lastMark; }"
-RESET = "        w = Watch();\n        return;"
-COUNT = "    if (newPicture && w.answers < 255) w.answers++;"
-MISS = "    if (newPicture && !w.on) w.answers = 0;"
-MIDDLE = "c[1] >= '5' && c[1] <= '7'"
+PASSED = "if (w.answers && now - w.at > HOLD_MS) w = Watch();"
+FIRST = "    Expire(w, now);\n    const Kind k"
+NORMAL = "        if (WellFormed(code)) w = Watch();   // a normal code ends it at once; a blank says nothing\n"
+OLD = "    if (!newPicture) return;\n"
+KEEP = "    w.kind = k;\n"
+COUNT = "    if (w.answers < 31) w.answers++;"
+LOWER = "c[1] < '5'"
 LENGTH = "    return c[4] == '\\0';"
 PHONE = "if (alertEmergency && !tracked.emgNotified && tracked.emergency.on) {"
+LABEL = "backbuffer.drawString(String(emergencycode::CodeText(kind)) + \" \" + descriptor"
 TAKE = "        const bool newPicture = emergencycode::NewPicture(res->pictureMark, emergencyMark);\n"
 MOVE = "        emergencyMark = res->pictureMark;\n"
-ABSENT = "            if (!present) emergencycode::Missed(it->second.emergency, newPicture);\n"
+FRAME = "        emergencycode::Expire(t.emergency, now);   // before anything this frame reads it, answers arriving or not\n"
+SKIP = "        if (t.state.onGround) continue;\n\n        // squawks can turn emergency mid-track"
+FILTER = "            filter[\"now\"] = true;\n"
 LOCAL = "            res->pictureMark = (uint32_t)(uint64_t)(doc[\"now\"].as<double>() * 10.0);\n"
 TOKENLESS = "            if (req->token.isEmpty()) res->emergencyNeeds"
 FIELD = "        a.squawk = emergencycode::WellFormed(code) ? code : \"\";"
 
 # (label, file, [(old, new)], the cases that must go red: test ids for the header, W ids for the sources)
 PLANTS = [
-    ("S1 one answer is enough", HEADER, [(NEEDED, "constexpr uint8_t ANSWERS_NEEDED = 1;")],
-     {"A1", "A4", "A5", "A6", "P1", "E4"}),
-    ("S2 the same picture counts again", HEADER, [(NEW, "{ (void)mark; (void)lastMark; return true; }")], {"P1"}),
-    ("S3 a normal code does not end the row", HEADER, [(RESET, "        return;")], {"A4", "A5", "E2", "E3", "E4"}),
-    ("S4 a missed report does not break the row", HEADER, [(MISS, "    (void)w; (void)newPicture;")], {"A6"}),
-    ("S5 a missed report ends an emergency", HEADER, [(MISS, "    if (newPicture) w = Watch();")], {"E1"}),
-    ("S6 any 7x00 is an emergency", HEADER, [(MIDDLE, "c[1] >= '0' && c[1] <= '7'")], {"C2"}),
+    ("S1 one report is enough", HEADER, [(NEEDED, "constexpr uint8_t ANSWERS_NEEDED = 1;")],
+     {"A1", "A4", "A5", "A6", "P1", "E4", "T2", "T7"}),
+    ("S2 the same picture counts again", HEADER, [(NEW, "{ (void)mark; (void)lastMark; return true; }")], {"P1", "T6"}),
+    ("S3 a normal code does not end the row", HEADER, [(NORMAL, "")], {"A4", "E2", "E4"}),
+    ("S4 a blank ends it like a normal code", HEADER, [("if (WellFormed(code)) w = Watch();", "w = Watch();")], {"A5", "E3"}),
+    ("S5 a blank keeps it up", HEADER, [(NORMAL, NORMAL + "        w.at = now;\n")], {"T5"}),
+    ("S6 any 7x00 is an emergency", HEADER, [(LOWER, "c[1] < '0'")], {"C2"}),
     ("S7 a longer value passes", HEADER, [(LENGTH, "    return true;")], {"C3", "C5"}),
     ("S8 OpenSky without an account needs two", HEADER, [(ANON, "constexpr uint8_t ANSWERS_NEEDED_OPENSKY_ANON = 2;")], {"O1"}),
-    ("S9 the count wraps", HEADER, [(COUNT, "    if (newPicture) w.answers++;")], {"L1"}),
-    ("S10 the phone alert reads the code itself", SOURCE,
-     [(PHONE, "if (alertEmergency && !tracked.emgNotified && isEmergencySquawk(tracked.state.squawk)) {")], {"W1", "W2"}),
-    ("S11 the mark moves before it is compared", SOURCE, [(TAKE + MOVE, MOVE + TAKE)], {"W3"}),
-    ("S12 an absent aircraft is not told", SOURCE, [(ABSENT, "")], {"W3"}),
-    ("S13 the receiver gives no mark", SOURCE, [(LOCAL, "")], {"W4"}),
-    ("S14 every OpenSky board needs one answer", SOURCE, [(TOKENLESS, "            res->emergencyNeeds")], {"W4"}),
-    ("S15 the parser takes any text", FEED, [(FIELD, "        a.squawk = code ? code : \"\";")], {"W5"}),
+    ("S9 the count wraps", HEADER, [(COUNT, "    w.answers++;")], {"L1"}),
+    ("S10 the hold is 4 minutes", HEADER, [(HOLD, HOLD.replace("5UL", "4UL"))], {"T1", "T3", "T8"}),
+    ("S11 the hold is 6 minutes", HEADER, [(HOLD, HOLD.replace("5UL", "6UL"))], {"T2", "T4", "T5", "T6", "T7", "T8"}),
+    ("S12 the clock's wrap is not handled", HEADER, [(PASSED, "if (w.answers && now > w.at + HOLD_MS) w = Watch();")], {"T8"}),
+    ("S13 a late second report still counts", HEADER, [(FIRST, "    const Kind k")], {"T2"}),
+    ("S14 the kind is not kept", HEADER, [(KEEP, "")], {"E3", "L1"}),
+    ("S15 an old picture keeps it up", HEADER, [(OLD, "    if (!newPicture) { w.at = now; return; }\n")], {"T6"}),
+    ("S16 the phone alert reads the code itself", SOURCE,
+     [(PHONE, "if (alertEmergency && !tracked.emgNotified && tracked.state.squawk == \"7700\") {")], {"W1", "W2"}),
+    ("S17 the label takes the newest answer's code", SOURCE, [(LABEL, "backbuffer.drawString(tracked.state.squawk + \" \" + descriptor")], {"W1"}),
+    ("S18 the mark moves before it is compared", SOURCE, [(TAKE + MOVE, MOVE + TAKE)], {"W3"}),
+    ("S19 the 5 minutes run only when an answer comes", SOURCE, [(FRAME, "")], {"W3"}),
+    ("S20 ...or not for a contact on the ground", SOURCE, [(FRAME + SKIP, SKIP.replace("\n\n", "\n" + FRAME + "\n"))], {"W3"}),
+    ("S21 the receiver gives no mark", SOURCE, [(LOCAL, "")], {"W4"}),
+    ("S22 the receiver's filter drops the time", SOURCE, [(FILTER, "")], {"W4"}),
+    ("S23 every OpenSky board needs one report", SOURCE, [(TOKENLESS, "            res->emergencyNeeds")], {"W4"}),
+    ("S24 the parser takes any text", FEED, [(FIELD, "        a.squawk = code ? code : \"\";")], {"W5"}),
 ]
 
 TEST = os.path.join("test", "host", "test_emergency_code.cpp")
 WIRED = os.path.join("test", "host", "check_emergency_wired.py")
-TEST_COUNT = 22
+TEST_COUNT = 30
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([CAPEOL]\d+)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([CAPETOL]\d+)\s", output, re.M)}
 
 
 def wired_red(output):

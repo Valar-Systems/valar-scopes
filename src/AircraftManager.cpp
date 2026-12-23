@@ -554,7 +554,7 @@ struct FetchResult {
     bool authFailed = false;         // OpenSky said 401/403: the token needs a refetch
     std::vector<Aircraft> aircraft;  // parsed state vectors (empty unless ok)
     uint32_t pictureMark = 0;        // changes with the picture's own time (EmergencyCode.h); 0 = the source gave none
-    uint8_t emergencyNeeds = emergencycode::ANSWERS_NEEDED; // answers in a row before a code is an emergency
+    uint8_t emergencyNeeds = emergencycode::ANSWERS_NEEDED; // reports in a row before a code is an emergency
 #ifdef FEATURE_CLOUD_FEED
     bool cloudAuthRejected = false;  // the PROXY said 401/403: this board's key is refused
     long dataEpoch = 0;              // cloud blips snapshot time t (0 = not cloud)
@@ -3341,9 +3341,10 @@ void AircraftManager::RunFetchTask()
         if (req->local) {
             // Pull only the fields ParseLocalAircraft reads, so a large aircraft.json (many
             // aircraft, ~20 fields each) never fully materializes in the parsed document. The
-            // [0] template applies to every element of the "aircraft" array; the top-level
-            // "now" and everything else is dropped.
+            // [0] template applies to every element of the "aircraft" array; at the top level only
+            // "now" is kept, the picture's own time (EmergencyCode.h), and the rest is dropped.
             JsonDocument filter;
+            filter["now"] = true;
             for (const char* k : { "hex", "flight", "lat", "lon", "alt_baro", "alt_geom",
                                    "gs", "track", "true_heading", "mag_heading", "baro_rate",
                                    "geom_rate", "category", "squawk", "type", "seen_pos" })
@@ -4543,8 +4544,8 @@ void AircraftManager::ConsumeFetchResult()
             if (it == trackedAircraft.end()) {
                 auto emplaced = trackedAircraft.emplace(ac.icao24, TrackedAircraft{ ac, now });
                 emplaced.first->second.pictureLagMs = dataLagAtMergeMs;   // the ghosts rule's alert gate reads it
-                emergencycode::Seen(emplaced.first->second.emergency, emergencycode::IsEmergency(ac.squawk.c_str()),
-                                    newPicture, res->emergencyNeeds);
+                emergencycode::Seen(emplaced.first->second.emergency, ac.squawk.c_str(), newPicture,
+                                    res->emergencyNeeds, now);
                 // a fresh contact entered range: bump the odometer and log its
                 // origin country (now known on every feed -- see the fallback above).
                 if (logbookEnabled) {
@@ -4577,8 +4578,7 @@ void AircraftManager::ConsumeFetchResult()
             } else {
                 it->second.Update(ac, now);
                 it->second.pictureLagMs = dataLagAtMergeMs;               // the ghosts rule's alert gate reads it
-                emergencycode::Seen(it->second.emergency, emergencycode::IsEmergency(ac.squawk.c_str()), newPicture,
-                                    res->emergencyNeeds);
+                emergencycode::Seen(it->second.emergency, ac.squawk.c_str(), newPicture, res->emergencyNeeds, now);
             }
         }
 
@@ -4632,7 +4632,6 @@ void AircraftManager::ConsumeFetchResult()
         for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
             const bool present = std::any_of(res->aircraft.begin(), res->aircraft.end(),
                 [&](const Aircraft& ac) { return ac.icao24 == it->first; });
-            if (!present) emergencycode::Missed(it->second.emergency, newPicture);
             if (!present && stalelook::DropAbsent(endsHold, now - it->second.lastSeen, graceMs))
                 it = trackedAircraft.erase(it);
             else
@@ -6669,13 +6668,15 @@ void AircraftManager::DrawEmergencyAlert(BandCanvas& backbuffer, int x, int y, c
     backbuffer.fillCircle(x, y, 3, lgfx::color888(255, 0, 0));
 
     // always-visible red label: squawk code + what it means
+    // (from the kept kind: the newest answer may carry no code)
+    const uint8_t kind = tracked.emergency.kind;
     const char* descriptor = "EMERG";
-    if (tracked.state.squawk == "7500")      descriptor = "HIJACK";
-    else if (tracked.state.squawk == "7600") descriptor = "NORDO";
+    if (kind == emergencycode::Hijack)     descriptor = "HIJACK";
+    else if (kind == emergencycode::Radio) descriptor = "NORDO";
 
     backbuffer.setTextSize(1);
     backbuffer.setTextColor(lgfx::color888(255, 0, 0));
-    backbuffer.drawString(tracked.state.squawk + " " + descriptor, x + 6, y - 10);
+    backbuffer.drawString(String(emergencycode::CodeText(kind)) + " " + descriptor, x + 6, y - 10);
 }
 
 void AircraftManager::DrawOverheadAlert(BandCanvas& backbuffer, int x, int y) const
@@ -6734,6 +6735,7 @@ void AircraftManager::UpdateVisualAlerts()
 
     bool milActive = false, emgActive = false;
     for (auto& [icao, t] : trackedAircraft) {
+        emergencycode::Expire(t.emergency, now);   // before anything this frame reads it, answers arriving or not
         if (t.state.onGround) continue;
 
         // squawks can turn emergency mid-track, so the edge is per-contact and
@@ -7549,7 +7551,7 @@ void AircraftManager::PollAlertBench()
         ac.squawk = squawk;
         benchIcao = icao;
         TrackedAircraft t{ ac, now };
-        t.emergency.on = emergencycode::IsEmergency(squawk); // it bypasses the merge, so it is told, not counted
+        emergencycode::Seen(t.emergency, squawk, true, 1, now); // it bypasses the merge: its one report is enough
         // A FAKE MUST NEVER LEAVE THE BOARD. Every outbound path is pre-marked as
         // already sent, so the bench contact cannot push an ntfy alert to a real
         // phone or fire a Home Assistant automation. (It bypasses the fetch merge,
@@ -12324,11 +12326,12 @@ bool AircraftManager::SendEmergencyNotification(const TrackedAircraft& tracked)
     callsign.trim();
     if (callsign.isEmpty()) { callsign = tracked.state.icao24; callsign.toUpperCase(); }
 
+    const uint8_t kind = tracked.emergency.kind;   // the kept kind: the newest answer may carry no code
     const char* descriptor = "general emergency";
-    if (tracked.state.squawk == "7500")      descriptor = "unlawful interference (hijack)";
-    else if (tracked.state.squawk == "7600") descriptor = "radio failure (NORDO)";
+    if (kind == emergencycode::Hijack)     descriptor = "unlawful interference (hijack)";
+    else if (kind == emergencycode::Radio) descriptor = "radio failure (NORDO)";
 
-    String body = callsign + " squawking " + tracked.state.squawk + " - " + descriptor;
+    String body = callsign + " squawking " + emergencycode::CodeText(kind) + " - " + descriptor;
     if (!tracked.typeCode.isEmpty())     body += " (" + tracked.typeCode + ")";
     if (!tracked.operatorName.isEmpty()) body += " " + tracked.operatorName;
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
