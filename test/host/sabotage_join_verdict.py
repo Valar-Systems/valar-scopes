@@ -31,11 +31,11 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 73
+CHECKS = 74
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
-LIMIT = "        if (saved && !over && !verdict.given() && nowMs - savedMs >= LIMIT_MS)\n"
+LIMIT = "        if (saved && !over && !verdict.given() && (int32_t)(nowMs - savedMs) >= (int32_t)LIMIT_MS)"
 JOINED = "    if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);\n    Serial"
 
 # (label, file, old, new, the F rows that must go red)
@@ -65,6 +65,7 @@ PLANTS = [
      "        savewatch::With([](joinfail::SaveAttempt& a) { a.GotAddress(); });\n        Serial.println(\"[WiFi] STA stopped\");\n", {"F28"}),
     ("V23 WiFiManager makes six tries", GLUE, "setConnectRetries(joinfail::TRIES)", "setConnectRetries(6)", {"F38"}),
     ("V24 WiFiManager's tries are 20 s long", GLUE, "setConnectTimeout(joinfail::TRY_SECONDS)", "setConnectTimeout(20)", {"F38"}),
+    ("V25 the clock is compared unsigned", RULE, "(int32_t)(nowMs - savedMs) >= (int32_t)LIMIT_MS", "nowMs - savedMs >= LIMIT_MS", {"F39"}),
     ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([]() {\n", {"F29"}),
     ("V21 every caller has an attempt of its own", WATCH, "    fn(TheAttempt());\n", "    static joinfail::SaveAttempt own;\n    fn(own);\n", {"F33"}),
     ("V22 the lock is not let go", WATCH, "    portEXIT_CRITICAL(&Mux());\n", "", {"F33"}),

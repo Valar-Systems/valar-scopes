@@ -204,6 +204,11 @@ int main(int argc, char** argv)
     plays("F37", "off start 201 +98 in ip +200", "SETUP | 4. +98: NETWORK NOT FOUND | 6. ip: SETUP", "a join after the limit takes the message down for good");
     plays("F32", "off start 2 in ip +200", QUIET, "and after a join the time limit says nothing");
 
+    // The watcher reads the clock, then takes the lock; the Save can land between the two.
+    SaveAttempt raced;
+    raced.Save(false, 1001);
+    wired("F39", !raced.Now(1000).given(), "a clock read just before the Save is not past the limit");
+
     // Each step by a caller of its own, as in the firmware, through the real SaveWatch.h.
     savewatch::With([](SaveAttempt& a) { a.Save(false, 0); });
     savewatch::With([](SaveAttempt& a) { a.Started(); });
@@ -239,7 +244,7 @@ int main(int argc, char** argv)
           "each of the four radio events reaches the attempt, once, from its own case; STA_STOP is only logged");
     wired("F38", count(wmh, "wm.setConnectRetries(joinfail::TRIES)") == 1 && count(wmh, "wm.setConnectTimeout(joinfail::TRY_SECONDS)") == 1 &&
                      count(wmh + app, "setConnectRetries(") == 1 && count(wmh + app, "setConnectTimeout(") == 1 &&
-                     count(wmh + app, "setSaveConnectTimeout(") == 0 && count(wmh + app, "setCleanConnect(") == 0,
+                     count(wmh + app, "setSaveConnectTimeout(") == 0 && count(wmh + app, "setCleanConnect(") == 0 && count(wmh + app, "_aggresiveReconn") == 0,
           "WiFiManager's tries and their length are the two numbers the limit is computed from");
     wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
           "WiFiManager's asynchronous scans stay off: 'the station is on, so nothing old is waiting' rests on it");

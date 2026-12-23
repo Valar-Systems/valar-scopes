@@ -203,7 +203,7 @@ public:
     }
     Verdict Now(uint32_t nowMs)
     {
-        if (saved && !over && !verdict.given() && nowMs - savedMs >= LIMIT_MS)
+        if (saved && !over && !verdict.given() && (int32_t)(nowMs - savedMs) >= (int32_t)LIMIT_MS)   // signed: the clock may be read just before the Save
             verdict = Verdict{ Why::TimeLimit, Strongest() };
         return verdict;
     }
