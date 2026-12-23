@@ -441,7 +441,7 @@ namespace WiFiManagerHelpers
                     if (s.failedSinceSave) PersistJoinFailure(v.reason);
                     DrawSetupQrScreen(*w.tft, *w.fb, w.fg, w.title, WiFiManagerName().c_str());
                     static const char* const WHY[] = { "a new Save, still trying", "the key was rejected twice",
-                                                       "the tries are over", "the time limit" };
+                                                       "the time limit" };
                     Serial.printf("[setup] t=%lu screen -> QR titled \"%s\" (%s; reason %u)\n", (unsigned long)millis(),
                                   w.title, WHY[(int)v.why], (unsigned)v.reason);
                 }
@@ -710,8 +710,9 @@ namespace WiFiManagerHelpers
         // timeout) bail on the first transient failure and fall back to the portal.
         // Give it several timed attempts so it keeps trying until one sticks, the
         // way a normal client does.
-        wm.setConnectRetries(5);
-        wm.setConnectTimeout(15); // seconds per attempt; polls through transient reason-2 disconnects
+        // JoinFailure.h computes from these two when a failed join may be named.
+        wm.setConnectRetries(joinfail::TRIES);
+        wm.setConnectTimeout(joinfail::TRY_SECONDS); // seconds per attempt; polls through transient reason-2 disconnects
 
         // ---------------------------------------------------------------
         // WHY WE DO NOT ASK WiFiManager WHETHER CREDENTIALS EXIST.

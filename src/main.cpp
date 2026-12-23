@@ -665,7 +665,7 @@ void setup()
         Serial.printf("[WiFi] STA started; TX 19.5dBm\n");
         break;
       case ARDUINO_EVENT_WIFI_STA_STOP:
-        savewatch::With([](joinfail::SaveAttempt& a) { a.Stopped(); });
+        // For the log only: this event can be missing (JoinFailure.h), so nothing may rest on it.
         Serial.println("[WiFi] STA stopped");
         break;
       case ARDUINO_EVENT_WIFI_STA_CONNECTED:

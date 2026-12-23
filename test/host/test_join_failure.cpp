@@ -60,7 +60,7 @@ static std::string titles(const char* sequence, uint8_t stored = 0)
         ++n;
         if (step == "on" || step == "off") a.Save(step == "on", now);
         else if (step == "start") a.Started();
-        else if (step == "stop") a.Stopped();
+        else if (step == "stop") {}   // the firmware tells the attempt nothing (F28)
         else if (step == "in") a.Associated();
         else if (step == "ip") a.GotAddress();
         else if (step[0] == '+') now += (uint32_t)std::atoi(step.c_str() + 1) * 1000;
@@ -173,34 +173,35 @@ int main(int argc, char** argv)
     const char* const QUIET = "SETUP";
     plays("F1", "off start 2 2 in ip", QUIET, "a busy router, then a join: nothing is named");
     plays("F2", "off start 201 36 201 36 in ip", QUIET, "a network that appears late, then a join: nothing is named");
-    plays("F3", "off start 201 36 201 36 201 stop", "SETUP | 8. stop: NETWORK NOT FOUND", "never there: named when the tries are over");
+    plays("F3", "off start 201 36 201 36 201 +98", "SETUP | 8. +98: NETWORK NOT FOUND", "never there: named at the limit");
     plays("F4", "off start 15 15", "SETUP | 4. 15: WRONG PASSWORD", "rejected twice: named at once");
-    plays("F5", "off start 15 stop", "SETUP | 4. stop: WRONG PASSWORD", "rejected once, and the tries are over");
-    plays("F6", "off start 2 2 2 stop", "SETUP | 6. stop: COULD NOT CONNECT", "a router that never finishes: not called a wrong password");
-    plays("F7", "off start 201 204 stop", "SETUP | 5. stop: WEAK SIGNAL", "a lost handshake outranks a missed network");
+    plays("F5", "off start 15 +98", "SETUP | 4. +98: WRONG PASSWORD", "rejected once, and no more by the limit");
+    plays("F6", "off start 2 2 2 +98", "SETUP | 6. +98: COULD NOT CONNECT", "a router that never finishes: not called a wrong password");
+    plays("F7", "off start 201 204 +98", "SETUP | 5. +98: WEAK SIGNAL", "a lost handshake outranks a missed network");
     plays("F8", "off start 2 15 15", "SETUP | 5. 15: WRONG PASSWORD", "busy first, then rejected twice");
     plays("F9", "off start 15 15 8 36", "SETUP | 4. 15: WRONG PASSWORD", "our own disconnects do not change it");
-    plays("F10", "off start 201 +99 201 +1", "SETUP | 6. +1: NETWORK NOT FOUND", "no STA_STOP: named at 100 s and not before");
+    plays("F10", "off start 201 +97 201 +1", "SETUP | 6. +1: NETWORK NOT FOUND", "named at the limit (97.5 s) and not before");
     plays("F11", "off start 15 off start 15", QUIET, "a new Save starts the count again");
-    plays("F11b", "off start 201 stop off start 2", "SETUP | 4. stop: NETWORK NOT FOUND | 5. off: SETUP", "a new Save takes the last verdict down");
+    plays("F11b", "off start 201 +98 off start 2", "SETUP | 4. +98: NETWORK NOT FOUND | 5. off: SETUP", "a new Save takes the last verdict down");
     plays("F12", "start 15 15 stop", QUIET, "with no Save, nothing is named");
     plays("F13", "", "COULD NOT CONNECT", "a 2 stored by an older version is no longer called a wrong password", R_AUTH_EXPIRE);
-    plays("F14", "off start 15 in 8 stop", "SETUP | 6. stop: COULD NOT CONNECT", "let in and then dropped: the password was right");
-    plays("F15", "off start 2 201 stop", "SETUP | 5. stop: COULD NOT CONNECT", "a router that answered once: its name is right");
-    plays("F15b", "off start in 201 stop", "SETUP | 5. stop: COULD NOT CONNECT", "so is that of one that let the unit in");
-    plays("F16", "off stop start 2 2 in ip", QUIET, "the last Save's late STA_STOP is not this one's");
-    plays("F17", "off start stop", QUIET, "a STA_STOP with no reason says nothing");
-    plays("F18", "off start 15 204 204 stop", "SETUP | 6. stop: WRONG PASSWORD", "one rejection outranks lost handshakes");
+    plays("F14", "off start 15 in 8 +98", "SETUP | 6. +98: COULD NOT CONNECT", "let in and then dropped: the password was right");
+    plays("F15", "off start 2 201 +98", "SETUP | 5. +98: COULD NOT CONNECT", "a router that answered once: its name is right");
+    plays("F15b", "off start in 201 +98", "SETUP | 5. +98: COULD NOT CONNECT", "so is that of one that let the unit in");
+    plays("F18", "off start 15 204 204 +98", "SETUP | 6. +98: WRONG PASSWORD", "one rejection outranks lost handshakes");
     plays("F19", "off start 2 in ip", "WRONG PASSWORD | 1. off: SETUP", "a stored failure comes down at the Save, not after the join", R_4WAY_HANDSHAKE_TIMEOUT);
-    plays("F20", "off 8 stop start 2 2 in ip", QUIET, "nor is its late disconnect");
     plays("F20b", "off 15 start 15", QUIET, "a reason from before the START does not count");
     plays("F21", "on 15 15", "SETUP | 3. 15: WRONG PASSWORD", "the station was on (the setup page scanned): no START comes, and it still counts");
     plays("F23", "off start 15 2 15", "SETUP | 5. 15: WRONG PASSWORD", "rejections count in total, not in a row");
-    plays("F24", "off +100", "SETUP | 2. +100: COULD NOT CONNECT", "no reason at all: said at 100 s");
+    plays("F24", "off +98", "SETUP | 2. +98: COULD NOT CONNECT", "no reason at all: said at the limit");
     plays("F25", "off start in 15 in 15", "SETUP | 6. 15: WRONG PASSWORD", "let in BEFORE the key is checked: still rejected twice");
     plays("F26", "off start in 15 36 in 15 36", "SETUP | 7. 15: WRONG PASSWORD", "the same, with the core's own disconnects between");
     plays("F31", "off start 15 15 in ip +200", "SETUP | 4. 15: WRONG PASSWORD | 6. ip: SETUP", "a join after the verdict takes it down for good");
 
+    plays("F34", "off stop start stop 2 stop +97 stop +1", "SETUP | 9. +1: COULD NOT CONNECT", "STA_STOP early, late or in between changes nothing");
+    plays("F35", "off start 201 +97 in ip +200", QUIET, "a join just before the limit: nothing is named, ever");
+    plays("F36", "off start 201 +90 off start 201 +8 201 +89 +1", "SETUP | 11. +1: NETWORK NOT FOUND", "a second Save starts the clock again");
+    plays("F37", "off start 201 +98 in ip +200", "SETUP | 4. +98: NETWORK NOT FOUND | 6. ip: SETUP", "a join after the limit takes the message down for good");
     plays("F32", "off start 2 in ip +200", QUIET, "and after a join the time limit says nothing");
 
     // Each step by a caller of its own, as in the firmware, through the real SaveWatch.h.
@@ -208,10 +209,9 @@ int main(int argc, char** argv)
     savewatch::With([](SaveAttempt& a) { a.Started(); });
     savewatch::With([](SaveAttempt& a) { a.Failed(R_NO_AP_FOUND); });
     bool seen = false;
-    const Verdict before = savewatch::VerdictNow(1000, seen);
-    savewatch::With([](SaveAttempt& a) { a.Stopped(); });
-    const Verdict after = savewatch::VerdictNow(1000, seen);
-    wired("F33", seen && !before.given() && after.why == Why::TriesOver && after.reason == R_NO_AP_FOUND && entered == 6 && left == 6,
+    const Verdict before = savewatch::VerdictNow(LIMIT_MS - 1, seen);
+    const Verdict after = savewatch::VerdictNow(LIMIT_MS, seen);
+    wired("F33", seen && !before.given() && after.why == Why::TimeLimit && after.reason == R_NO_AP_FOUND && entered == 5 && left == 5,
           "the Save, the radio's events and the screen share one attempt, and every lock is let go");
 
     // ---- the wiring, from the firmware's own source ------------------------------------------------------------------
@@ -225,7 +225,7 @@ int main(int argc, char** argv)
     wired("F27", count(wmh, "wm.setPreSaveConfigCallback(") == 1 && count(wmh, "a.Save(stationOn, now)") == 1 &&
                      count(wmh, "stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0") == 1 && count(wmh, "setuptitle::Current(") == 1,
           "the Save is marked with whether the station is on, and the watcher asks for the title once");
-    const char* const EVENTS[][2] = { { "STA_START", "a.Started();" }, { "STA_STOP", "a.Stopped();" }, { "STA_CONNECTED", "a.Associated();" },
+    const char* const EVENTS[][2] = { { "STA_START", "a.Started();" }, { "STA_CONNECTED", "a.Associated();" },
                                       { "STA_GOT_IP", "a.GotAddress();" }, { "STA_DISCONNECTED", "a.Failed((uint8_t)reason);" } };
     bool fed = true;
     for (const auto& e : EVENTS) {
@@ -233,7 +233,14 @@ int main(int argc, char** argv)
         const size_t end = at == std::string::npos ? at : app.find("break;", at);
         fed = fed && at != std::string::npos && count(app, e[1]) == 1 && app.find(e[1]) > at && app.find(e[1]) < end;
     }
-    wired("F28", fed, "each of the five radio events reaches the attempt, once, from its own case");
+    const size_t stop = app.find("case ARDUINO_EVENT_WIFI_STA_STOP:");
+    const std::string stopCase = stop == std::string::npos ? "" : app.substr(stop, app.find("break;", stop) - stop);
+    wired("F28", fed && count(app, "savewatch::With(") == 4 && count(stopCase, "STA stopped") == 1 && count(stopCase, "savewatch") == 0,
+          "each of the four radio events reaches the attempt, once, from its own case; STA_STOP is only logged");
+    wired("F38", count(wmh, "wm.setConnectRetries(joinfail::TRIES)") == 1 && count(wmh, "wm.setConnectTimeout(joinfail::TRY_SECONDS)") == 1 &&
+                     count(wmh + app, "setConnectRetries(") == 1 && count(wmh + app, "setConnectTimeout(") == 1 &&
+                     count(wmh + app, "setSaveConnectTimeout(") == 0 && count(wmh + app, "setCleanConnect(") == 0,
+          "WiFiManager's tries and their length are the two numbers the limit is computed from");
     wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
           "WiFiManager's asynchronous scans stay off: 'the station is on, so nothing old is waiting' rests on it");
 

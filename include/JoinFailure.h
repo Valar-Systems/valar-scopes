@@ -122,8 +122,10 @@ inline Advice AdviceFor(Cause c)
  *   - the router has rejected the key TWICE since the Save (15 or 202): WRONG PASSWORD, at once. A wrong password lets every
  *     try run its full 15 s, so waiting for all five would leave a typo unexplained for about 75 s. One rejection alone can
  *     happen to a right password on a poor link;
- *   - or the tries are over: WiFiManager then switches the station off (STA_STOP). It does not between tries;
- *   - or LIMIT_MS has passed without either.
+ *   - or LIMIT_MS has passed, which is longer than all the tries can take.
+ *
+ * A CLOCK, NOT THE STATION'S STOP. WiFiManager switches the station off after the last try, but that event can be missing: on the
+ * bench (2026-12-23) one failed join of four never delivered it. A clock this board owns cannot be lost.
  *
  * Pure: the caller holds the lock and passes the clock (WiFiManagerHelpers.h). Events come from the WiFi event task, the
  * Save from the loop task, and the setup watcher asks.
@@ -131,9 +133,19 @@ inline Advice AdviceFor(Cause c)
 constexpr uint8_t R_ASSOC_LEAVE = 8;    ///< our own disconnect
 constexpr uint8_t R_STA_LEAVING = 36;   ///< the same, by the core's name for it
 constexpr uint8_t R_NOT_SAID    = 255;  ///< no reason worth storing: not a code the SDK has, and never 0, which reads as "no failure"
-constexpr uint32_t LIMIT_MS = 100000;
 
-enum class Why : uint8_t { None, RejectedTwice, TriesOver, TimeLimit };
+/// WiFiManager's tries after a Save, and the seconds each may take. WiFiManagerHelpers.h passes these two on, so the limit moves
+/// with them.
+constexpr uint32_t TRIES = 5;
+constexpr uint32_t TRY_SECONDS = 15;
+/// The longest the tries can take, from source, counted from the Save: 2 s before the first (WiFiManager.h _cpclosedelay); then
+/// for each its seconds, up to 1 s for the station to start, up to 1 s to leave a router that gave no address (both STA.cpp) and
+/// 0.1 s of polling. The page that answers the Save is sent before the first try too, and a stuck phone can hold it: 10 s for
+/// that, which is an allowance and not a bound. If it is exceeded, a join after the message takes it down (GotAddress).
+/// Worked out for the ESP32-S3; the tries have never been timed on a P4, whose radio is a separate chip.
+constexpr uint32_t LIMIT_MS = 2000 + TRIES * (TRY_SECONDS * 1000 + 2100) + 10000;
+
+enum class Why : uint8_t { None, RejectedTwice, TimeLimit };
 
 struct Verdict {
     Why why;         ///< None: nothing to say yet
@@ -174,7 +186,6 @@ public:
     void Failed(uint8_t reason)
     {
         if (!counting) return;
-        any = true;
         const bool wasLetIn = letIn;
         letIn = false;
         if (Classify(reason) == Cause::WrongPassword) {
@@ -189,14 +200,6 @@ public:
         else if (reason == R_NO_AP_FOUND) missing = true;
         else if (reason != R_ASSOC_LEAVE && reason != R_STA_LEAVING) other = reason;
         sawRouter = sawRouter || weak || other != 0;
-    }
-    /// STA_STOP. One that no reason of this Save came before is a stray, or says nothing: no verdict.
-    void Stopped()
-    {
-        if (!counting || !any) return;
-        verdict = Verdict{ Why::TriesOver, Strongest() };
-        counting = false;
-        over = true;
     }
     Verdict Now(uint32_t nowMs)
     {
@@ -216,7 +219,7 @@ private:
         return other != 0 ? other : R_NOT_SAID;
     }
 
-    bool saved = false, counting = false, over = false, any = false;
+    bool saved = false, counting = false, over = false;
     bool letIn = false, sawRouter = false, weak = false, missing = false;
     uint8_t rejections = 0, rejection = 0, other = 0;
     uint32_t savedMs = 0;

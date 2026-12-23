@@ -31,37 +31,40 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 71
+CHECKS = 73
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
-STOPPED = "        if (!counting || !any) return;\n        verdict"
 LIMIT = "        if (saved && !over && !verdict.given() && nowMs - savedMs >= LIMIT_MS)\n"
 JOINED = "    if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);\n    Serial"
 
 # (label, file, old, new, the F rows that must go red)
 PLANTS = [
     ("V1 one rejection is enough", RULE, "if (rejections >= 2 &&", "if (rejections >= 1 &&", {"F4", "F5", "F8", "F9", "F11", "F14", "F18", "F20b", "F21", "F23", "F25", "F26", "F31"}),
-    ("V2 a 2 is a rejection again", RULE, "        case R_AUTH_FAIL:\n", "        case R_AUTH_FAIL:\n        case R_AUTH_EXPIRE:\n", {"F1", "F6", "F8", "F13", "F15", "F16", "F20", "F23"}),
-    ("V3 STA_STOP is ignored", RULE, STOPPED, STOPPED.replace("!counting || !any", "true"), {"F3", "F5", "F6", "F7", "F11b", "F14", "F15", "F15b", "F18", "F33"}),
-    ("V4 there is no time limit", RULE, LIMIT, LIMIT.replace("saved &&", "false &&"), {"F10", "F24"}),
-    ("V5 the limit is 95 s", RULE, "LIMIT_MS = 100000;", "LIMIT_MS = 95000;", {"F10"}),
+    ("V2 a 2 is a rejection again", RULE, "        case R_AUTH_FAIL:\n", "        case R_AUTH_FAIL:\n        case R_AUTH_EXPIRE:\n", {"F1", "F6", "F8", "F13", "F15", "F23", "F34"}),
+    ("V4 there is no time limit", RULE, LIMIT, LIMIT.replace("saved &&", "false &&"), {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37", "F33"}),
+    ("V5 the limit is 1 s shorter", RULE, " + 10000;", " + 9000;", {"F10", "F34", "F35", "F36"}),
     ("V6 a Save does not start again", RULE, "        *this = SaveAttempt();\n        saved = true;\n", "        saved = true;\n", {"F11", "F11b"}),
     ("V7 a missed network outranks everything but a rejection", RULE, "        if (weak) return R_HANDSHAKE_TIMEOUT;\n" + MISSED,
      "        if (missing) return R_NO_AP_FOUND;\n        if (weak) return R_HANDSHAKE_TIMEOUT;\n", {"F7", "F15", "F15b"}),
-    ("V8 what came before the START counts", RULE, "        counting = stationOn;\n", "        counting = true; (void)stationOn;\n", {"F20", "F20b"}),
+    ("V8 what came before the START counts", RULE, "        counting = stationOn;\n", "        counting = true; (void)stationOn;\n", {"F20b"}),
     ("V9 a START is always needed", RULE, "        counting = stationOn;\n", "        counting = false; (void)stationOn;\n", {"F21"}),
     ("V10 being let in clears the rejections at once", RULE, "        letIn = true;\n", "        letIn = true;\n        rejections = 0;\n", {"F25", "F26"}),
     ("V11 being let in and dropped clears nothing", RULE, DROPPED, DROPPED.replace("wasLetIn &&", "false && wasLetIn &&"), {"F14"}),
     ("V12 being let in is remembered past the next reason", RULE, "        letIn = false;\n        if (Classify", "        if (Classify", {"F26"}),
-    ("V13 a STA_STOP with no reason speaks", RULE, STOPPED, STOPPED.replace(" || !any", ""), {"F17"}),
-    ("V14 a join does not end the attempt", RULE, "        *this = SaveAttempt();\n        saved = was;\n        over = true;\n", "        (void)was;\n", {"F31", "F32"}),
+    ("V14 a join does not end the attempt", RULE, "        *this = SaveAttempt();\n        saved = was;\n        over = true;\n", "        (void)was;\n", {"F31", "F32", "F35", "F37"}),
     ("V15 the title from before the Save stays up", TITLE, "    if (saveSeen) return { SETUP, false, false };\n", "", {"F19"}),
     ("V16 rejections must come in a row", RULE, "        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n",
      "        if (reason != R_ASSOC_LEAVE && reason != R_STA_LEAVING) rejections = 0;\n        if (reason == R_HANDSHAKE_TIMEOUT) weak = true;\n", {"F18", "F23"}),
     ("V17 the join is not recorded before the restart", APP, JOINED, "    Serial", {"F22"}),
     ("V18 the Save does not ask whether the station is on", GLUE, "stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0;", "stationOn = false;", {"F27"}),
-    ("V19 STA_STOP is not passed on", APP, "[](joinfail::SaveAttempt& a) { a.Stopped(); }", "[](joinfail::SaveAttempt&) {}", {"F28"}),
+    ("V3 a second Save keeps the first one's clock", RULE, "        *this = SaveAttempt();\n        saved = true;\n        counting = stationOn;\n        savedMs = nowMs;\n",
+     "        const uint32_t first = saved ? savedMs : nowMs;\n        *this = SaveAttempt();\n        saved = true;\n        counting = stationOn;\n        savedMs = first;\n", {"F11b", "F36"}),
+    ("V13 the limit's own count of tries is six", RULE, "TRIES = 5;", "TRIES = 6;", {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37"}),
+    ("V19 STA_STOP speaks to the attempt again", APP, "        Serial.println(\"[WiFi] STA stopped\");\n",
+     "        savewatch::With([](joinfail::SaveAttempt& a) { a.GotAddress(); });\n        Serial.println(\"[WiFi] STA stopped\");\n", {"F28"}),
+    ("V23 WiFiManager makes six tries", GLUE, "setConnectRetries(joinfail::TRIES)", "setConnectRetries(6)", {"F38"}),
+    ("V24 WiFiManager's tries are 20 s long", GLUE, "setConnectTimeout(joinfail::TRY_SECONDS)", "setConnectTimeout(20)", {"F38"}),
     ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([]() {\n", {"F29"}),
     ("V21 every caller has an attempt of its own", WATCH, "    fn(TheAttempt());\n", "    static joinfail::SaveAttempt own;\n    fn(own);\n", {"F33"}),
     ("V22 the lock is not let go", WATCH, "    portEXIT_CRITICAL(&Mux());\n", "", {"F33"}),
