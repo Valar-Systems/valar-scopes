@@ -88,6 +88,18 @@ checks.
 | S-REMEMBERS | a settings save keeps the last answer | W18 |
 | S-PAGE | the settings page is told too | W18 |
 
+**First run of amendment 2, as read.** The clean code: 60 checks, 0 failures, W18 True. The ten new plants: as predicted. Three of rule
+7's plants missed their old red sets, because U8 to U12 run through rule 7 as well and the prediction left that out:
+
+| plant | predicted | read |
+|---|---|---|
+| S-FOREVER | U5, U6 | U5, U6, U8, U9, U10, U11, U12 |
+| S-ATONCE | U4 | U4, U8, U9, U10, U11, U12 |
+| S-MERGED | U1 | U1, U12 |
+
+Each plant is still caught by its own row. Two earlier runs did not count: the test's struct did not compile as C++11, and two new
+anchor names in the driver replaced older ones.
+
 Also from the review: the `[perf]` line's `episodes=` now counts an outage at the start too.
 
 ## On a bench board (1.28)

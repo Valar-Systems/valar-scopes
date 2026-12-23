@@ -444,6 +444,7 @@ int main()
             bool cloud, haveKey;
             unsigned long asked = 0;
             bool merged = false, refusedLast = false;
+            Glass(bool c, bool k) : cloud(c), haveKey(k) {}
             char At(unsigned long nowMs, Answer a, unsigned long limit)
             {
                 const unsigned long s = nowMs / 1000UL;
@@ -455,7 +456,7 @@ int main()
             }
         };
         auto all = [&](bool cloud, bool haveKey, Answer a, char after) {
-            Glass g{ cloud, haveKey };
+            Glass g(cloud, haveKey);
             for (unsigned long s = 1; s <= 14 * 60; ++s)
                 if (g.At(s * 1000UL, a, L) != (s * 1000UL >= 1000UL + L ? after : 'n')) return false;
             return true;
@@ -464,7 +465,7 @@ int main()
         ck(all(true, true, Refused, 'D'), "U9 a key that is refused: not by this rule");
         ck(all(true, false, NoNetwork, 'D'), "U10 no key and no network: NO DATA");
         ck(all(false, false, Refused, 'D'), "U11 own receiver or OpenSky: never");
-        Glass g{ true, false };
+        Glass g(true, false);
         bool ok = true;
         for (unsigned long s = 1; s <= 480; ++s) {
             const Answer a = s < 120 ? Refused : s < 240 ? NoNetwork : s < 360 ? Refused : Picture;

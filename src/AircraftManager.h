@@ -973,6 +973,7 @@ private:
     uint8_t cloudAuthFailStreak = 0;      // consecutive 401/403 cloud fetches
     unsigned long cloudAuthFirstFailMs = 0; // millis() of the streak's first failure
     bool cloudAuthLatched = false;        // both thresholds crossed: surface it
+    bool cloudRefusedLast = false;        // the last picture request was a 401/403 (rule 8 of StaleLook.h)
 #endif
 
     // Background OpenSky states fetch. The HTTPS GET + JSON decode used to run
@@ -1357,6 +1358,9 @@ public:
     // server can refuse, so this is structurally false rather than merely unset.
     bool NeedsReverify() const { return false; }
 #endif
+    // What the glass asks: the latch above, or a board that has no key yet (rule 8 of StaleLook.h). The settings page
+    // asks NeedsReverify() alone: a board that never had a key is not told that its key was refused.
+    bool NeedsVerifyLine() const;
 
 private:
 

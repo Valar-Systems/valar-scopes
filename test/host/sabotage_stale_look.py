@@ -90,9 +90,9 @@ AGAIN = "    if (lastGoodDataMs == 0) pictureAskedMs = 0;"
 FIRSTKEY = "    return cloud && !haveKey && refusedLast && late;\n"
 SHOWS = "    if (NeedsVerifyLine()) {\n"
 ADDRESS = "    if (!NeedsVerifyLine()) return false;\n"
-LAST = "        cloudRefusedLast = res->cloudAuthRejected;\n"
+LAST_ANSWER = "        cloudRefusedLast = res->cloudAuthRejected;\n"
 FORGET8 = "    cloudRefusedLast = false;"
-LATCH = "    bool NeedsReverify() const { return cloudAuthLatched; }\n"
+LATCH_ONLY = "    bool NeedsReverify() const { return cloudAuthLatched; }\n"
 NOAGE = "NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf)"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
@@ -228,10 +228,10 @@ PLANTS = [
     ("S-NOADDRESS the address row asks only for the latch", SOURCE,
      [(ADDRESS, "    if (!NeedsReverify()) return false;\n")], "wired", {"W18"}),
     ("S-STICKS a request that was not refused does not end it", SOURCE,
-     [(LAST, "        if (res->cloudAuthRejected) cloudRefusedLast = true;\n")], "wired", {"W18"}),
+     [(LAST_ANSWER, "        if (res->cloudAuthRejected) cloudRefusedLast = true;\n")], "wired", {"W18"}),
     ("S-REMEMBERS a settings save keeps the last answer", SOURCE, [(FORGET8, "")], "wired", {"W18"}),
     ("S-PAGE the settings page is told too", MANAGER,
-     [(LATCH, "    bool NeedsReverify() const { return cloudAuthLatched || cloudKey.isEmpty(); }\n")], "wired", {"W18"}),
+     [(LATCH_ONLY, "    bool NeedsReverify() const { return cloudAuthLatched || cloudKey.isEmpty(); }\n")], "wired", {"W18"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")

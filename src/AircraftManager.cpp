@@ -1687,6 +1687,7 @@ void AircraftManager::Initialise()
     if (lastGoodDataMs == 0) pictureAskedMs = 0;
     pollOwn = pollcadence::OwnNumber(DeviceIdentity::LeaderboardId().c_str());
 #ifdef FEATURE_CLOUD_FEED
+    cloudRefusedLast = false;   // rule 8 of StaleLook.h: that answer was to the old settings
     // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
     mergedEpoch = 0;
     ++placeSeq;   // and no picture of the old one, even one still on its way, sets a mark for it (PictureAge.h)
@@ -2137,6 +2138,17 @@ bool AircraftManager::NoPictureYet() const
     return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);
 }
 
+// Rule 8 of StaleLook.h (docs/no-first-picture.md, amendment 2). It holds only at 75 s or beyond, so StaleLineShows is true.
+bool AircraftManager::NeedsVerifyLine() const
+{
+#ifdef FEATURE_CLOUD_FEED
+    return NeedsReverify() || stalelook::NeedsFirstKey(useCloudSource, !cloudKey.isEmpty(), cloudRefusedLast,
+                                                       SweepSuppressed());
+#else
+    return false;
+#endif
+}
+
 AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
 {
     if (lastGoodDataMs == 0)
@@ -2188,7 +2200,7 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
     // useless: it points the owner at their network, their router, their wifi,
     // anywhere except the one thing that fixes it. The most specific true statement
     // available is the one to show.
-    if (NeedsReverify()) {
+    if (NeedsVerifyLine()) {
         colour = lgfx::color888(255, 64, 48);
         // Deliberately not "unauthorized", "rejected" or "invalid key": a fleet-wide
         // credential rotation lights this on every board at once, and the owner did
@@ -2274,7 +2286,7 @@ bool AircraftManager::StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, 
                                   stalelook::Remedy& rr) const
 {
 #ifdef FEATURE_CLOUD_FEED
-    if (!NeedsReverify()) return false;
+    if (!NeedsVerifyLine()) return false;
     const IPAddress ip = WiFi.localIP();
     if (ip != IPAddress((uint32_t)0)) {
         c.setTextSize(1);
@@ -4399,6 +4411,7 @@ void AircraftManager::ConsumeFetchResult()
     // must be instant and unconditional, because the fix (a re-verify) is only
     // observable to the customer through this indicator going away.
     if (res->kind == FetchKind::Feed && useCloudSource) {
+        cloudRefusedLast = res->cloudAuthRejected;
         constexpr uint8_t   REVERIFY_MIN_STREAK = 5;
         constexpr unsigned long REVERIFY_MIN_MS = 15UL * 60UL * 1000UL; // 15 min
 

@@ -242,4 +242,12 @@ inline Family NoPictureLine(char (&buf)[24])
     return Family::NoData;
 }
 
+// RULE 8 (docs/no-first-picture.md, amendment 2). A board with no key at all, refused by the cloud: the cure is the Verify
+// button, not the network, so the line is NEEDS VERIFY. refusedLast: the last picture request was answered 401 or 403, so
+// with no network the line stays NO DATA. late: the ladder is at 75 s or beyond, or rule 7 has fired.
+inline bool NeedsFirstKey(bool cloud, bool haveKey, bool refusedLast, bool late)
+{
+    return cloud && !haveKey && refusedLast && late;
+}
+
 }  // namespace stalelook
