@@ -751,8 +751,8 @@ export const supportHtml = `<!DOCTYPE html>
     <p>This is the one setting that matters most: it is the centre of your radar,
        and until it is right the scope is watching the wrong patch of sky.</p>
     <ol>
-      <li>On the config page, press <b>Use my location</b> and let your browser share it.
-          Blipscope saves it straight away.</li>
+      <li>On the config page, press <b>Use my location</b>, then <b>Share my location</b>
+          in the window that opens. Blipscope saves it straight away.</li>
       <li>If that doesn't work, find your numbers at
           <a href="https://www.gps-coordinates.org">gps-coordinates.org</a>, paste them into
           <b>Latitude</b> and <b>Longitude</b>, and save.</li>
@@ -762,9 +762,10 @@ export const supportHtml = `<!DOCTYPE html>
        data rate limits.</p>
 
     <h3>Verify your device</h3>
-    <p>On the same config page, press <b>Verify this device</b> and tick the box in
-       the window that opens. You do this once. Until then no aircraft arrive, and
-       the radar stays empty even with the right location.</p>
+    <p>Back on the config page, press <b>Verify this device</b> if you see it, and
+       tick the box in the window that opens. You do this once. Until then,
+       Blipscope Cloud sends no aircraft and the radar stays empty, even with the
+       right location.</p>
   </section>
 
   <section class="blk">
@@ -832,9 +833,10 @@ export const supportHtml = `<!DOCTYPE html>
     <div class="fix">
       <div class="q">The radar looks empty, or the aircraft aren't moving</div>
       <p><b>Check that it's verified.</b> Open the config page. If a red box there
-         says <b>Verify this device</b>, press the button and tick the box. An
-         unverified Blipscope shows a running sweep and no aircraft. After about
-         15 minutes the screen says NEEDS VERIFY, with the address to open.</p>
+         says <b>Verify this device</b>, press the button and tick the box. Until
+         then, Blipscope Cloud sends no aircraft, and the radar shows a running sweep
+         and nothing else. After about 15 minutes the screen says NEEDS VERIFY, with
+         the address to open.</p>
       <p><b>Check your location next.</b> A mistyped latitude/longitude points
          the scope at empty sky, and that looks exactly like a broken feed. With no
          location at all, the screen says SET YOUR LOCATION instead. See
