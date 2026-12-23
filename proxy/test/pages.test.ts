@@ -49,6 +49,37 @@ describe("static pages", () => {
   });
 });
 
+describe("the support page names the Verify step", () => {
+  // An unverified board gets no aircraft from Blipscope Cloud, and for its first 15 minutes it shows
+  // a running sweep with no banner: the same as an empty sky. So the step has to be in the setup part
+  // and in the help for an empty radar.
+  const text = supportHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const between = (from: string, to: string): string => {
+    const i = text.indexOf(from);
+    const j = text.indexOf(to, i + from.length);
+    expect(i, from).toBeGreaterThan(-1);
+    expect(j, to).toBeGreaterThan(i);
+    return text.slice(i, j);
+  };
+
+  it("in the setup part, after the location", () => {
+    expect(between("Your Blipscope is already running", "First boot")).toContain("Verify this device");
+    expect(between("Setting your location", "showing the setup screen again")).toContain("Verify this device");
+  });
+
+  it("first in the help for an empty radar, and an empty sky only once it is verified", () => {
+    const help = between("The radar looks empty, or the aircraft", "I need to move it to a different Wi-Fi network");
+    expect(help.indexOf("Verify this device")).toBeGreaterThan(-1);
+    expect(help.indexOf("Verify this device")).toBeLessThan(help.indexOf("Check your location"));
+    expect(help).toMatch(/If your Blipscope is verified[^.]*you are seeing everything there is/);
+  });
+
+  it("in the part on Blipscope Cloud, which used to promise nothing to set up", () => {
+    expect(between("Blipscope Cloud — on by default", "How the cloud service works")).toContain("Verify this device");
+    expect(text).not.toContain("nothing to set up");
+  });
+});
+
 describe("page links do not rot", () => {
   // THIS IS THE TEST THAT WOULD HAVE CAUGHT #142. When /leaderboard moved to
   // /blipscope/leaderboard, nothing asserted that the links we ship actually
