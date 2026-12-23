@@ -23,6 +23,43 @@ change at promote.
 -->
 url: https://scopes.valarsystems.com/blipscope/changes
 
+## v20
+notify: yes
+summary:
+- Weather on the radar  (refs: #829)
+- A map under the radar  (refs: #772, #829)
+- Fuller aircraft cards  (refs: #674)
+- New screen speed option  (refs: #852)
+
+### Weather on the radar
+Rain and snow near you now show on the radar, under the aircraft, by how heavy they are. It doesn't tell rain from snow,
+and the lightest precipitation isn't drawn. Weather is on after the update, and you can switch it off on the settings
+page.
+Where it covers: the lower 48 US states; the UK and Ireland while Europe's radar network is running (while it's
+down, the radar shows no weather there); anywhere else, the radar says No weather coverage.
+
+### A map under the radar
+A map of your area now sits under the radar: land and water, rivers and roads, with shading for hills. It shows when
+the radar covers 100 miles or less; on a wider view the map steps aside. The map is on after the update, even if you
+have saved your settings before. Town names are off unless you turn them on; they and the shading each have their own
+setting ("Town names" and "Terrain shading").
+After an update or the nightly restart, the map can take up to about two hours to appear.
+
+### Aircraft without a photo
+When an aircraft has no photo, or while its photo is still loading, its card now shows the route, the aircraft type and
+the airline. Before, those cards showed little more than the callsign.
+
+### Screen speed
+A new Screen speed setting. Automatic, the default, runs the screen at its faster speed. Standard is the speed Blipscope
+used before. Changing it restarts Blipscope once.
+If the picture ever looks damaged after this update, choose Standard.
+
+### Smaller changes
+- The sweep's afterglow is a little shorter.
+- On a new Blipscope, aircraft labels start with just the aircraft type, and every other detail is one tick away in
+  settings. If you have saved your settings before, your labels stay exactly as you set them.
+- The settings page now says exactly what Blipscope Cloud is sent when it looks up an aircraft.
+
 ## v19
 notify: no
 summary:

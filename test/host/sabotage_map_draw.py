@@ -6,6 +6,9 @@ two plants, each in a COPY of the tree, and each must turn red exactly CD4 in ch
   S-CB-SECONDPATH DrawAirports draws its code at x + 6 without radarbox::Airport: {CB8}
   S-CB-PINS       RING_LABEL_OUTER_INSET becomes 13 in src/AircraftManager.cpp: {CB8b}
   S-CB-PINVAL     MapPlaces.h's kDotsX0 becomes 100 while the drawers stay: {CB8b}
+  S-CB-DOTCONST   ChromeBox.h's DOTS_ROW_FROM_BOTTOM becomes 17: {CB8b}
+  S-CB-DOTFORM    ChromeBox.h's DotX loses its "- 1": {CB8b}
+  S-CB-DOTOWN     DrawScreenIndicator states its own row again, the same number: {CB8b}
 The wiring's (registered 2026-11-12, "The wiring: registered before its code"):
   S-CD-NVS        a Preferences write planted in DrawMapBase's draw region: {CD1}
   S-CD-PRINTNAME  a town's label printed in DrawMapBase's draw region: {CD2}
@@ -28,6 +31,12 @@ CD6b clause:
   S-CD-NOHASH     the clear's reset of mapAirportsHeld deleted: {CD6b}
   S-CD-UNCOND     the arrival's bump made unconditional again (the Changed call kept): {CD6b}
   S-CD-BOOTINIT   mapAirportsHeld declared with an initializer, {0}: {CD6b}
+Step D's (registered 2026-11-18, "Step D's other half" (b), (d), (e) and D5), one per row:
+  S-DW1           p.putString("map-layer", "false") planted in a copy of src/Logbook.cpp: {DW1}
+  S-DH1           a hand-written map-layer box literal planted in the page: {DH1}
+  S-D5            TrySaveParam("map-terrain") moved outside the map's gate: {D5}
+  S-E3            mapLayerOn removed from MapEnabled()'s return: {E3}
+  S-D5-INC        MapSettingsHtml.h #included outside the map's gate: {D5}
   Each is graded AS PREDICTED only when the red set PARSED from the check's output equals its frozen set, so a FAIL
   regex that could not read a "CB-B" row would turn these plants off-prediction, never silently green.
 
@@ -66,7 +75,12 @@ REFUSAL = ("#if defined(BLIPSCOPE_MAP_FETCH) && !defined(WX_LOOK_AB) && !defined
 STEPC_AT = '#include "MapLayer.h"       // maplayer::Load: the gate (CRC and format section 8), run on the fetch task\n'
 
 PLACES = os.path.join("include", "MapPlaces.h")
-SOURCE_CHECKS = 13   # CD4, CB8, CB8b, CD1-CD3, CD5, CD6, CD6b, CD7, CB-B1, CB-B2, CD8: the one place the count lives
+CHROME = os.path.join("include", "ChromeBox.h")
+LOGBOOK = os.path.join("src", "Logbook.cpp")
+CWS = os.path.join("src", "ConfigurationWebServer.cpp")
+MAP_GATE_LINE = "#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)"
+SOURCE_CHECKS = 19   # CD4, CB8, CB8b, CD1-CD3, CD5, CD6, CD6b, CD7, CB-B1, CB-B2, CD8, step D's DW1, DH1, D5, E3, D4's D4C, D4B: the one
+                     # place the count lives
 ARRIVAL_BUMP_AT = ("                if (mapairports::Changed(mapAirportsHeld, apHash)) ++mapAirportsGen;   // CD6, CD6b: only "
                    "on a change\n")
 MAPBASE_AT = "    k.airportsGen = mapAirportsGen;\n"   # a line in DrawMapBase's draw region
@@ -83,6 +97,13 @@ SABOTAGES = {
                            "static constexpr int RING_LABEL_OUTER_INSET = 13;")], {"CB8b"}),
     # ...and a value the names use moves while the drawers stay (no C++ row sees it: places_plants.py read 0).
     "S-CB-PINVAL": (PLACES, [("constexpr int kDotsX0 = 99;", "constexpr int kDotsX0 = 100;")], {"CB8b"}),
+    # ...and the dots' one definition (ChromeBox.h): its constant, its formula, and the drawer going round it.
+    "S-CB-DOTCONST": (CHROME, [("constexpr int DOTS_ROW_FROM_BOTTOM = 16;", "constexpr int DOTS_ROW_FROM_BOTTOM = 17;")],
+                      {"CB8b"}),
+    "S-CB-DOTFORM": (CHROME, [("return screenSize / 2 - (shown - 1) * (DOT_PITCH / 2) + slot * DOT_PITCH;",
+                               "return screenSize / 2 - shown * (DOT_PITCH / 2) + slot * DOT_PITCH;")], {"CB8b"}),
+    "S-CB-DOTOWN": (AMCPP, [("    const int y = chromebox::DotsRowY(SCREEN_SIZE);\n", "    const int y = SCREEN_SIZE - 16;\n")],
+                    {"CB8b"}),
     # The wiring's six (CD1-CD3, CD5-CD7), one row each.
     "S-CD-NVS": (AMCPP, [(MAPBASE_AT, MAPBASE_AT + '    { Preferences mapPrefs; mapPrefs.putUInt("mapgen", mapAirportsGen); }\n')],
                  {"CD1"}),
@@ -118,6 +139,27 @@ SABOTAGES = {
                     {"CD6b"}),
     "S-CD-BOOTINIT": (AMH, [("    mapairports::Held mapAirportsHeld;\n", "    mapairports::Held mapAirportsHeld{0};\n")],
                       {"CD6b"}),
+    # Step D's (docs/blipscope-map-client-steps.md, "Step D's other half" (b), (d), (e) and D5), one per row.
+    "S-DW1": (LOGBOOK, [('#include "Logbook.h"\n',
+                         '#include "Logbook.h"\nstatic void PlantMapLayer(Preferences& p) { p.putString("map-layer", "false"); }\n')],
+              {"DW1"}),
+    "S-DH1": (CWS, [('#include "MapSettingsHtml.h"',
+                     'static const char* kPlantBox = "<input name=\\"map-layer\\" type=\\"checkbox\\">";\n'
+                     '#include "MapSettingsHtml.h"')], {"DH1"}),
+    "S-D5": (CWS, [('        TrySaveParam("map-terrain");\n', ''),
+                   ('        TrySaveParam("wx-look");', '        TrySaveParam("map-terrain");\n        TrySaveParam("wx-look");')],
+             {"D5"}),
+    "S-E3": (AMCPP, [("    return mapLayerOn && useCloudSource", "    return useCloudSource")], {"E3"}),
+    # D4 (the owner, 2026-11-25, "clamp: map only"): a build WITHOUT the map would show the 100-mile line.
+    # D4 FORM B: the gate dropped from DrawMapBase's early return
+    "S-D4B-WIRE": (AMCPP, [("        !mapquery::MapDrawsInView(viewRadLat * 111.0)) return false;\n",
+                            "        false) return false;   // SABOTAGE S-D4B-WIRE\n")], {"D4B"}),
+    "S-D4C": (CWS, [('                if (var == "MAPCOVERS")      return "";   // no map in this build, so no line about it\n',
+                    '                if (var == "MAPCOVERS")      return "The map covers up to 100 miles.";   // SABOTAGE S-D4C\n')],
+              {"D4C"}),
+    # D5's header exemption (ruled 2026-11-19 ~02:08Z): the exempt header #included OUTSIDE its own gate.
+    "S-D5-INC": (CWS, [(MAP_GATE_LINE + '\n#include "MapSettingsHtml.h"', '#include "MapSettingsHtml.h"\n' + MAP_GATE_LINE)],
+                 {"D5"}),
 }
 
 # The instrument's two directions (registered with L1's fix): none is a {CD4}-set plant. Each runs in its own copy and is
@@ -170,7 +212,7 @@ def run_check(tree):
     m = sc.COUNT.search(c.stdout)
     if c.returncode not in (0, 1) or not m or int(m.group(1)) != SOURCE_CHECKS:
         return None, f"the check did not run as {SOURCE_CHECKS} row(s) (exit {c.returncode})\n" + c.stdout + c.stderr
-    return {mm.group(1) for mm in re.finditer(r"^\s*FAIL\s+(CD\d+b?|CB-B\d+|CB\d+b?)\b", c.stdout, re.M)}, None
+    return {mm.group(1) for mm in re.finditer(r"^\s*FAIL\s+([A-Za-z][\w-]*):", c.stdout, re.M)}, None
 
 
 def control_tree(td, tag, spec):
@@ -198,7 +240,7 @@ def run_raw(tree):
 
 
 def real_files():
-    return [os.path.join(ROOT, p) for p in (AMH, AMCPP, PLACES)]
+    return [os.path.join(ROOT, p) for p in (AMH, AMCPP, PLACES, CHROME)]
 
 
 def main():

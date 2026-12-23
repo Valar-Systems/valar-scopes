@@ -19,6 +19,8 @@ constexpr int URL_Y   = 164;   // "http://<address>" -- what a customer types if
 constexpr int ID_Y    = 180;   // the device id
 constexpr int HINT_Y  = 194;   // "phone on home wifi?" (joined units)
 constexpr int RESET_Y = 210;   // "[ Reset ]" -- a touch control
+constexpr int RESET_HIT_ABOVE = 8;   // its tap box starts this far above RESET_Y (a fingertip's padding); it
+                                     // ends RESET_Y + the font's line height below (DrawConnect)
 
 // Transcribed from QrRender.h: the encoder never goes past version 3, and the symbol carries a
 // 4-module quiet zone on every side.

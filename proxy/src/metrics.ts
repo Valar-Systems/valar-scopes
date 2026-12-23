@@ -9,7 +9,9 @@ export interface RequestMetric {
   ms: number;
   model: string;
   colo: string;
-  cache?: string; // HIT | STALE | MISS (blips), HIT | MISS (enrich KV)
+  // HIT | STALE | MISS (blips); HIT | MISS (enrich KV), SKIP (enrich, a non-ICAO address: no lookup) and SANTA
+  // (enrich, his card or the empty one: no lookup; 24-25 Dec 2026). Only HIT and STALE are ever sampled.
+  cache?: string;
   upstream?: string;
   upstreamMs?: number;
   // The authenticated device id, or "" -- see setDeviceAttribution() for why
@@ -420,7 +422,7 @@ export function recordBoot(env: Env, raw: string | null, model: string, fw: stri
 
 // X-Blip-Usage: "<cardOpens>,<radar>,<list>,<stats>,<follow>,<claims>,<followEnabled>,<uptimeHours>"
 // sent by a device at most once an hour on a check-in it was making anyway
-// (include/UsageReport.h). Anonymous COUNTS of feature use.
+// (include/UsageReport.h). COUNTS of feature use, kept against the device's identifier.
 //
 // WHAT IT CARRIES AND WHAT IT CANNOT. Counts of how often features are used --
 // never what the use was about. No aircraft, no callsign, no tail number, no

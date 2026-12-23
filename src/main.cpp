@@ -16,6 +16,7 @@
 #include "SplashScreen.h"
 #include "Board.h"
 #include "BuildIdentity.h"
+#include "DsiCount.h"   // REG-P4-FLICKER: an empty inline unless -DBLIPSCOPE_DSI_COUNT on the P4
 #include "DeviceIdentity.h"
 #include "FactoryReset.h"
 #include "ConfigMigration.h"
@@ -23,6 +24,8 @@
 #include "TlsAllocator.h"
 #include "HeapHealth.h"
 #include "WiFiManagerHelpers.h"
+#include "HostWifiCopyEsp.h"  // REG-WIFI-HOST: the P4 keeps its Wi-Fi across a restart
+#include "ApStaListWrap.h"    // REG-P4-STALIST: the P4's station count from events, not an RPC
 #include "ConfigurationWebServer.h"
 #include "HttpRequestManager.h"
 #include "OpenSkyAuthTokenHandler.h"
@@ -37,6 +40,7 @@
 #include "JoinDiagScreen.h"   // bench-only Wi-Fi join diagnostic; see the header
 #endif
 #include "NightOverride.h"
+#include "DispSpeed.h"        // the screen-speed switch (v20): "disp-speed" -> the display bus clock
 
 // JoinFailure.h duplicates the SDK's reason codes so it can stay pure and be
 // host-tested. That duplication is a transcription, and a transcription is the
@@ -48,6 +52,8 @@ static_assert(joinfail::R_4WAY_HANDSHAKE_TIMEOUT == WIFI_REASON_4WAY_HANDSHAKE_T
 static_assert(joinfail::R_NO_AP_FOUND            == WIFI_REASON_NO_AP_FOUND, "");
 static_assert(joinfail::R_AUTH_FAIL              == WIFI_REASON_AUTH_FAIL, "");
 static_assert(joinfail::R_HANDSHAKE_TIMEOUT      == WIFI_REASON_HANDSHAKE_TIMEOUT, "");
+static_assert(joinfail::R_ASSOC_LEAVE            == WIFI_REASON_ASSOC_LEAVE, "");
+static_assert(joinfail::R_STA_LEAVING            == WIFI_REASON_STA_LEAVING, "");
 // The active app is a compile-time choice: the radar (default), the FEATURE_EAM monitor, the
 // FEATURE_SPACE (Spacescope) monitor, the FEATURE_SEISMIC earthquake radar, the FEATURE_BIRDING
 // sightings radar, the FEATURE_FISHING (Reelscope) console, the FEATURE_CLAUDESCOPE usage gauge,
@@ -500,6 +506,17 @@ void setup()
 
   variant::BoardPreInit();
 
+  // THE SCREEN-SPEED SWITCH (include/DispSpeed.h). The display bus's write clock is chosen HERE, before tft.init(),
+  // and nowhere else: a change on the config page restarts the board once to come back through this line. Only an
+  // image whose env sets BLIPSCOPE_DISP_FAST_HZ has the switch ([env:blipscope-s3-128]); every other image keeps the
+  // variant's clock. Read-only: the key is written only by /save. An unreadable value boots the standard clock. The
+  // [display] line below prints the result, after the USB-CDC wait, so a trace opened at boot receives it.
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  const dispspeed::Stored dispSpeed = dispspeed::Classify(configServer.HasStoredKey(dispspeed::kKey),
+                                                          configServer.GetStoredString(dispspeed::kKey).c_str());
+  tft.SetBusWriteHz(dispspeed::ClockHz(dispSpeed, BLIPSCOPE_DISP_FREQ_WRITE, BLIPSCOPE_DISP_FAST_HZ));
+#endif
+
   // initialise LGFX + screen. init() returns false if the panel/bus didn't come up (on an
   // RGB panel that means the framebuffer/bus init failed -> nothing scans out).
   const bool panelOk = tft.init();
@@ -576,6 +593,16 @@ void setup()
   Serial.printf("[disp] tft.init=%d %dx%d  backbuffer %s; psram_free=%u heap_free=%u\n",
                 panelOk, (int)tft.width(), (int)tft.height(), spriteBuf ? "ok" : "ALLOC FAILED",
                 (unsigned)ESP.getFreePsram(), (unsigned)ESP.getFreeHeap());
+#if defined(BLIPSCOPE_DSI_COUNT)
+  dsicount::Start();   // REG-P4-FLICKER: the DSI underrun counter, bench image dsicount only
+#endif
+  // The display clock, read back from the bus config (not the macro), once per boot, so every later check READS the
+  // clock instead of trusting a setting. An image without the switch prints its variant's clock and says so.
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  Serial.printf("[display] clock=%lu Hz (disp-speed=%s)\n", (unsigned long)tft.BusWriteHz(), dispspeed::Name(dispSpeed));
+#else
+  Serial.printf("[display] clock=%lu Hz (no switch)\n", (unsigned long)tft.BusWriteHz());
+#endif
 
 #ifdef BLIPSCOPE_BRINGUP_DIAG
   // Bring-up only (behind a per-env flag): cycle full-screen colours straight to the panel so we
@@ -623,7 +650,9 @@ void setup()
   // These fire on the WiFi event task even while autoConnect() blocks below.
   WiFi.onEvent([](arduino_event_id_t event, arduino_event_info_t info) {
     switch (event) {
+      // The setup page's latest Save follows these events (JoinFailure.h SaveAttempt): a few plain writes under a spinlock.
       case ARDUINO_EVENT_WIFI_STA_START:
+        savewatch::With([](joinfail::SaveAttempt& a) { a.Started(); });
         // Re-apply the hostname the instant the STA interface starts -- before the DHCP
         // request goes out -- so it's sent as DHCP option 12 and the router registers it.
         // That's what lets Angry IP Scanner (and the router's device list) resolve the
@@ -633,15 +662,21 @@ void setup()
         // Full TX power (chip default) for best range. Both setters require a started STA,
         // which is exactly what this event signals.
         WiFi.setTxPower(WIFI_POWER_19_5dBm);
-        Serial.printf("[WiFi] STA started; hostname=%s, TX 19.5dBm\n", DeviceIdentity::Name().c_str());
+        Serial.printf("[WiFi] STA started; TX 19.5dBm\n");
+        break;
+      case ARDUINO_EVENT_WIFI_STA_STOP:
+        // For the log only: it was not seen after every failed join (JoinFailure.h), so nothing may rest on it.
+        Serial.println("[WiFi] STA stopped");
         break;
       case ARDUINO_EVENT_WIFI_STA_CONNECTED:
-        Serial.printf("[WiFi] Associated with \"%s\", waiting for IP...\n", WiFi.SSID().c_str());
+        savewatch::With([](joinfail::SaveAttempt& a) { a.Associated(); });
+        Serial.printf("[WiFi] Associated, waiting for IP...\n");
 #ifdef BLIPSCOPE_JOIN_DIAG
         joindiag::RecordAssociated(WiFi.SSID().c_str()); // POD write only
 #endif
         break;
       case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+        savewatch::With([](joinfail::SaveAttempt& a) { a.GotAddress(); });
         Serial.printf("[WiFi] CONNECTED  IP=%s  RSSI=%d dBm\n",
                       WiFi.localIP().toString().c_str(), WiFi.RSSI());
 #ifdef BLIPSCOPE_JOIN_DIAG
@@ -652,10 +687,10 @@ void setup()
         const auto reason = (wifi_err_reason_t)info.wifi_sta_disconnected.reason;
         Serial.printf("[WiFi] DISCONNECTED  reason=%d (%s)\n",
                       reason, WiFi.disconnectReasonName(reason));
-        // RECORD ONLY -- one byte, no SPI, no allocation. The loop task turns
-        // this into a sentence on the glass after a failed portal provisioning;
+        // RECORD ONLY -- no SPI, no allocation. The setup watcher turns this into
+        // a sentence on the glass, when there is enough to say one;
         // see JoinFailure.h for why the screen and not the setup page.
-        joinfail::RecordReason((uint8_t)reason);
+        savewatch::With([reason](joinfail::SaveAttempt& a) { a.Failed((uint8_t)reason); });
 #ifdef BLIPSCOPE_JOIN_DIAG
         // RECORD ONLY. Rendering from here would put a blocking SPI write on the
         // WiFi event task and perturb the timing this exists to measure.
@@ -683,8 +718,9 @@ void setup()
 #endif
         if (reason == WIFI_REASON_NO_AP_FOUND)
           Serial.println("       SSID not found: check spelling/range. The ESP32-C3 is 2.4GHz-only and cannot see 5GHz networks.");
-        else if (reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
-                 reason == WIFI_REASON_AUTH_EXPIRE)
+        else if (reason == WIFI_REASON_AUTH_EXPIRE)
+          Serial.println("       The router did not finish the first exchange: busy, or out of range. Not proof of a wrong password.");
+        else if (reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT)
           Serial.println("       Auth/key mismatch: most likely a wrong password.");
         else if (reason == WIFI_REASON_HANDSHAKE_TIMEOUT)
           Serial.println("       Handshake frames lost (not a key mismatch): RF/power instability or weak signal. Try lower TX power / better supply.");
@@ -695,6 +731,14 @@ void setup()
     }
   });
 
+  // REG-WIFI-HOST D2. On a P4 the radio forgets its network at every boot (HostWifiCopy.h says why). Put the P4's
+  // own copy back into it HERE, before ConfigureWiFiManager asks whether credentials exist: from this line the
+  // portal timeout, TryFastJoin and autoConnect all see what an S3 sees. Empty on every S3.
+  hostwifi::SeedAtBoot();
+  // REG-P4-STALIST fix (b3): on the P4 the setup network's station count comes from the radio's events, not an RPC
+  // that crashes when the C6 does not answer. Installed before any portal can start. Nothing on every other env.
+  apsta::Install();
+
   WiFiManagerHelpers::ConfigureWiFiManager(wm, tft, backbuffer);
 
   // Touch-to-forget, checked BEFORE any join attempt so it works even when the
@@ -702,13 +746,18 @@ void setup()
   // BootTouchToForget for why the window is that shape (the touch has to ARRIVE
   // after tft.init(), because tft.init() erases one that was already there).
   //
-  // STILL A PRESS-AND-HOLD, AND SCHEDULED FOR REMOVAL. The CST816D may report
-  // no change interrupt under a static contact, which is what COM119 is
-  // currently measuring; this gesture is on the wrong side of that. It stays
-  // ONLY because it is presently the sole recovery path when touch works but
-  // the network is unreachable, and deleting it before the five-power-cycle
-  // failsafe is proven on hardware would leave that gap open. Removal is gated
-  // on that evidence, not on the replacement merely being written.
+  // STILL A PRESS-AND-HOLD. The CST816D may report no change interrupt under a
+  // static contact, which is what COM119 is currently measuring; this gesture is
+  // on the wrong side of that.
+  //
+  // CORRECTED 2026-12-22: this comment used to say the hold waits on a
+  // "five-power-cycle failsafe" being proven on hardware. NO SUCH FAILSAFE EXISTS
+  // in the tree; nothing was ever written to replace this gesture. Nor is the hold
+  // the sole way out when saved Wi-Fi cannot be reached: the setup hotspot comes
+  // up, its screen says so (SetupTitle.h, "CAN'T REACH WI-FI"), and joining it
+  // picks a new network. The hold is the way to forget the saved network without
+  // joining anything. Do not remove it until a replacement exists and is proven
+  // on hardware.
   if (WiFiManagerHelpers::BootTouchToForget(tft, backbuffer)) {
     factoryreset::Perform(factoryreset::Tier::Wifi, [&wm]() { wm.resetSettings(); });
     DrawSplash(tft, backbuffer, "Wi-Fi cleared", "Restarting into setup...");
@@ -730,6 +779,9 @@ void setup()
   // device, that node gone). See WiFiManagerHelpers for the full rationale.
   bool connected = WiFiManagerHelpers::TryFastJoin();
   if (!connected) {
+    // REG-P4-STALIST fix (a): autoConnect re-initialises the driver, which on a P4 wipes the seed; hand WiFiManager
+    // the copy itself so its join does not depend on the radio keeping anything. Nothing on every other env.
+    hostwifi::PreloadInto(wm);
     connected = wm.autoConnect(WiFiManagerHelpers::WiFiManagerName().c_str());
     // The portal is over: stop the setup screen's watcher BEFORE anything else draws.
     WiFiManagerHelpers::StopSetupWatcher();
@@ -765,15 +817,18 @@ void setup()
       // false and alarming. Same reason code, opposite meaning, decided by who
       // asked.
       if (WiFiManagerHelpers::PortalProvisioned()) {
-        const joinfail::Advice a = joinfail::AdviceFor(joinfail::LastCause());
+        bool saveSeen = false;
+        const joinfail::Verdict v = savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen);
+        const uint8_t why = v.given() ? v.reason : joinfail::R_NOT_SAID;
+        const joinfail::Advice a = joinfail::AdviceFor(joinfail::Classify(why));
         Serial.printf("[WiFi] portal provisioning FAILED: reason=%u -> \"%s\"\n",
-                      (unsigned)joinfail::LastReason(), a.l0);
+                      (unsigned)why, a.l0);
         // PERSIST BEFORE SHOWING. The splash below lasts 8 s and is then replaced
         // by the setup screen -- a toast timed to land while the owner is still
         // looking at their phone. Persisting it puts the same answer on the setup
         // screen they come back to, so the diagnosis outlives the moment nobody
         // was watching. Cleared by a successful join, never by a timer.
-        WiFiManagerHelpers::PersistJoinFailure(joinfail::LastReason());
+        WiFiManagerHelpers::PersistJoinFailure(why);
         DrawSplash(tft, backbuffer, a.l0, a.l1, a.l2);
         delay(8000);   // still shown, for whoever IS looking
       } else {
@@ -793,7 +848,15 @@ void setup()
   //
   // That is the FIRST-RUN path for every customer -- a factory-fresh unit has no
   // saved credentials, so it always arrives here. See PortalProvisioned().
+  //
+  // REG-WIFI-HOST D3, first: keep a CONFIRMED join in the P4's own NVS before that restart, because on a P4 the
+  // restart is exactly what loses it. After a join, never at the portal's save callback, which fires before the
+  // join is tried. Writes only when the pair changed. Empty on every S3.
+  if (connected) hostwifi::KeepIfJoined();
   if (WiFiManagerHelpers::PortalProvisioned()) {
+    // THE JOIN IS RECORDED HERE TOO. This restart comes before the line further down that records it, so a unit whose first
+    // tries were rejected kept a stored WRONG PASSWORD about a password that worked, for its next setup screen to show.
+    if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);
     Serial.println("[WiFi] provisioned via the portal -- restarting so the config server can bind :80");
     DrawSplash(tft, backbuffer, "Wi-Fi saved", "Starting up...");
     delay(1200);
@@ -941,6 +1004,22 @@ void loop()
     delay(1000); // let the HTTP response flush, and let the user read the screen
     ESP.restart();
   }
+
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+  // THE SCREEN-SPEED SWITCH: a saved CHANGE of "disp-speed" restarts the board ONCE, here on the loop task, after
+  // /save has queued its reply -- the clock is applied only before tft.init() (include/DispSpeed.h). An unchanged value,
+  // a refused one and a save without the field never set this. After the reset tier above, so a reset requested in the
+  // same pass wins.
+  if (configServer.ConsumeDisplayRestart()) {
+    Serial.println("[display] disp-speed changed -- restarting once to apply it");
+#if defined(BLIPSCOPE_PUSH_TASK)
+    pushtask::Quiesce();   // M3: this splash writes the panel directly; no push may be in flight
+#endif
+    DrawSplash(tft, backbuffer, "Screen speed", "Restarting...");
+    delay(1000); // let the HTTP response flush, and let the user read the screen
+    ESP.restart();
+  }
+#endif
 
   // REACHABILITY WATCHDOG. The block below watches ASSOCIATION; this one watches
   // whether traffic actually moves, and they are not the same failure. On
@@ -1163,9 +1242,11 @@ void loop()
 #if defined(BLIPSCOPE_PUSH_TASK)
     // M3: frame N goes to the push task, and the loop moves on to frame N+1. The Pushed phase and
     // FrameDone are set by the push task when the send completes (docs/m3-push-task.md, section 5).
+    static_assert(variant::UI_SCALE == 1, "the push task sends the frame at SCREEN_SIZE with pushImageDMA, "
+                                          "so a panel that shows the UI scaled (board::Present) cannot use it");
     pushtask::HandOver();
 #else
-    backbuffer.pushSprite(0, bandY);
+    board::Present(tft, backbuffer, bandY);   // REG-U U2: pushSprite on every SKU but the 4-inch
     framebuf::SetPhase(framebuf::kPhasePushed);    // diag only (A9.22)
 #endif
 #ifdef FEATURE_WEATHERSCOPE

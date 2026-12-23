@@ -8,7 +8,7 @@ import {
   parseAdsbdbAircraft,
   parseAdsbdbRoute,
 } from "./adsbdb";
-import { adsbFi, adsbFiB } from "./adsb_fi";
+import { adsbFi, adsbFiB, adsbFiDataMode } from "./adsb_fi";
 import { airplanesLive } from "./airplanes_live";
 import {
   breakerAllows,
@@ -35,7 +35,7 @@ export const FEEDS: UpstreamAircraftFeed[] = [adsbLol, adsbLolB, adsbFi, adsbFiB
 //               shared per-colo egress, not adsb.fi policy -- both relay IPs answer
 //               200 unauthenticated. The reorder went in THAT DAY, on those
 //               operational grounds. (Landed 2026-07-31, commit 8ad96e0.)
-//   2026-08-05  Samuli's written grant arrived: commercial use for a paid hardware
+//   2026-08-05  adsb.fi's written grant arrived: commercial use for a paid hardware
 //               product "including the caching system", conditional on the Open Data
 //               API rate limit and nothing else.
 //
@@ -220,7 +220,9 @@ export function enabledFeeds(env: Env): UpstreamAircraftFeed[] {
   return FEEDS.filter((f) => f.enabled(env));
 }
 
-export function feedHealth(env: Env): { id: string; enabled: boolean; state: "closed" | "open"; reason?: string }[] {
+export function feedHealth(
+  env: Env,
+): { id: string; enabled: boolean; state: "closed" | "open"; reason?: string; via?: "data" }[] {
   // THE ROUTE SOURCES BELONG HERE TOO. /healthz listed the four AIRCRAFT feeds
   // and nothing else, so during a five-day fleet-wide route blackout it read
   // `"ok":true` with every upstream `"closed"` -- accurately, about a subsystem
@@ -231,7 +233,14 @@ export function feedHealth(env: Env): { id: string; enabled: boolean; state: "cl
   // tells a DEVICE whether the position picture is trustworthy, and a dead route
   // source must not make a device believe the sky is down.
   return [
-    ...FEEDS.map((f) => ({ id: f.id, enabled: f.enabled(env), state: breakerState(f.id) })),
+    // `via: "data"` on adsb_fi only while it reaches adsb.fi's paid Data API (adsb_fi.ts); absent in relay mode, so
+    // that /healthz is byte-identical to before until data mode is on.
+    ...FEEDS.map((f) => ({
+      id: f.id,
+      enabled: f.enabled(env),
+      state: breakerState(f.id),
+      ...(f === adsbFi && adsbFiDataMode(env) ? { via: "data" as const } : {}),
+    })),
     { id: ROUTE_BREAKER_ID, enabled: true, state: breakerState(ROUTE_BREAKER_ID) },
     {
       id: ADSBDB_BREAKER_ID,
@@ -418,10 +427,13 @@ export async function fetchPointChain(
   // buckets of the same tile disagree about which relay owns them.
   const feeds = ordered(env, POINT_ORDER, `${latQ},${lonQ},${distNm}`);
   const maxAgeMs = intEnv(env.BLIPS_FEED_MAX_AGE_MS, DEFAULT_FEED_MAX_AGE_MS);
-  // Freshest degraded answer seen so far. A stale picture still beats no picture, so
-  // we never DISCARD one -- we only decline to stop walking the chain on it. This
-  // makes the fix strictly non-regressive: every request that used to get data still
-  // gets data, and some now get fresher data from a feed we previously never reached.
+  // Freshest degraded answer seen so far. The chain never DISCARDS one -- it only
+  // declines to stop walking on it, so some requests now get fresher data from a feed
+  // we previously never reached. It returns ANY age; whether a device is SERVED it is
+  // not decided here. /v1/blips refuses a picture older than MAX_PICTURE_AGE_S
+  // (src/pictureage.ts, applied in blips.ts served()), so "every request that used to
+  // get data still gets data" no longer holds past that age -- by design (ghosts,
+  // 2026-12-08: a 27-minute-old picture drew ~35 aircraft that were not there).
   let bestStale: PointResult | null = null;
   let bestStaleAgeMs = Infinity;
 
@@ -474,7 +486,8 @@ export async function fetchPointChain(
       logUpstream(feed.id, "point", false, Date.now() - started, err);
     }
   }
-  // Every feed was degraded (or failed): serve the freshest picture anyone had.
+  // Every feed was degraded (or failed): return the freshest picture anyone had. Its
+  // caller stores it; the age ceiling in blips.ts decides whether it is served.
   return bestStale;
 }
 

@@ -16,7 +16,7 @@
 #include "Logbook.h"
 #include "FactoryReset.h"
 #include "MqttPublisher.h"
-#include "UsageStore.h"  // anonymous feature-use counters (README "Telemetry")
+#include "UsageStore.h"  // feature-use counters (README "Telemetry")
 #include "StarvationPolicy.h"  // the starvation watch's rule and the starved-seconds accrual
 #include "LGFX.h"
 #include "BandCanvas.h"
@@ -26,10 +26,14 @@
 #include "FollowArc.h" // Follow Mode arc-face arithmetic (spec 8)
 #include "FollowRouting.h" // which face, and whether a swipe can produce one
 #include "FollowLog.h" // Follow Mode post-flight record (spec 11)
+#include "NtfyPost.h"  // a phone alert's kind, and the one line serial may say about it (pure)
 #include "CloudFeed.h" // no-op unless FEATURE_CLOUD_FEED
 #include "WxPolicy.h" // weather under the planes: when to fetch, what to keep (pure; WD3)
 #include "WxS2.h"     // weather under the planes: its colours, looks A and B (pure; WD4)
 #include "WxSweep.h"  // the sweep over the weather, looks 3 and 4 (pure; WD6)
+#include "MarkerShape.h" // the aircraft marker and its black edge, kept as a finished shape (pure)
+#include "PrefixMatch.h"     // "Color these aircraft": the list rule, refused whole over its limits (pure)
+#include "HighlightColors.h" // "Color these aircraft": the colour, hl-color an index into the table (pure)
 // THE MAP FETCH BEGIN
 // The map package under the radar (docs/blipscope-map-client-steps.md, step A). BUILT ONLY UNDER THE ONE SWITCH, like
 // the weather (WxLayerSwitch.h: weather and maps ship together), and NEVER INTO THE WEB RENDERER: the website draws no
@@ -40,6 +44,8 @@
 #include "BasemapPackage.h" // bmpk::Package: the gate's accepted package, pointing into the landing buffer
 #include "MapPolicy.h"      // when to ask, and what each answer means (pure; CA4-CA11)
 #include "MapQuery.h"       // the request for the stored config (pure; CA1-CA3)
+#include "ConfigMigration.h" // step D: the map's two toggles resolve through ResolveToggle (DO1, DN1)
+#include "MapTerrain.h"     // step D: the Terrain shading setting (pure; D1)
 #endif
 // THE MAP FETCH END
 // THE MAP DRAW BEGIN
@@ -63,9 +69,15 @@
 #endif
 // THE MAP DRAW END
 #include "OverlapCount.h" // what collides with what on the radar (pure)
+#include "PollCadence.h" // when the next feed request is due: the pace, and the board's own share of a slower one (pure)
 #include "RadarZoom.h" // swipe-to-zoom: the ladder, one step, the idle test (pure)
 #include "LongPressPolicy.h" // long press to toggle zoom: ring, threshold, rejoin (pure)
 #include "TouchWedgeCap.h" // the touch-wedge reboot cap's driver, shared with Weatherscope (host-tested)
+#include "ConfigMigration.h" // ResolveToggle: the auto card's switch, read the same way as the config page reads it
+#include "AutoCard.h" // #427: the auto card's rule -- which contact, when it opens, when it closes (pure, host-tested)
+#include "PictureAge.h"   // the ghosts rule: never merge an older picture, never alert from an old one (pure)
+#include "StaleLook.h" // what old data looks like: the steady brightness and the stale banner's box (pure)
+#include "ChromeBox.h" // the clock's and the page dots' rects, and the radar's keep-out list (pure)
 
 class AircraftManager
 {
@@ -84,6 +96,16 @@ private:
     /// Same class of mistake as inferring "no credentials" from an uninitialised
     /// struct: do not read an unset value out of a parsed default.
     bool hasLocation = false;
+
+    /// "Color these aircraft" (hl-list, hl-color). The list and its color live in ONE block in PSRAM, allocated once by
+    /// Initialise(); this object holds only the pointer, which sits in the 7-byte hole after hasLocation, so the
+    /// manager's size and the internal RAM do not change (the 1.28 rule: 0 B of fast memory). Null, or n == 0, colors
+    /// nothing. Matching copies nothing: MatchesHighlight reads the tracked strings in place.
+    struct HlBlock {
+        prefixmatch::List list;
+        uint8_t hlColor;  // an index into hlcolor::TABLE, checked by ColorIndexOf at load
+    };
+    HlBlock* hlList = nullptr;
 
     /// Full-screen "tell the customer what to do" state, drawn in place of the
     /// radar when no location has been set.
@@ -194,7 +216,7 @@ private:
     /// counted -- or, when that is wrong, being visibly not counted.
     void EnterScreen(Screen s);
 
-    /// Anonymous feature-use counters. Loop task only (it touches NVS).
+    /// Feature-use counters. Loop task only (it touches NVS).
     ///
     /// §17-adjacent and deliberately narrow: this object is handed COUNTS, never
     /// subjects. See include/UsageReport.h -- its report builder has no
@@ -544,6 +566,17 @@ private:
     bool alertOverhead = false;   // also raise an ntfy alert
     double overheadKm = 3.0;      // how close to the centre counts as "overhead"
 
+    // THE AUTO CARD (#427): a contact passing inside overheadKm opens its own card, silently, and the card closes by
+    // itself. The rule is include/AutoCard.h; these are its inputs and its one piece of state. Its own switch
+    // (lookup-card, default ON through ResolveToggle), independent of the ring and the phone alert above.
+    bool autoCardEnabled = autocard::DEFAULT_ON;
+    bool autoCardOpen = false;             // the card now open was opened by the auto card (touched or not)
+    autocard::Open autoCard{0, false};     // when it opened, and whether the owner has touched it since
+    bool haveLastAutoCard = false;         // an auto card has closed since boot (the gap applies)
+    uint32_t lastAutoCardEndMs = 0;        // when it closed, stamped in ExitDetail whoever closed it
+    uint32_t lastAutoCardCheckMs = 0;      // the open check runs every AUTO_CARD_CHECK_MS, not every frame
+    String autoCardLoading;                // the contact whose photo is being loaded for its auto card, or ""
+
     // Spotting logbook ("lifelist"): persistent tally of unique types/airlines/
     // countries seen. Opt-in, because it forces an adsbdb lookup on every contact
     // (to learn the type/airline) and writes to flash. Country + contact odometer
@@ -562,6 +595,8 @@ private:
 
     unsigned long fetchInterval = 0;
     unsigned long lastFetch = 999999;
+    pollcadence::Pace pollPace;   // when the next feed request is due (PollCadence.h)
+    uint32_t pollOwn = 0;         // this board's own number, for its share of a slower pace; never printed
 
     // True once the first feed fetch has populated trackedAircraft. Lets the new-contact
     // buzzer chirp (HAS_AUDIO boards) stay silent through the initial bulk population and
@@ -699,6 +734,18 @@ private:
     uint8_t* wxLayer565 = nullptr;    // the layer, RGB565, two bytes per screen pixel
     uint8_t* wxSweepSlice = nullptr;  // WD6: the wedge's slice per screen pixel, cleared as it is blended
     uint8_t* wxSweepSpans = nullptr;  // the B1 fix: each row's first and last marked column, 2 x SCREEN_SIZE int16
+#endif   // the kept markers are on every radar build: DrawRadar names them (WxOutlineNow() is false without the feed)
+    // The aircraft markers with their black edge, kept as finished shapes (include/MarkerShape.h). Null: the edge is drawn
+    // as 8 copies of the marker, as before (no PSRAM for the table, and always on the website).
+    markershape::Shape* markerShapes = nullptr;
+    uint8_t* markerScratchPx = nullptr;   // a new shape is drawn once into this 32 x 32 picture
+    LGFX_Sprite markerScratch;            // wraps markerScratchPx (markershape::AttachScratch, never setBuffer directly)
+    uint32_t markerFrame = 0;             // moves once a frame: a shape drawn in this frame is never replaced in it
+    // The [health] frame line's edge=<drawn>/<copies>/<full>, since boot, wrapping at 2^32 (docs/marker-shape.md): markers
+    // drawn with the black edge on; of those, drawn as the 8 copies; of those, because their set's 4 ways were all drawn
+    // in that frame (counted by markershape::Find).
+    uint32_t edgeDrawn = 0, edgeCopies = 0, edgeFull = 0;
+#ifdef FEATURE_CLOUD_FEED
     bool wxNeedsRebuild = false;     // a new crop (or view) has not been built into the layer yet
     wxs2::Look wxLook = wxs2::Look::A;   // the user's look ("wx-look", K1); A by default, Daniel's choice
     LGFX_Sprite wxSprite;             // wraps wxLayer565 (setBuffer): pushed in place of the frame clear
@@ -724,6 +771,12 @@ private:
     bool mapAllocFailed = false;       // the map stays off until the next config change
     size_t mapHeldLen = 0;             // the held package's length; 0 when none is held
     bmpk::Package mapPkg;              // the gate's accepted package, pointing into mapLanding
+    // Step D (docs/blipscope-map-client-steps.md): the map's settings, resolved at every Initialise. The map ON and its
+    // town names OFF when unset (ResolveToggle with MAP_DEFAULT_ON / MAP_NAMES_DEFAULT_ON); terrain Strong when unset
+    // or unknown (mapterrain::Resolve). Map off asks for nothing and draws today's frame; a held package stays held.
+    bool mapLayerOn = configmigration::MAP_DEFAULT_ON;
+    bool mapNamesOn = configmigration::MAP_NAMES_DEFAULT_ON;
+    mapterrain::Shading mapShade = mapterrain::Resolve(nullptr);
 #endif
     // THE MAP FETCH END
     // THE MAP DRAW BEGIN
@@ -894,6 +947,16 @@ private:
     // part of the honest total data age. Non-cloud sources leave the lag at 0.
     unsigned long lastGoodDataMs = 0;   // millis() at merge; 0 = no data yet
     unsigned long dataLagAtMergeMs = 0; // (device epoch - snapshot t) * 1000 at merge
+    // The ghosts rule (include/PictureAge.h): the newest snapshot t merged. A picture older than this is refused onto
+    // the keep path. Moves only through pictureage::Advance; 0 = nothing merged yet, or no clock to vouch for a t.
+    long newestPictureT = 0;
+#ifdef FEATURE_CLOUD_FEED
+    long mergedEpoch = 0;               // the last merged tile's t; 0 = none since Initialise (StaleLook.h, rule 6)
+    // Whose the two marks above are (pictureage::MarkFor). Initialise() runs on every settings save and moves placeSeq
+    // on; a cloud request takes it, and its answer brings it back.
+    uint32_t placeSeq = 0;
+    uint32_t mergedPlace = 0;           // the place of the last cloud or other feed answer
+#endif
 
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION -- a cloud 401/403 that has persisted, which is the one
@@ -1060,7 +1123,8 @@ private:
     // else the live dead-reckoned position at full brightness. Hit-testing uses the
     // position form too, so taps land on the blip as drawn, not where it really is.
     std::pair<float, float> RadarBlipPosition(const TrackedAircraft& tracked) const;
-    float RadarBlipBrightness(const TrackedAircraft& tracked) const;
+    // sweepHidden: the frame's SweepSuppressed(), read once in DrawRadar (include/StaleLook.h)
+    float RadarBlipBrightness(const TrackedAircraft& tracked, bool sweepHidden) const;
     // WHERE THE LABEL'S LINES ACTUALLY LAND -- chosen, capped and clipped once,
     // for both callers.
     //
@@ -1233,7 +1297,17 @@ private:
     // age too). Drawn as a small tag on the radar so a quietly-failing feed is
     // visible instead of a frozen-looking sky.
     bool IsDataStale() const;
-    void DrawStaleIndicator(BandCanvas& backbuffer) const;
+    // The banner's text, colour and box this frame -- the one computation DrawStaleIndicator paints and the badge
+    // keep-out reads (include/StaleLook.h). False when nothing shows.
+    bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;
+    bool StaleLineShows() const;   // StaleBanner's line, in any of its wordings; the auto card asks it too (#427)
+    void DrawStaleIndicator(BandCanvas& backbuffer) const;   // painted last on the radar screen (Draw)
+    // The NEEDS VERIFY remedy row under the banner: whether it is painted, its text and its place. One computation,
+    // read by DrawStaleIndicator and the badge keep-out (fe's ruling F-a). Leaves the canvas at text size 1.
+    bool StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, String& url, stalelook::Remedy& rr) const;
+    // The boxes painted over the radar's badges this frame, each only while drawn (REG_BADGES (H2), I6-I8): at most
+    // chromebox::kMaxKeepOuts, returns the count. Leaves the canvas at text size 1.
+    int BadgeKeepOuts(BandCanvas& c, chromebox::Rect* out) const;
 
 public:
     // Escalation ladder for stale data. The failure this exists to prevent is a
@@ -1252,6 +1326,10 @@ public:
         Aging,  // the picture is old enough that a glance must not read as live
         NoData, // past the dead-reckoning cap: stop presenting a plausible picture
     };
+
+    // The ladder's Aging point (see CurrentStaleStage for why 75 s). A class constant so the ghosts rule's alert gate
+    // (PictureFreshForAlert) reads the same number as the banner and the sweep, never a copy of it.
+    static constexpr unsigned long STALE_AGING_MS = 75000UL;
 
     // Age of the newest data we have merged, including the lag the snapshot
     // already carried. 0 before the first merge.
@@ -1372,6 +1450,11 @@ private:
     // in progressively without ever blocking the loop. Runs for the inspected
     // aircraft even when the radar's enrichment fields are disabled.
     void ProcessDetailLookups();
+    // ... the same steps for one tracked aircraft, whoever wants them: the open card, or the auto card before it opens.
+    void LoadDetails(const String& icao);
+    // Is this aircraft's photo decoded and in the photo sprite? The one test: the card draws its photo page by it, a tap
+    // turns the page by it, and the auto card opens by it.
+    bool PhotoHeld(const String& icao) const;
 
     // Queue type/operator/registration lookups for tracked aircraft via adsbdb.com,
     // one at a time and throttled, so enrichment never blocks the render loop.
@@ -1387,7 +1470,30 @@ private:
     {
         return ClassifyWatchlist(tracked) != WatchClass::None;
     }
+    // "Color these aircraft": the same prefix rule as the watchlist, on the stored hl-list. Display only -- it is read in
+    // DrawRadar and DrawList and nowhere that can alert (scripts/check_highlight_quiet.py holds that).
+    bool MatchesHighlight(const TrackedAircraft& tracked) const
+    {
+        return hlList != nullptr && hlList->list.n > 0 &&
+               prefixmatch::Classify(hlList->list, tracked.state.callsign.c_str(), tracked.state.icao24.c_str(),
+                                     tracked.registration.c_str(), tracked.typeCode.c_str()) != prefixmatch::Class::None;
+    }
+    uint32_t hlColor888() const
+    {
+        const hlcolor::Rgb& c = hlcolor::TABLE[hlList != nullptr ? hlList->hlColor : 0];
+        return lgfx::color888(c.r, c.g, c.b);
+    }
     bool IsOverhead(const TrackedAircraft& tracked) const; // within overheadKm of the centre
+    // The ONE distance from the radar centre that the ring, the tone, the phone alert and the auto card all read
+    // (dead-reckoned position). IsOverhead is this <= overheadKm, so the four can never disagree about "overhead".
+    float CentreDistanceKm(const TrackedAircraft& tracked) const;
+    void UpdateAutoCard(unsigned long now);     // #427: close an open auto card, or open one (AutoCard.h decides)
+    void AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now); // silent: no claim, no count
+    autocard::Photo AutoCardPhoto(const String& icao, const TrackedAircraft& tracked) const; // may its card open with a photo?
+    // The ghosts rule's alert gate (include/PictureAge.h, rules 3 and 4): may this contact raise "Look up!" (or an
+    // auto card)? Cloud only; OpenSky and a local receiver always may, as before. (The auto card has two stricter rules
+    // of its own on top, per board: AutoCard.h, Gate::cloudSource and Gate::staleLine.)
+    bool PictureFreshForAlert(const TrackedAircraft& tracked) const;
     // Score a freshly-enriched contact for "aircraft of the day" and adopt it if
     // it beats the day's current holder.
     void ConsiderAircraftOfDay(const TrackedAircraft& tracked, bool newType, bool newOperator);
@@ -1395,8 +1501,9 @@ private:
     // The Send* builders queue the POST onto the enrichment task (the loop must
     // never block on ntfy.sh -- it used to cost taps). They return false when the
     // depth-1 queue is busy, so the caller leaves the aircraft un-marked and the
-    // alert retries on a later tick instead of being lost.
-    bool QueueNtfyPost(const String& title, const String& tags, const String& body);
+    // alert retries on a later tick instead of being lost. They also return false when
+    // the ntfy address is empty: the customer has said "send nothing".
+    bool QueueNtfyPost(ntfypost::Kind kind, const String& title, const String& tags, const String& body);
     bool SendFlyoverNotification(const TrackedAircraft& tracked, bool military = false);
     bool SendOverheadNotification(const TrackedAircraft& tracked);
     bool SendEmergencyNotification(const TrackedAircraft& tracked);

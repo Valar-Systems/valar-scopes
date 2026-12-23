@@ -8,6 +8,9 @@
 #include "LocalOffset.h"
 #include "FollowLabel.h"
 #include "DiscGeometry.h"
+#include "BadgePlace.h"        // a radar badge near the edge goes to its aircraft's inner side (REG-BADGE-128)
+#include "NewFlags.h"          // the gold NEW: only the three nearest that qualify
+#include "ChromeBox.h"         // the clock's and the page dots' rects: drawn from here, kept out of by the badges
 #include "DisplayUnits.h"
 #include "RouteLabel.h"
 #include "ConfigMigration.h"
@@ -15,11 +18,14 @@
 #include "Registration.h"
 #include "LabelLines.h"
 #include "CardLayout.h"       // the detail card's vertical layout, graded on the host (#670)
+#include "PhotoCaption.h"     // the photo page's caption names the photo's type (pure, host-tested)
 
 #include <algorithm>
 #include <cmath>
 #include <time.h>
 #include <utility>
+#include <cstring>
+#include <vector>
 
 #include <WiFi.h> // WiFi.localIP() for the device address on the Stats screen
 
@@ -33,6 +39,11 @@
 // THE MAP FETCH BEGIN
 #ifdef BLIPSCOPE_MAP_FETCH
 #include "MapLayer.h"       // maplayer::Load: the gate (CRC and format section 8), run on the fetch task
+// The 480 map gate: a derived constant, not a product flag. The map's composite is maplayer::kSize px, so only a screen
+// of that size fetches, builds or copies it (MapEnabled, and the static_assert beside DrawMapBase's copy).
+namespace variant {
+constexpr bool MAP_LAYER = maplayer::DrawsAt(SCREEN_SIZE);
+}
 // A 200 the gate never read (over the cap, short or stalled): logged as "unread", never as a bmpk::Status it was not.
 constexpr uint8_t kMapWhyUnread = 0xFF;
 #endif
@@ -181,12 +192,19 @@ static bool g_cardBenchCloudDetails = false;
 // bezel and the N). The ZOOM tag mirrors that label across the centre line, so both
 // read this one value -- two copies of a layout number drift apart.
 static constexpr int RING_LABEL_OUTER_INSET = 14;
+// The stale banner's box (StaleBanner / DrawStaleIndicator; include/StaleLook.h): padding inside it, its corner
+// radius, and the gap left under the touch strip when the banner has to sit below that strip.
+static constexpr int STALE_PAD_X = 4;
+static constexpr int STALE_PAD_Y = 3;
+static constexpr int STALE_BOX_RADIUS = 3;
+static constexpr int STALE_STRIP_GAP = 2;
 #include "IcaoCountry.h"      // origin country from the ICAO address, for feeds that omit it
 #include "DeviceIdentity.h"
 #include "Layout.h"
 #include "StatsRowPriority.h"  // what this face drops when it fills, decided once
 #include "QrRender.h"
 #include "ConnectLayout.h"
+#include "TouchPoll.h"     // ReadTouch: the panel-to-UI touch conversion (REG-P4-TOUCHSCALE)
 static_assert(connectlayout::QR_MAX_VERSION == qr::MAX_VERSION && connectlayout::QR_QUIET == qr::QUIET,
               "ConnectLayout.h transcribes QrRender.h's limits; they disagree, so the strip-vs-QR bound is wrong");
 #include "Board.h"
@@ -222,15 +240,14 @@ constexpr int FULLBLEED_HINT_Y  = SCREEN_SIZE - 22; // "tap: details", size 1
 // THE ROW THAT DECIDES IS THE LOWEST ONE, NOT THE FIRST. A disc narrows across
 // the height of a glyph, so a string can begin comfortably inside the circle and
 // lose its first and last characters where it ends. Measured on the s3-128:
-// "representative photo" is 120 px at size 1; the chord at the caption's top row
+// "representative photo" (the caption until v21) is 120 px at size 1; the chord at the caption's top row
 // (y=218) is 138 px and at its bottom row (y=226) only 112 px. It fit where it
 // started and was clipped where it finished -- which is why it read as a font or
 // centring problem rather than a geometry one.
 //
-// MEASURED, NOT SHORTENED FOR EVERYBODY. The 412 and 480 panels have room for the
-// full phrase; picking the short string globally would spend their geometry on the
-// 240's problem. Same rule as everywhere else here -- no hardcoded 240, ask
-// Layout.h (see the multi-SKU section of CLAUDE.md).
+// THE ROOM TODAY (tests PC4): 104 px at 240, 138 at 412, 150 at 480. The caption is
+// "stock photo: " and a type of up to four letters, at most 102 px, so every panel
+// shows it whole. It's still measured on the panel it's on, never assumed.
 //
 // Only the caption is chosen this way. Text is NOT truncated to fit: a caption
 // clipped by software looks identical to one clipped by the bezel, and the whole
@@ -462,7 +479,7 @@ namespace {
 // clustered the whole list into the top-left quadrant of the 412 panel.)
 constexpr int LIST_ROW_TOP = 40;
 constexpr int LIST_ROW_H = 18;
-constexpr int LIST_BOTTOM_RESERVE = 38; // leaves the clock row (SCREEN_SIZE-30) clear; yields 9 rows on the 240 C3
+constexpr int LIST_BOTTOM_RESERVE = 38; // leaves the clock row (chromebox::ClockRowY) clear; yields 9 rows on the 240 C3
 constexpr int LIST_ROWS = (SCREEN_SIZE - LIST_ROW_TOP - LIST_BOTTOM_RESERVE) / LIST_ROW_H;
 // Row columns, relative to the centred block's left edge (block-relative, not absolute):
 constexpr int LIST_BLOCK_W  = 160; // nominal block width used to centre the columns (== the 240 C3's 40..200 span)
@@ -505,6 +522,7 @@ struct FetchRequest {
     String cloudBase;                // normalised proxy base URL (cloud + CloudConfig)
     String cloudKey;                 // X-Blip-Key value (cloud + CloudConfig)
     double rangeKm = 100.0;          // /api/v1/blipscope/blips r param
+    uint32_t place = 0;              // placeSeq when this was asked for (pictureage::MarkFor)
     String otaMem;                   // X-Blip-OTA-Mem value, "" when nothing to report.
                                      // Read (and cleared) on the LOOP task at request
                                      // build time -- TakeOtaMemReport touches NVS, and
@@ -538,6 +556,7 @@ struct FetchResult {
 #ifdef FEATURE_CLOUD_FEED
     bool cloudAuthRejected = false;  // the PROXY said 401/403: this board's key is refused
     long dataEpoch = 0;              // cloud blips snapshot time t (0 = not cloud)
+    uint32_t place = 0;              // the request's place, brought back (0 = not cloud)
     CloudFeed::Config config;        // CloudConfig kind only
     std::vector<CloudFeed::CloudAirport> airports; // Airports kind only
     int wxStatus = 0;                // Weather: HTTP status (<= 0 = network failure)
@@ -600,8 +619,10 @@ struct EnrichRequest {
     // return leg draws its card backwards. See routeCacheKey() in enrich.ts.
     float  acTrack = 0.0f;
     bool   hasTrack = false;
-    // Ntfy: the alert content, POSTed off-loop with the usual ntfy headers.
+    // Ntfy: the alert content, POSTed off-loop with the usual ntfy headers. The kind
+    // is what serial names; the title can be the followed flight and is never printed.
     String ntfyTitle, ntfyTags, ntfyBody;
+    ntfypost::Kind ntfyKind = ntfypost::Kind::COUNT;
     // Leaderboard: the JSON submission body, POSTed to cloudBase + /api/v1/blipscope/leaderboard.
     String lbBody;
 };
@@ -870,8 +891,9 @@ EnrichResult* postNtfy(HttpRequestManager& http, const EnrichRequest& req)
         req.url, req.ntfyBody,
         { { "Title", req.ntfyTitle }, { "Tags", req.ntfyTags } });
     res->definitive = result.success;
-    Serial.printf("[ntfy] %s -> %s\n", req.ntfyTitle.c_str(),
-                  result.success ? "sent" : result.errorMessage.c_str());
+    char line[80];
+    ntfypost::LogLine(req.ntfyKind, result.statusCode, line, sizeof(line));
+    Serial.println(line);
     return res;
 }
 
@@ -1089,6 +1111,15 @@ void AircraftManager::Initialise()
     // The map's request, from the STORED distance and the unit's exact factor (units::ToKm of 1 is the factor itself,
     // exactly), never from the view's float radii; the ladder just rebuilt above says which steps exist (step A, 1).
     MapConfigure(distance, units::ToKm(1.0, cfgUnit));
+    // Step D: the map's settings, as the page saved them (a save applies here, as today; nothing needs a reboot). The
+    // toggles through ResolveToggle and nothing else (DO1, DN1): unset or "" is ON. Terrain through mapterrain::Resolve
+    // (D1): unset or unknown is Strong. The map off asks for nothing (MapEnabled) and leaves a held package held, so
+    // turned back on it draws at the next shown frame with no new request (Q-D3: the query key is unchanged).
+    mapLayerOn = configmigration::ResolveToggle(configServer.GetStoredString("map-layer").c_str(),
+                                                configmigration::MAP_DEFAULT_ON);
+    mapNamesOn = configmigration::ResolveToggle(configServer.GetStoredString("map-names").c_str(),
+                                                configmigration::MAP_NAMES_DEFAULT_ON);
+    mapShade = mapterrain::Resolve(configServer.GetStoredString("map-terrain").c_str());
 #endif
     // THE MAP FETCH END
 #endif
@@ -1129,6 +1160,36 @@ void AircraftManager::Initialise()
 
     // a watchlist needs registration/type, so make sure metadata gets fetched
     if (!watchlist.empty()) metadataNeeded = true;
+
+    // "Color these aircraft" (hl-list, hl-color): ONE block in PSRAM, allocated on the first load and refilled on every
+    // load after it, so this object grows by a pointer only (AircraftManager.h). A stored list or color the rule refuses
+    // colors nothing, and serial says why: the reason and the entry's INDEX, never its text. metadataNeeded is left
+    // alone on purpose -- Highlight asks for no lookup of its own (a registration or type entry waits for one).
+    if (hlList == nullptr) {
+        hlList = (HlBlock*)heap_caps_malloc(sizeof(HlBlock), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (hlList == nullptr)
+            Serial.printf("[hl] no PSRAM for the list (%u B): nothing is colored\n", (unsigned)sizeof(HlBlock));
+    }
+    if (hlList != nullptr) {
+        hlList->list.n = 0;
+        hlList->hlColor = 0;
+        const String hlText = configServer.GetStoredString("hl-list");
+        int hlBad = -1;
+        const prefixmatch::ParseResult hlParsed = prefixmatch::Parse(hlText.c_str(), hlList->list, &hlBad);
+        if (hlParsed != prefixmatch::ParseResult::Ok)
+            Serial.printf("[hl] stored hl-list refused (%s, entry %d): nothing is colored\n",
+                          hlParsed == prefixmatch::ParseResult::TooMany ? "more than 16 entries"
+                                                                        : "an entry over 15 characters",
+                          hlBad);
+        const String hlColorText = configServer.GetStoredString("hl-color");
+        uint8_t hlIndex = 0;
+        if (hlcolor::ColorIndexOf(hlColorText.c_str(), hlIndex)) {
+            hlList->hlColor = hlIndex;
+        } else {
+            hlList->list.n = 0;
+            Serial.println("[hl] stored hl-color is not a colour this firmware has: nothing is colored");
+        }
+    }
 
     // ---- Follow Mode stage 1 (docs/follow-mode-consolidated.md §4, §14) ------
     //
@@ -1423,6 +1484,11 @@ void AircraftManager::Initialise()
     double lookupDist = configServer.GetStoredString("lookup-dist").toDouble();
     if (lookupDist <= 0.0) lookupDist = 3.0;
     overheadKm = units::ToKm(lookupDist, cfgUnit);
+    // The auto card (#427): its own switch, ON for everyone unless the owner unticked it. Read through ResolveToggle,
+    // as the config page reads it, so a key no page ever wrote (every device before this release) resolves ON with no
+    // migration -- test_autocard_settings.cpp proves no older page can have written it.
+    autoCardEnabled = configmigration::ResolveToggle(configServer.GetStoredString("lookup-card").c_str(),
+                                                     autocard::DEFAULT_ON);
 
     // Home Assistant / MQTT publishing (off by default).
     mqttEnabled = configServer.GetStoredString("mqtt") == "true";
@@ -1473,6 +1539,12 @@ void AircraftManager::Initialise()
     cloudUrl = CloudFeed::NormalizeBaseUrl(configServer.GetStoredString("cloud-url"));
     if (cloudUrl.isEmpty())
         cloudUrl = CloudFeed::NormalizeBaseUrl(CLOUD_FEED_BASE);
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+    // Ruling Q-ID, condition 1 (DeviceIdentity.h): a P4 with no identity is held on TEST-NET-1
+    // (RFC 5737, unroutable) WHATEVER the stored cloud-url says, so it can reach no backend at all.
+    if (!DeviceIdentity::Known())
+        cloudUrl = CloudFeed::NormalizeBaseUrl("https://192.0.2.1");
+#endif
     // Access key, in priority order: the user-editable override, then the key
     // burned in at assembly, then the compile-time default.
     //
@@ -1611,6 +1683,12 @@ void AircraftManager::Initialise()
     // a full interval; subtracting the interval (unsigned millis() wraparound)
     // makes the next "now - lastFetch >= fetchInterval" check true at any uptime.
     lastFetch = millis() - fetchInterval;
+    pollOwn = pollcadence::OwnNumber(DeviceIdentity::LeaderboardId().c_str());
+#ifdef FEATURE_CLOUD_FEED
+    // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
+    mergedEpoch = 0;
+    ++placeSeq;   // and no picture of the old one, even one still on its way, sets a mark for it (PictureAge.h)
+#endif
 
     // seed the touch clock to now, so enrichment is paused for the first few seconds after
     // boot/reload -- that gives the touch poll the bus first while the radar populates.
@@ -1643,6 +1721,16 @@ void AircraftManager::Update()
 #ifdef CARD_BENCH
     PollCardBench();
 #endif
+
+    // THE HOLD (include/StaleLook.h, rule 3): before the sweep advances and before anything below reads a position, so
+    // every reader this frame -- the sweep's paint, the merge's blend, the radar, the list, a tap -- sees one sky.
+    const stalelook::Hold holdBefore = TrackedAircraft::skyHold;
+    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);
+    // THE JUMP (StaleLook.h, rule 3): on the frame the hold releases, every contact with a fix since the stop
+    // finishes its blend, so it is drawn at its new place on this frame -- no slide from where it was held.
+    if (holdBefore.on && !TrackedAircraft::skyHold.on)
+        for (auto& [icao, t] : trackedAircraft)
+            if (stalelook::JumpOnRelease(holdBefore, TrackedAircraft::skyHold, t.lastSeen)) t.blendAlpha = 1.0f;
 
     // advance the radar sweep + paint the contacts it crossed this frame, before
     // any early-return below, so the beam keeps turning even while a card is open
@@ -1835,8 +1923,12 @@ void AircraftManager::Update()
     // `now`, and (unsigned)(now - newer) underflows to ~2^32 -- which fired this
     // auto-close on the first frame of every press while a card was open (closing
     // cards at press via the idle path, killing the photo-page flip and swipe-to-pin).
+    // NOT an untouched auto card (#427): it opens only after a quiet spell, usually far longer than 3 min, so this
+    // clock would shut it on its first frame. It closes by its own rule (UpdateAutoCard, below). Once touched it is
+    // the owner's card, and this idle clock runs from that touch as for any card.
     constexpr unsigned long CARD_IDLE_CLOSE_MS = 3UL * 60UL * 1000UL;
-    if (inDetail && (long)(now - lastTouchActivityMs) >= (long)CARD_IDLE_CLOSE_MS) {
+    if (inDetail && !(autoCardOpen && !autoCard.touched) &&
+        (long)(now - lastTouchActivityMs) >= (long)CARD_IDLE_CLOSE_MS) {
         Serial.println("[card] idle 3 min; auto-closing detail card");
         ExitDetail();
     }
@@ -1848,6 +1940,11 @@ void AircraftManager::Update()
     if (zoomIdx < zoomLadder.Top() &&
         radarzoom::IdleExpired(now, lastTouchActivityMs, ZOOM_IDLE_MS))
         ApplyZoom(zoomLadder.Top(), radarzoom::Edge::None, "idle");
+
+    // THE AUTO CARD (#427), before the inDetail return below: an open auto card must be able to close itself, and that
+    // return is exactly where every frame with a card up ends. Opening one also lands here, so a card it opens this
+    // frame pauses the feed from this frame on, as a tapped card does.
+    UpdateAutoCard(now);
 
     // While the detail card is open the radar isn't visible and the user is
     // interacting, so skip the radar's background network work below (metadata
@@ -1861,8 +1958,14 @@ void AircraftManager::Update()
     // ProcessDetailLookups()/ConsumeEnrichResults() above, and normal fetching
     // resumes the instant the card closes (lastFetch is already stale, so the next
     // Update() refreshes immediately).
-    if (inDetail)
+    // THE PHONE ALERTS CARRY ON BEHIND A CARD THAT OPENED BY ITSELF (#427; the owner, 2026-12-10). It opens on "Look up!"'s own
+    // trigger, so stopping here held the owner's alert back until it closed, or lost it. The alert is queued to the
+    // enrichment task, so it costs this loop nothing. A card the owner tapped, or touched, still pauses them, as before.
+    if (inDetail) {
+        if (autoCardOpen && !autoCard.touched)
+            ProcessAlerts();
         return;
+    }
 
     // Merge a completed background fetch into trackedAircraft. The blocking GET +
     // JSON decode already ran on the fetch task; this is just a fast map merge.
@@ -1935,8 +2038,9 @@ void AircraftManager::Update()
         // kick off the next fetch when due. Non-blocking: the loop keeps polling
         // touch and drawing while the request runs on the fetch task, so tapping a
         // plane during a refresh is no longer missed. The interval is the cadence
-        // machine's current state (config-driven active/idle/night in cloud mode).
-        if (now - lastFetch >= CurrentPollIntervalMs()) {
+        // machine's current state (config-driven active/idle/night in cloud mode); when it gets slower, the next one
+        // comes after the board's own share of it, so boards that restarted together part (docs/poll-share.md).
+        if (pollcadence::RequestDue(pollPace, now - lastFetch, CurrentPollIntervalMs(), pollOwn)) {
             lastFetch = now;
             RequestFetch();
         }
@@ -2034,7 +2138,8 @@ AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
     // it as live. 75 s is deliberately well past a few missed polls (which are
     // routine on every source) but well inside the span where someone would still
     // believe what they are looking at.
-    constexpr unsigned long AGING_MS = 75000UL;
+    // The number lives at class scope (STALE_AGING_MS) because the ghosts rule's alert gate reads it too.
+    constexpr unsigned long AGING_MS = STALE_AGING_MS;
     // Derived from the dead-reckoning cap itself, not copied from it: that is the
     // moment the sky freezes in place, so it is exactly the moment the display has
     // to stop implying the picture means anything. Bound to the source of truth so
@@ -2049,13 +2154,23 @@ AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
     return IsDataStale() ? StaleStage::Stale : StaleStage::Live;
 }
 
-// Render the ladder's banner. No String anywhere: a fixed stack buffer keeps the
-// render path allocation-free (this runs every frame while degraded).
-void AircraftManager::DrawStaleIndicator(BandCanvas& backbuffer) const
+// WHETHER THE STALE LINE SHOWS, in any of its wordings: STALE DATA, STALE 2m, NO DATA, or NEEDS VERIFY, which takes the
+// same place. One question with two askers: StaleBanner, which paints the line, and the auto card (#427), which does not
+// open while it shows (the owner, 2026-12-10). The board's state, not the screen's: only the radar paints the line.
+bool AircraftManager::StaleLineShows() const
 {
-    char buf[24];
-    uint32_t colour;
+    return NeedsReverify() || CurrentStaleStage() != StaleStage::Live;
+}
 
+// WHAT THE BANNER SHOWS, AND ITS BOX -- one computation (REG_STALEGLOW W5). DrawStaleIndicator paints exactly this, and
+// whatever must stay out of the banner's space (the badge placement's keep-out) reads exactly this, so the box a tag is
+// kept out of is the box that is painted. False when nothing shows. Leaves the canvas at the banner's text size.
+// No String anywhere: a fixed stack buffer keeps the render path allocation-free (it runs every frame while degraded).
+bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const
+{
+    if (!StaleLineShows())
+        return false;
+    stalelook::Family family = stalelook::Family::Verify;
 #ifdef FEATURE_CLOUD_FEED
     // CREDENTIAL REJECTION OUTRANKS STALENESS, and shares this one banner slot
     // rather than adding a second.
@@ -2071,75 +2186,136 @@ void AircraftManager::DrawStaleIndicator(BandCanvas& backbuffer) const
         // credential rotation lights this on every board at once, and the owner did
         // nothing wrong. It names the ACTION, not a fault.
         snprintf(buf, sizeof(buf), "NEEDS VERIFY");
-        backbuffer.setTextSize(1);
-        backbuffer.setTextColor(colour);
-        backbuffer.drawString(buf, SCREEN_SIZE_DIV_2 - (int)backbuffer.textWidth(buf) / 2, 14);
-
-        // THE REMEDY GOES WITH THE ERROR, IN THE SAME GLANCE.
-        //
-        // The fix for this state is a button on the config page, and until now
-        // this screen named the problem while the page's ADDRESS lived on a
-        // different screen -- where it is space-guarded and evicted by any device
-        // with a lifelist (see docs/stats-address-priority.md). So the product
-        // told the owner something was wrong and put the way to fix it somewhere
-        // they could not reliably reach. A red warning whose remedy is elsewhere
-        // is half a message.
-        //
-        // The IP and not the .local name, deliberately: the owner is holding the
-        // device, so the IP needs no disambiguation, and it resolves on Android
-        // and the Windows setups where mDNS does not. The name is recoverable
-        // from the quick-start card and from the setup hotspot's SSID; the IP is
-        // recoverable from nowhere but the router.
-        const IPAddress ip = WiFi.localIP();
-        if (ip != IPAddress((uint32_t)0)) {
-            const int lineH = backbuffer.fontHeight() > 0 ? backbuffer.fontHeight() : 8;
-            const int y2 = 14 + lineH + 2;
-            const String url = ip.toString();
-            // The chord at this height is narrow -- it is near the top of a round
-            // disc -- so the row goes through the same width rule as everything
-            // else rather than trusting that an IP happens to be short.
-            if ((int)backbuffer.textWidth(url) <= ChordWidthPx(y2, lineH)) {
-                backbuffer.drawString(url, SCREEN_SIZE_DIV_2 - (int)backbuffer.textWidth(url) / 2, y2);
-            }
-        }
-        return;
-    }
+    } else
 #endif
-
-    const StaleStage stage = CurrentStaleStage();
-    if (stage == StaleStage::Live)
-        return;
-
-    const unsigned long ageS = DataAgeMs() / 1000UL;
-
-    switch (stage) {
-        case StaleStage::Stale:
-            // As before: quiet amber, no number. A few missed polls is routine and
-            // does not deserve a countdown.
-            colour = lgfx::color888(255, 176, 40);
-            snprintf(buf, sizeof(buf), "STALE DATA");
-            break;
-        case StaleStage::Aging:
-            // Now it earns a number -- "how long has this been wrong?" is the
-            // question a user actually has, and an elapsed age answers it without
-            // needing them to have watched the whole time.
-            colour = lgfx::color888(255, 176, 40);
-            if (ageS < 600UL) snprintf(buf, sizeof(buf), "STALE %lum", ageS / 60UL);
-            else              snprintf(buf, sizeof(buf), "STALE %luh", ageS / 3600UL);
-            break;
-        case StaleStage::NoData:
-        default:
-            // Red, and no longer describing the aircraft as merely stale: at this
-            // point they are not a picture of anything.
-            colour = lgfx::color888(255, 64, 48);
-            if (ageS < 3600UL) snprintf(buf, sizeof(buf), "NO DATA - %lum", ageS / 60UL);
-            else               snprintf(buf, sizeof(buf), "NO DATA - %luh", ageS / 3600UL);
-            break;
+    {
+        const StaleStage stage = CurrentStaleStage();
+        const unsigned long ageS = DataAgeMs() / 1000UL;
+        // The wording and its box family live in StaleLook.h (rule 4); the colour is the rung's: amber while stale,
+        // red at NO DATA.
+        const stalelook::Rung rung = stage == StaleStage::Stale   ? stalelook::Rung::Stale
+                                   : stage == StaleStage::Aging   ? stalelook::Rung::Aging
+                                                                  : stalelook::Rung::NoData;
+        colour = rung == stalelook::Rung::NoData ? lgfx::color888(255, 64, 48) : lgfx::color888(255, 176, 40);
+        family = stalelook::Wording(rung, ageS, buf);
     }
 
-    backbuffer.setTextSize(1);
+    // LARGER, ON ITS OWN BOX (the owner, 2026-12-08): Font0 at twice its size -- 14 px capitals on the 1.28, the zoom
+    // overlay's size. The touch strip is painted after the banner, so while that strip shows the banner takes the
+    // first rows below it.
+    int belowY = 0;
+    if constexpr (variant::TOUCH_WATCHDOG) {
+        touchwedge::StripBox strip;
+        if (touchCap.Box(c, DeviceIdentity::LeaderboardId().c_str(), SCREEN_SIZE, &strip))
+            belowY = strip.y + strip.h + STALE_STRIP_GAP;
+    }
+    // THE BOX HOLDS ITS PLACE (the owner, 23:01Z, "STALE box: d"): as wide as the family's widest wording, whatever is
+    // shown, so it moves only when the family does -- once per stale episode, at NO DATA.
+    c.setTextSize(2);
+    box = stalelook::BannerBox((int)c.textWidth(stalelook::Widest(family, buf)), (int)c.fontHeight(), STALE_PAD_X,
+                               STALE_PAD_Y, belowY, SCREEN_SIZE);
+    return true;
+}
+
+// Render the ladder's banner, painted last on the radar screen (Draw): StaleBanner's text on StaleBanner's box.
+void AircraftManager::DrawStaleIndicator(BandCanvas& backbuffer) const
+{
+    char buf[24];
+    uint32_t colour = 0;
+    stalelook::Rect b{};
+    if (!StaleBanner(backbuffer, buf, colour, b))
+        return;
+    backbuffer.fillRoundRect(b.x, b.y, b.w, b.h, STALE_BOX_RADIUS, lgfx::color888(0, 0, 0));
+    backbuffer.drawRoundRect(b.x, b.y, b.w, b.h, STALE_BOX_RADIUS, colour);
     backbuffer.setTextColor(colour);
-    backbuffer.drawString(buf, SCREEN_SIZE_DIV_2 - (int)backbuffer.textWidth(buf) / 2, 14);
+    // Centred in the fixed box: STALE DATA and every 13-character NO DATA line sit at b.x + STALE_PAD_X, as before.
+    backbuffer.drawString(buf, b.x + (b.w - (int)backbuffer.textWidth(buf)) / 2, b.y + STALE_PAD_Y);
+    backbuffer.setTextSize(1);
+
+    // THE REMEDY GOES WITH THE ERROR, IN THE SAME GLANCE.
+    //
+    // The fix for this state is a button on the config page, and until now
+    // this screen named the problem while the page's ADDRESS lived on a
+    // different screen -- where it is space-guarded and evicted by any device
+    // with a lifelist (see docs/stats-address-priority.md). So the product
+    // told the owner something was wrong and put the way to fix it somewhere
+    // they could not reliably reach. A red warning whose remedy is elsewhere
+    // is half a message.
+    //
+    // The IP and not the .local name, deliberately: the owner is holding the
+    // device, so the IP needs no disambiguation, and it resolves on Android
+    // and the Windows setups where mDNS does not. The name is recoverable
+    // from the quick-start card and from the setup hotspot's SSID; the IP is
+    // recoverable from nowhere but the router.
+    //
+    // StaleRemedy says whether (NEEDS VERIFY only, with an address to show),
+    // what and where; the badge keep-out reads the same answer (fe's ruling F-a).
+    String url;
+    stalelook::Remedy rr{};
+    if (StaleRemedy(backbuffer, b, url, rr)) {
+        // Painted last with the banner, so it takes the banner's dark ground.
+        backbuffer.fillRect(rr.ground.x, rr.ground.y, rr.ground.w, rr.ground.h, lgfx::color888(0, 0, 0));
+        backbuffer.drawString(url, rr.textX, rr.textY);
+    }
+}
+
+// THE NEEDS VERIFY REMEDY ROW: whether DrawStaleIndicator paints it under `banner`, its text, and where. One
+// computation, read by the draw and by the badge keep-out (fe's ruling F-a: the remedy is part of the message, so no
+// tag sits under it). Leaves the canvas at text size 1.
+bool AircraftManager::StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, String& url,
+                                  stalelook::Remedy& rr) const
+{
+#ifdef FEATURE_CLOUD_FEED
+    if (!NeedsReverify()) return false;
+    const IPAddress ip = WiFi.localIP();
+    if (ip != IPAddress((uint32_t)0)) {
+        c.setTextSize(1);
+        const int lineH = c.fontHeight() > 0 ? c.fontHeight() : 8;
+        url = ip.toString();
+        // The chord under the banner is narrow -- it is near the top of a round disc -- so the row goes through the
+        // same width rule as everything else rather than trusting that an IP happens to be short.
+        return stalelook::RemedyRow(banner, (int)c.textWidth(url), lineH, SCREEN_SIZE, &rr);
+    }
+    return false;
+#else
+    (void)c;
+    (void)banner;
+    (void)url;
+    (void)rr;
+    return false;
+#endif
+}
+
+// THE BOXES PAINTED OVER THE RADAR'S BADGES THIS FRAME (REG_BADGES (H2), I6-I8), in chromebox::KeepOuts' order, each
+// only while it is drawn and each from the computation that draws it: KB1 the STALE box (StaleBanner) and, under
+// NEEDS VERIFY, its remedy row (StaleRemedy); KB2 the touch strip (touchCap.Box); KB3 the clock (ClockShown, and
+// ClockBox for the widest the radar's clock can be, "88:88"); KB4 the page dots (DotsBox of the dots drawn). Leaves
+// the canvas at text size 1: StaleBanner leaves it at the banner's, and BandCanvas has no getter to restore (I6).
+int AircraftManager::BadgeKeepOuts(BandCanvas& c, chromebox::Rect* out) const
+{
+    char buf[24];
+    uint32_t colour = 0;
+    stalelook::Rect sb{};
+    const bool staleShown = StaleBanner(c, buf, colour, sb);
+    const chromebox::Rect stale{ sb.x, sb.y, sb.x + sb.w, sb.y + sb.h };
+    String url;
+    stalelook::Remedy rr{};
+    const bool remedyShown = staleShown && StaleRemedy(c, sb, url, rr);
+    const chromebox::Rect remedy{ rr.ground.x, rr.ground.y, rr.ground.x + rr.ground.w, rr.ground.y + rr.ground.h };
+    bool stripShown = false;
+    chromebox::Rect strip{ 0, 0, 0, 0 };
+    if constexpr (variant::TOUCH_WATCHDOG) {
+        touchwedge::StripBox sbox;
+        if (touchCap.Box(c, DeviceIdentity::LeaderboardId().c_str(), SCREEN_SIZE, &sbox)) {
+            strip = chromebox::Rect{ sbox.x, sbox.y, sbox.x + sbox.w, sbox.y + sbox.h };
+            stripShown = true;
+        }
+    }
+    c.setTextSize(1);
+    const int clockH = c.fontHeight() > 0 ? c.fontHeight() : 8;
+    return chromebox::KeepOuts(staleShown ? &stale : nullptr, remedyShown ? &remedy : nullptr,
+                               stripShown ? &strip : nullptr, chromebox::ClockShown((long long)time(nullptr)),
+                               (int)c.textWidth("88:88"), clockH, CarouselCount(), SCREEN_SIZE, out);
 }
 
 #ifdef WX_LOOK_AB
@@ -2412,7 +2588,7 @@ void AircraftManager::RecordFrameUs(uint32_t frameUs)
     // equilibrium question, and a spot reading taken with the case open on a
     // bench answers nothing about a sealed enclosure.
     const float dieC = temperatureRead();
-    Serial.printf("[health] frame avg=%.1fms p95=%.1fms max=%.1fms  n=%u ap=%u resid=%+.1fms  heap free=%u largest=%u free8=%u psram_free=%u tlsOk=%d rej=%lu ball=%d/%lu  allocFail=%lu hardFail=%lu  tls=%lu/%lu  tlsmem=%lu/%lu/%lu  die=%.1fC  interval=%lums  bright=%u/%u%s%s\n",
+    Serial.printf("[health] frame avg=%.1fms p95=%.1fms max=%.1fms  n=%u ap=%u resid=%+.1fms  heap free=%u largest=%u free8=%u psram_free=%u tlsOk=%d rej=%lu ball=%d/%lu  allocFail=%lu hardFail=%lu  tls=%lu/%lu  tlsmem=%lu/%lu/%lu  die=%.1fC  edge=%lu/%lu/%lu  interval=%lums  bright=%u/%u%s%s\n",
                   avgMs, p95Ms, maxMs, (unsigned)trackedAircraft.size(), apCount, residualMs,
                   (unsigned)heapFree, (unsigned)largest, (unsigned)free8, (unsigned)psramFree, tlsOk,
                   (unsigned long)heaphealth::TrialRejectionCount(),
@@ -2430,6 +2606,8 @@ void AircraftManager::RecordFrameUs(uint32_t frameUs)
                   (unsigned long)tlsalloc::InternalAllocs(),
                   (unsigned long)tlsalloc::PsramFallbacks(),
                   dieC,
+                  // edge=<drawn>/<copies>/<full>: the black edge's kept shapes (docs/marker-shape.md). Since boot, mod 2^32.
+                  (unsigned long)edgeDrawn, (unsigned long)edgeCopies, (unsigned long)edgeFull,
                   CurrentPollIntervalMs(),
                   // bright=<applied>/<configured>, and NIGHT when the auto-dim is
                   // what put it there. The [dim] line already reports every change,
@@ -2799,7 +2977,8 @@ void AircraftManager::RecordFrameUs(uint32_t frameUs)
     // The 2026-08-02 scripted POST is the cause, and it did more damage than the
     // retraction above records. It wrote `false` for every checkbox absent from
     // the body -- and `info-callsign`, `info-speed` and `info-baroalt` were among
-    // them. They ship ON (see AIRCRAFT_INFO_FIELDS). The bench boards have been
+    // them. They shipped ON then (they default off since the owner's type-only
+    // ruling of 2026-11-25; see AIRCRAFT_INFO_FIELDS). The bench boards have been
     // carrying them OFF ever since, so "the honest all-on envelope is 48.0 ms" is
     // an envelope for a renderer missing its primary readout, and the 60 ms
     // budget derived from it inherits the same gap.
@@ -3032,6 +3211,7 @@ void AircraftManager::RunFetchTask()
         res->kind = req->kind;
 
 #ifdef FEATURE_CLOUD_FEED
+        res->place = req->place;
         // Fleet-config fetch: a one-off GET on this same task (same TLS client,
         // same keep-alive connection as the feed), handed back like a feed result.
         if (req->kind == FetchKind::CloudConfig) {
@@ -3369,6 +3549,7 @@ void AircraftManager::RequestFetch()
         req->cloudBase = cloudUrl;
         req->cloudKey = cloudKey;
         req->rangeKm = rangeKmCfg;
+        req->place = placeSeq;
         req->otaMem = TakeOtaMemReport(); // "" unless an OTA happened; clears on read
         req->bootReason = TakeBootReasonReport(); // one-shot per boot
         req->usage  = usageStore.Take(millis()); // "" unless an hour has passed
@@ -3510,6 +3691,21 @@ bool AircraftManager::AllocateWeatherBuffers()
     // WD5d reads this line: psram_free must fall by `total` within 1,024 B.
     Serial.printf("[wx] buffers: total %u B; psram_free %u -> %u\n", (unsigned)total, (unsigned)before,
                   (unsigned)ESP.getFreePsram());
+#ifndef BLIPSCOPE_WEB_RENDERER
+    // The kept marker shapes, after the layer's own buffers and not one of them: without them the layer is on and the
+    // black edge is drawn as before. The website never has them: it records drawing calls and scales them up, where short
+    // runs of pixels would look blocky.
+    uint8_t* const kept = (uint8_t*)heap_caps_aligned_alloc(32, markershape::kTableBytes + markershape::kScratchBytes,
+                                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    Serial.printf("[wx] kept markers %u B: %s\n", markershape::kTableBytes + markershape::kScratchBytes,
+                  kept ? "ok" : "FAILED, the edge is drawn as before");
+    if (kept) {
+        memset(kept, 0, markershape::kTableBytes);   // every shape empty
+        markerScratchPx = kept + markershape::kTableBytes;
+        markershape::AttachScratch(markerScratch, markerScratchPx);   // the depth first: see MarkerShape.h
+        markerShapes = (markershape::Shape*)kept;
+    }
+#endif
     return true;
 #endif
 }
@@ -3590,7 +3786,10 @@ void AircraftManager::ConsumeWeather(int status, size_t len, size_t claimed, con
 
 bool AircraftManager::MapEnabled() const
 {
-    return useCloudSource && !cloudUrl.isEmpty() && hasLocation && !mapAllocFailed;
+    // Step D (E3): the resolved map-layer setting is a term here, so the map off asks for nothing (ShouldFetch is passed
+    // false) and draws nothing (DrawMapBase returns false: today's path, byte for byte).
+    // The 480 gate: on a screen that is not the composite's size (blipscope-pro-s3-21) the map asks for nothing.
+    return mapLayerOn && useCloudSource && !cloudUrl.isEmpty() && hasLocation && !mapAllocFailed && variant::MAP_LAYER;
 }
 
 // At every Initialise: the request for the stored config and its key. A key that differs from the last drops the held
@@ -3849,7 +4048,9 @@ bool AircraftManager::DrawMapBase(BandCanvas& canvas, const uint16_t* wx)
     if (mapHeldLen == 0 && mapBench.which >= 0) MapBenchAccept(mapBench.which);   // built in, never fetched
 #endif
     // THE MAP BENCH END
-    if (!MapEnabled() || !IsRadarView() || !hasLocation || NightClockActive() || mapHeldLen == 0) return false;
+    // D4 FORM B: no map in a view over 100 mi (the ring and its label stay; the sweep then draws today's opaque wedge).
+    if (!MapEnabled() || !IsRadarView() || !hasLocation || NightClockActive() || mapHeldLen == 0 ||
+        !mapquery::MapDrawsInView(viewRadLat * 111.0)) return false;
     LGFX_Sprite& sp = canvas.sprite();
     uint8_t* const dst = (uint8_t*)sp.getBuffer();
     if (canvas.offsetY() != 0 || sp.width() != SCREEN_SIZE || sp.height() != SCREEN_SIZE || sp.getColorDepth() != 16 ||
@@ -3871,6 +4072,11 @@ bool AircraftManager::DrawMapBase(BandCanvas& canvas, const uint16_t* wx)
     k.nFixed = mapplaces::RingLabels(viewRadiusDisplay, rangeUnit.c_str(), k.fixed);
     k.nFixed += mapplaces::Cardinals(radarUpDeg, k.fixed + k.nFixed);
     k.fixed[k.nFixed++] = mapplaces::IndicatorRow();
+    // Step D: the two settings a rebuild reads; a change rebuilds exactly once (Same() compares them)
+    k.names = mapNamesOn;
+    k.terrainDrawn = mapShade.drawn;
+    k.terrainGain = mapShade.gain;
+    k.terrainMid = mapShade.mid;
     mapcompose::Inputs in;
     in.build = &maplayer::Build;
     in.airports = &AircraftManager::MapAirportBoxes;
@@ -3904,6 +4110,10 @@ bool AircraftManager::DrawMapBase(BandCanvas& canvas, const uint16_t* wx)
                       mapDraw.ready ? "" : ", Build refused the package");
     }
     if (b == nullptr) return false;
+    // The 480 gate's second guard: wherever the map is on, the screen IS the composite's size, so the copy below
+    // never reads past it. The implication form: a plain static_assert here would fire on 480, where MapEnabled is off.
+    static_assert(!variant::MAP_LAYER || SCREEN_SIZE == mapcompose::kSize,
+                  "the map copies SCREEN_SIZE^2 pixels from a mapcompose::kSize composite");
     memcpy(dst, b, (size_t)SCREEN_SIZE * SCREEN_SIZE * 2);
     mapFrameDrawn = true;          // step C's gate: the background is the map's composite, copied this frame
     mapFrameWx = wx != nullptr;    // and it carries this frame's weather layer only when one was passed
@@ -4208,6 +4418,32 @@ void AircraftManager::ConsumeFetchResult()
         // either way, and treating it as a clear would let one lucky reconnect reset
         // a genuinely refused board back to silence.
     }
+
+    // The two marks belong to one place. An answer from another one (the settings were saved in between) finds none.
+    newestPictureT = pictureage::MarkFor(newestPictureT, mergedPlace, res->place);
+    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);
+    mergedPlace = res->place;
+
+    // THE GHOSTS RULE, rule 1 (include/PictureAge.h): snapshot time only moves forward. A picture older than the
+    // newest one already merged -- on 2026-12-07 one poll carried a 27-minute-old picture between two fresh ones, and
+    // its contacts sat beside the current ones until the grace hold let them go -- is refused onto the KEEP path, the
+    // same path as a 503: no merge, no eviction, lastGoodDataMs untouched, so the stale ladder keeps counting from the
+    // picture actually on screen. Placed AFTER the credential block on purpose: the proxy did answer, so it still
+    // proves the key works.
+    if (res->ok && pictureage::RefuseOlder(newestPictureT, res->dataEpoch)) {
+        Serial.printf("[feed] refused an older picture: %ld s older than the newest merged; keeping current picture\n",
+                      newestPictureT - res->dataEpoch);
+        res->ok = false;
+    }
+    // Rule 2: a picture older than the merge limit on arrival (120 s, the Worker's own limit) is refused the same way.
+    // It matters most for the first picture after a boot, which has no newer one to lose to. No clock: the lag is 0,
+    // and it merges as it always did.
+    if (res->ok && pictureage::RefuseTooOld(pictureage::LagMs((long)time(nullptr), res->dataEpoch))) {
+        Serial.printf("[feed] refused a picture %lu s old (limit %lu s); keeping current picture\n",
+                      (unsigned long)(pictureage::LagMs((long)time(nullptr), res->dataEpoch) / 1000UL),
+                      (unsigned long)pictureage::MAX_PICTURE_AGE_S);
+        res->ok = false;
+    }
 #endif
 
     if (res->ok) {
@@ -4220,18 +4456,28 @@ void AircraftManager::ConsumeFetchResult()
         // MEASUREMENT: the gap since the last good merge is time WE were not
         // polling (contention); dataLagAtMergeMs below is age the snapshot already
         // carried (upstream drought). Captured here, before lastGoodDataMs moves.
+        unsigned long ageMs = 0;   // the picture's age as this result finds it
         if (lastGoodDataMs != 0) {
             const unsigned long gap = now - lastGoodDataMs;
             if (gap > perf.gapMaxMs) perf.gapMaxMs = gap;
+            ageMs = gap + dataLagAtMergeMs;
         }
         lastGoodDataMs = now;
         dataLagAtMergeMs = 0;
 #ifdef FEATURE_CLOUD_FEED
-        if (res->dataEpoch > 0) {
-            const time_t nowEpoch = time(nullptr);
-            if (nowEpoch > 1600000000 && (long)nowEpoch > res->dataEpoch)
-                dataLagAtMergeMs = (unsigned long)((long)nowEpoch - res->dataEpoch) * 1000UL;
+        {
+            // LagMs keeps the old test (a set clock, a t in the past) but SATURATES where the old
+            // (unsigned long)(now - t) * 1000UL wrapped on a 32-bit long -- a wrapped lag can read as fresh. Then the
+            // newest-merged mark moves, only for a t the clock can vouch for (pictureage::Advance).
+            const long nowEpoch = (long)time(nullptr);
+            dataLagAtMergeMs = pictureage::LagMs(nowEpoch, res->dataEpoch);
+            newestPictureT = pictureage::Advance(newestPictureT, res->dataEpoch, nowEpoch);
         }
+        // A REPEATED TILE IS NOT A REPORT (StaleLook.h, rule 6a). The fetch worked, so the poll clock above is stamped;
+        // the picture is the one already drawn, so its age runs on.
+        const bool nothingNew = stalelook::NothingNew(TrackedAircraft::skyHold, res->dataEpoch, mergedEpoch);
+        if (nothingNew) dataLagAtMergeMs = ageMs;
+        else            mergedEpoch = res->dataEpoch;
 #endif
         perf.polls++;
         perf.fetchBusyMs += res->requestMs;
@@ -4265,6 +4511,14 @@ void AircraftManager::ConsumeFetchResult()
             }
         }
 
+#ifdef FEATURE_CLOUD_FEED
+        // Rule 6a: no aircraft moves, appears, leaves or counts as seen.
+        if (nothingNew) {
+            delete res;
+            return;
+        }
+#endif
+
         for (auto& ac : res->aircraft) {
             // Country of registration, when the feed did not supply one. OpenSky
             // sends it in state[2]; the cloud feed and a local dump1090/readsb do
@@ -4285,6 +4539,7 @@ void AircraftManager::ConsumeFetchResult()
             auto it = trackedAircraft.find(ac.icao24);
             if (it == trackedAircraft.end()) {
                 auto emplaced = trackedAircraft.emplace(ac.icao24, TrackedAircraft{ ac, now });
+                emplaced.first->second.pictureLagMs = dataLagAtMergeMs;   // the ghosts rule's alert gate reads it
                 // a fresh contact entered range: bump the odometer and log its
                 // origin country (now known on every feed -- see the fallback above).
                 if (logbookEnabled) {
@@ -4315,6 +4570,7 @@ void AircraftManager::ConsumeFetchResult()
                 }
             } else {
                 it->second.Update(ac, now);
+                it->second.pictureLagMs = dataLagAtMergeMs;               // the ghosts rule's alert gate reads it
             }
         }
 
@@ -4359,11 +4615,16 @@ void AircraftManager::ConsumeFetchResult()
         // miss, so keep the entry for ~2 poll intervals (bounded 5-30 s; the cadence
         // machine's current interval in cloud mode, so idle/night cadences don't
         // evict everything between polls -- the 30 s ceiling still applies).
+        //
+        // EXCEPT at the merge that ends the hold (StaleLook.h, rule 6b; the owner, 2026-12-09): the sky has stood still
+        // for a while, so a plane this snapshot does not report is hidden until one does. If it reports again at the
+        // next poll it comes back as a new contact, with the repeats listed above.
+        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();
         const unsigned long graceMs = constrain(2UL * CurrentPollIntervalMs(), 5000UL, 30000UL);
         for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
             const bool present = std::any_of(res->aircraft.begin(), res->aircraft.end(),
                 [&](const Aircraft& ac) { return ac.icao24 == it->first; });
-            if (!present && (now - it->second.lastSeen) > graceMs)
+            if (!present && stalelook::DropAbsent(endsHold, now - it->second.lastSeen, graceMs))
                 it = trackedAircraft.erase(it);
             else
                 ++it;
@@ -4423,6 +4684,7 @@ void AircraftManager::Draw(BandCanvas& backbuffer, bool firstPass)
         screen = Screen::Radar;   // NOT EnterScreen: the screen was taken away,
                                   // nobody navigated to Radar. See EnterScreen.
 
+    bool radarDrawn = false;   // the stale banner is the radar's, and is painted after everything else (below)
     switch (screen) {
         case Screen::List:   DrawList(backbuffer);   break;
         case Screen::Stats:  DrawStats(backbuffer);  break;
@@ -4446,11 +4708,12 @@ void AircraftManager::Draw(BandCanvas& backbuffer, bool firstPass)
                 DrawRadar(backbuffer, firstPass);
                 DrawZoomOverlay(backbuffer);   // "10 mi" for 1.5 s after a zoom step
                 DrawHoldRing(backbuffer);      // the long-press ring, while a hold is filling
+                radarDrawn = true;
             }
             break;
     }
     DrawScreenIndicator(backbuffer);
-    // NO CLOCK ON CONNECT. DrawClock owns y=SCREEN_SIZE-30, and Connect needs
+    // NO CLOCK ON CONNECT. DrawClock owns y=chromebox::ClockRowY, and Connect needs
     // that row for the reset control -- drawn over each other they produced
     // "[ R0s09 ]" on glass, which is two correct strings and one unreadable row.
     // A utility screen that exists to get an unreachable device back does not
@@ -4461,6 +4724,11 @@ void AircraftManager::Draw(BandCanvas& backbuffer, bool firstPass)
     DrawRankToast(backbuffer);   // transient "RANK UP" banner after a leaderboard climb
     DrawClaimToast(backbuffer);  // transient "CLAIMED <type> #N" after a tap-to-claim
     DrawFollowDeclineToast(backbuffer);  // a swipe that had nothing to draw, said out loud
+    // THE STALE BANNER, LAST ON THE RADAR: over the airports, contacts, labels, tags, clock and toasts, on its own
+    // box, so nothing at the top of the screen can cover it (the owner, 2026-12-08). Only the touch strip comes after
+    // it: a screen that cannot be touched outranks everything, and the banner places itself below that strip.
+    if (radarDrawn)
+        DrawStaleIndicator(backbuffer);
     DrawTouchUnavailable(backbuffer);    // touch unavailable: on every screen, last, undismissable
 }
 
@@ -4533,9 +4801,74 @@ std::pair<float, float> AircraftManager::RadarBlipPosition(const TrackedAircraft
     return tracked.GetDisplayPosition();
 }
 
-float AircraftManager::RadarBlipBrightness(const TrackedAircraft& tracked) const
+// sweepHidden is the frame's SweepSuppressed(), read once in DrawRadar: the test that hides the sweep is the test that
+// stops the pulse, so a hidden beam can never light a contact up (the owner, 2026-12-08; include/StaleLook.h).
+float AircraftManager::RadarBlipBrightness(const TrackedAircraft& tracked, bool sweepHidden) const
 {
-    return PaintAndFadeActive() ? tracked.PaintBrightness(SWEEP_PERIOD_MS) : 1.0f;
+    return stalelook::Blip(sweepHidden, PaintAndFadeActive(), tracked.PaintBrightness(SWEEP_PERIOD_MS));
+}
+
+// THE BADGE STEP'S UNITS, in the radar's pixels (REG_BADGES (F3d), H1): one row of the highlight tag stack, which is
+// also the distance one move of the step takes, and the margin an AWAY contact's home must clear before it goes back.
+constexpr int BADGE_ROW_PX = 9;
+constexpr int BADGE_HOLD_PX = 2;
+
+// THE RADAR'S CONTACTS, ONE RECORD EACH PER FRAME (REG_BADGES I4). DrawRadar fills these on its first band, before it
+// draws anything, and every band draws from them: the position (which reads millis(), so a second read is a second
+// answer), the badges, their widths and the label box. `e` points into trackedAircraft, which nothing changes between
+// the bands of one frame (main.cpp's band loop calls Draw and nothing else). gBadgeContacts[i] and gBadgeAt[i] are
+// the step's view of record i and its answer.
+//
+// Vectors, reserved once, not arrays of MAX_AIRCRAFT: the map holds the payload's MAX_AIRCRAFT plus contacts still
+// inside their eviction grace window, so MAX_AIRCRAFT is not a bound on it.
+struct RadarContact {
+    std::pair<const String, TrackedAircraft>* e;
+    int x, y;
+    SpecialAircraft::Class sc;
+    bool claimFlag;
+    const char* tags[3];   // the highlight tags, left of the aircraft
+    int n;
+    int fh, specialW, newW;
+    int tagW[3];   // each highlight tag's width, measured once (the stack is right-aligned)
+    bool hasLabel;
+    int lbx, lby, lbw, lbh;   // AircraftLabelBox's
+};
+static std::vector<RadarContact> gRadarContacts;
+static std::vector<badgeplace::Contact> gBadgeContacts;
+static std::vector<badgeplace::Avoided> gBadgeAt;
+static std::vector<int> gBadgeOrder;                  // ResolveAll's scratch
+static std::vector<badgeplace::Box> gBadgeObstacles;  // ResolveAll's scratch
+static std::vector<badgeplace::Box> gBadgeLabels;     // ResolveAll's scratch
+
+// THE HOLD (REG_BADGES I5): for each contact the radar placed last frame, its hex and whether its badges were AWAY
+// from PlaceAll's answer -- the one bit the two-answer hold reads. Rebuilt from every radar frame's contacts, so a
+// contact missing from a frame is dropped and comes back at home. Here, not on TrackedAircraft or AircraftManager
+// ((F) C3).
+struct BadgeHold {
+    char hex[16];
+    bool away;
+};
+static std::vector<BadgeHold> gBadgeHold, gBadgeHoldNext;
+
+static bool BadgeWasHome(const String& hex)
+{
+    for (const BadgeHold& h : gBadgeHold)
+        if (strcmp(h.hex, hex.c_str()) == 0) return !h.away;
+    return true;   // not placed last frame: the step starts it at home
+}
+
+static void BadgeHoldRecord()
+{
+    gBadgeHoldNext.clear();
+    for (size_t i = 0; i < gRadarContacts.size(); ++i) {
+        const String& hex = gRadarContacts[i].e->first;
+        if (hex.length() >= sizeof(BadgeHold::hex)) continue;   // longer than any address: it keeps no hold
+        BadgeHold h{};
+        memcpy(h.hex, hex.c_str(), hex.length() + 1);
+        h.away = gBadgeAt[i].k != 0;
+        gBadgeHoldNext.push_back(h);
+    }
+    gBadgeHold.swap(gBadgeHoldNext);
 }
 
 void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
@@ -4556,15 +4889,21 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     if (firstPass) {
         overlapFrame.Reset();
         perf.labelFrames++;
+        ++markerFrame;
     }
     DrawRadarCircles(backbuffer);
-    DrawStaleIndicator(backbuffer); // escalating banner: STALE -> STALE <age> -> NO DATA <age>
+    // The escalating banner (STALE -> STALE <age> -> NO DATA <age>) is NOT drawn here any more: here it was under the
+    // airports, the contacts, their labels and tags, so anything at the top of the screen covered it (the owner,
+    // 2026-12-08: "I saw no word until it read 2m"). Draw() paints it last on the radar screen, on its own box.
     DrawWeatherNote(backbuffer);    // weather outside coverage: a note, not an empty overlay (WD3 f)
 
     // Hoisted out of the per-aircraft loop below: one cheap age comparison per
     // frame instead of one per contact (up to MAX_AIRCRAFT of them), so the ladder
     // costs the render path effectively nothing.
     const bool noData = CurrentStaleStage() == StaleStage::NoData;
+    // Hoisted the same way, and once, so every contact in the frame takes the same answer: while the sweep is hidden
+    // (old data) they hold one steady brightness instead of pulsing to an unseen beam (RadarBlipBrightness).
+    const bool sweepHidden = SweepSuppressed();
 
     // fixed geography under the moving traffic: airports ground the picture
     // ("that blip is landing at OUR airport")
@@ -4591,19 +4930,24 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
     // ResetFlight), and unlike the strip it draws nothing once the session
     // ends.
 
+    // 1 deg of longitude is 111 km * cos(lat), so the longitude delta must be
+    // scaled by cos(lat) before ranking -- otherwise a plane due east ranks
+    // farther than a nearer one due north (matches IsOverhead/DrawDetailCard).
+    // ONE distance for NEAR and for NEW, so the two can never disagree about who is nearest.
+    const float clat = cosf(radians((float)lat));
+    auto centreD2 = [&](const TrackedAircraft& t) {
+        auto [la, lo] = t.GetDisplayPosition();
+        const float dLat = la - (float)lat, dLon = (lo - (float)lon) * clat;
+        return dLat * dLat + dLon * dLon;
+    };
+
     // identify the "of interest" contacts to ring: nearest, highest, fastest
     String nearestIcao, highestIcao, fastestIcao;
     if (displayHighlight) {
-        // 1 deg of longitude is 111 km * cos(lat), so the longitude delta must be
-        // scaled by cos(lat) before ranking -- otherwise a plane due east ranks
-        // farther than a nearer one due north (matches IsOverhead/DrawDetailCard).
-        const float clat = cosf(radians((float)lat));
         float minDist2 = 1e30f, maxAlt = -1e30f, maxVel = -1e30f;
         for (auto& [icao, t] : trackedAircraft) {
             if (t.state.onGround) continue;
-            auto [la, lo] = t.GetDisplayPosition();
-            const float dLat = la - (float)lat, dLon = (lo - (float)lon) * clat;
-            const float d2 = dLat * dLat + dLon * dLon;
+            const float d2 = centreD2(t);
             if (d2 < minDist2)                 { minDist2 = d2; nearestIcao = icao; }
             if (t.state.baroAltitude > maxAlt) { maxAlt = t.state.baroAltitude; highestIcao = icao; }
             if (t.state.velocity > maxVel)     { maxVel = t.state.velocity; fastestIcao = icao; }
@@ -4627,29 +4971,141 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
                                                  (int16_t)(bx + bw), (int16_t)(by + bh) });
     };
 
-    for (auto& [icao, tracked] : trackedAircraft) {
-        if (tracked.state.onGround) continue;
+    // THE PRE-PASS (REG_BADGES I4): every contact this frame draws, measured and placed BEFORE any is drawn.
+    //
+    // TWO TAGS PRINTED OVER EACH OTHER (the owner, 2026-12-08): placed one aircraft at a time, HIGH on one contact and
+    // NEAR on its neighbour went into the same pixels, and a tag near the bottom centre went under the clock. Where one
+    // aircraft's badges may go depends on every other aircraft's badges and labels, and on the boxes painted over the
+    // radar after it, so it is decided here for the whole frame (badgeplace::ResolveAll) and the loop below only draws.
+    // On the first band only, and read by every band (the records above).
+    const float discC = (float)(SCREEN_SIZE / 2), discR = (float)SCREEN_SIZE * 0.5f;
+    const int discInset = discgeom::DISC_TEXT_INSET_PX / 2;   // the disc's text rule: 4 px off the bezel
+    if (firstPass) {
+        if (gRadarContacts.capacity() == 0) {   // once: a busy sky's worth, so a frame does not grow them
+            gRadarContacts.reserve(2 * MAX_AIRCRAFT);
+            gBadgeContacts.reserve(2 * MAX_AIRCRAFT);
+            gBadgeAt.reserve(2 * MAX_AIRCRAFT);
+            gBadgeOrder.reserve(2 * MAX_AIRCRAFT);
+            gBadgeObstacles.reserve(chromebox::kMaxKeepOuts + 4 * MAX_AIRCRAFT);
+            gBadgeLabels.reserve(2 * MAX_AIRCRAFT);
+            gBadgeHold.reserve(2 * MAX_AIRCRAFT);
+            gBadgeHoldNext.reserve(2 * MAX_AIRCRAFT);
+        }
+        gRadarContacts.clear();
+        gBadgeContacts.clear();
 
-        // The scene is rendered once per band; advance per-frame animation/trail state
-        // only on the first band so both halves use identical positions (no seam tear).
-        if (firstPass) {
+        // NEW GOES ON THE THREE NEAREST ONLY (the owner, 2026-12-10; include/NewFlags.h): with an empty collection
+        // every type is unclaimed, and a flag on each of 40 aircraft covered the screen. Chosen before the contacts are
+        // placed, because a contact without the flag needs no room for it.
+        newflags::Nearest nearestNew{};
+        for (const auto& e : trackedAircraft) {
+            const TrackedAircraft& t = e.second;
+            if (newflags::Qualifies(logbookEnabled, t.claimable, t.state.onGround, [&] {
+                    auto [la, lo] = RadarBlipPosition(t);
+                    auto [bx, by] = ProjectCoordinateToScreen(la, lo);
+                    return !ZoomCulled(bx, by);
+                }))
+                newflags::Offer(nearestNew, centreD2(t), e.first.c_str());
+        }
+
+        for (auto& e : trackedAircraft) {
+            TrackedAircraft& tracked = e.second;
+            if (tracked.state.onGround) continue;
+
+            // Per-frame animation and trail state advances here, once per frame, so every band draws the same
+            // positions (no seam tear).
             tracked.Tick();
             // With paint-and-fade on, the trail is sampled once per beam pass (in
             // AdvanceSweep); only sample per-frame when blips glide live.
             if (displayTrails && !PaintAndFadeActive())
                 tracked.SampleTrail();
+
+            auto [predLat, predLon] = RadarBlipPosition(tracked);
+            auto [x, y] = ProjectCoordinateToScreen(predLat, predLon);
+            // Zoomed in, a contact outside the view circle is not drawn (the default
+            // view culls nothing, as before zoom). The tap hit-test uses the same
+            // predicate, so nothing undrawn can be tapped.
+            if (ZoomCulled(x, y)) continue;
+
+            RadarContact rc{};
+            rc.e = &e;
+            rc.x = x;
+            rc.y = y;
+            rc.sc = SpecialClassOf(tracked);
+            rc.claimFlag = newflags::Has(nearestNew, e.first.c_str());
+            if (displayHighlight) {
+                if (e.first == nearestIcao) rc.tags[rc.n++] = "NEAR";
+                if (e.first == highestIcao) rc.tags[rc.n++] = "HIGH";
+                if (e.first == fastestIcao) rc.tags[rc.n++] = "FAST";
+            }
+            const bool special = rc.sc != SpecialAircraft::Class::None;
+
+            // EVERY BADGE STAYS INSIDE THE ROUND EDGE (include/BadgePlace.h; REG-BADGE-128). Each side's badges are
+            // one group, so a stack stays a stack: the special tag and NEW on the right, the highlight tags on the
+            // left. Both groups are placed AS ONE: where they always have wherever both fit -- everywhere but near the
+            // edge -- otherwise both on the aircraft's other side (their mirror), moved toward the centre together if
+            // that still leaves the disc. Placed one at a time, the group that moved landed on the one that stayed.
+            badgeplace::Contact c{};
+            c.key = (unsigned long)gBadgeContacts.size();   // a std::map: its order is the hex order, the step's
+            c.ax = x;
+            if (special || rc.claimFlag || rc.n > 0) {
+                // setTextSize BEFORE textWidth: the width is measured in the font the badge is drawn in.
+                backbuffer.setTextSize(1);
+                rc.fh = (int)backbuffer.fontHeight();
+                if (special) rc.specialW = (int)backbuffer.textWidth(SpecialAircraft::Tag(rc.sc));
+                if (rc.claimFlag) rc.newW = (int)backbuffer.textWidth("NEW");
+                int tagsW = 0;
+                for (int i = 0; i < rc.n; ++i) {
+                    const int tw = (int)backbuffer.textWidth(rc.tags[i]);
+                    rc.tagW[i] = tw;
+                    if (tw > tagsW) tagsW = tw;
+                }
+                if (special || rc.claimFlag)   // right: the special tag at (x + 11, y - 3), NEW at (x + 11, y + 6)
+                    c.groups[c.n++] = badgeplace::Box{ x + 11, special ? y - 3 : y + 6,
+                                                       x + 11 + (rc.specialW > rc.newW ? rc.specialW : rc.newW),
+                                                       (rc.claimFlag ? y + 6 : y - 3) + rc.fh };
+                if (rc.n > 0)                  // left: tag i right-aligned at x - 9, its top at y - 4 - BADGE_ROW_PX i
+                    c.groups[c.n++] = badgeplace::Box{ x - tagsW - 9, y - 4 - BADGE_ROW_PX * (rc.n - 1), x - 9,
+                                                       y - 4 + rc.fh };
+            }
+            // Other aircraft's labels: a move is refused if it puts a badge over more of them than PlaceAll's answer
+            // does. AircraftLabelBox's box, from the layout the label is drawn with (false while labels are off).
+            rc.hasLabel = AircraftLabelBox(tracked, x, y, rc.lbx, rc.lby, rc.lbw, rc.lbh);
+            c.hasLabel = rc.hasLabel;
+            if (rc.hasLabel) c.label = badgeplace::Box{ rc.lbx, rc.lby, rc.lbx + rc.lbw, rc.lby + rc.lbh };
+            c.wasHome = BadgeWasHome(e.first);
+            gRadarContacts.push_back(rc);
+            gBadgeContacts.push_back(c);
         }
 
-        auto [predLat, predLon] = RadarBlipPosition(tracked);
-        auto [x, y] = ProjectCoordinateToScreen(predLat, predLon);
-        // Zoomed in, a contact outside the view circle is not drawn (the default
-        // view culls nothing, as before zoom). The tap hit-test uses the same
-        // predicate, so nothing undrawn can be tapped.
-        if (ZoomCulled(x, y)) continue;
+        // The boxes painted over the badges after this, each only while drawn, from the computation that draws it.
+        chromebox::Rect kb[chromebox::kMaxKeepOuts];
+        const int nFixed = BadgeKeepOuts(backbuffer, kb);   // I6: leaves the canvas at text size 1
+        badgeplace::Box fixed[chromebox::kMaxKeepOuts];
+        for (int i = 0; i < nFixed; ++i) fixed[i] = badgeplace::Box{ kb[i].x0, kb[i].y0, kb[i].x1, kb[i].y1 };
+
+        const size_t nc = gBadgeContacts.size();
+        gBadgeAt.resize(nc);
+        gBadgeOrder.resize(nc);
+        gBadgeObstacles.resize((size_t)nFixed + 2 * nc);
+        gBadgeLabels.resize(nc);
+        badgeplace::ResolveAll(gBadgeContacts.data(), (int)nc, fixed, nFixed, discC, discR, discInset, BADGE_ROW_PX,
+                               BADGE_HOLD_PX, gBadgeAt.data(), gBadgeOrder.data(), gBadgeObstacles.data(),
+                               gBadgeLabels.data());
+        BadgeHoldRecord();   // next frame's hold: which contacts are away from PlaceAll's answer
+    }
+
+    for (size_t ci = 0; ci < gRadarContacts.size(); ++ci) {
+        const RadarContact& rc = gRadarContacts[ci];
+        const String& icao = rc.e->first;
+        TrackedAircraft& tracked = rc.e->second;
+        const int x = rc.x, y = rc.y;
 
         // The whole contact -- marker, trail, label -- fades together as its
         // radar return ages, so a dim blip doesn't sit under a bright trail/label.
-        const float blip = RadarBlipBrightness(tracked);
+        const float blip = RadarBlipBrightness(tracked, sweepHidden);
+        // "Color these aircraft": read once per contact, used for the marker's base colour and the label below.
+        const bool highlighted = MatchesHighlight(tracked);
 
         // draw the trail first so the marker and label sit on top of it
         if (displayTrails)
@@ -4657,11 +5113,11 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
 
         if (displayInfoText) {
             DrawAircraftInfo(backbuffer, x, y, tracked, blip);
-            // The box comes from AircraftLabelBox, which since the three-line cap
-            // shares LabelLayout with the draw path -- so this measures the
+            // The box is the pre-pass's, from AircraftLabelBox, which since the three-line
+            // cap shares LabelLayout with the draw path -- so this measures the
             // rectangles actually drawn, not a second opinion about them.
-            int bx, by, bw, bh;
-            if (firstPass && AircraftLabelBox(tracked, x, y, bx, by, bw, bh)) {
+            if (firstPass && rc.hasLabel) {
+                const int bx = rc.lbx, by = rc.lby, bw = rc.lbw, bh = rc.lbh;
                 overlapFrame.Add(overlapcount::Rect{ (int16_t)bx, (int16_t)by,
                                                      (int16_t)(bx + bw), (int16_t)(by + bh) });
                 // THE DENOMINATOR #310 NEEDS. An overlap of 300 px means nothing
@@ -4690,8 +5146,11 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             // whether a frame is present, so a plane does not change colour as data goes stale or comes back), the
             // avionics look draws planes cyan below 3,000 m and white above (include/WxAvionics.h), replacing both
             // the altitude colours and the plain green. NoData grey and the emergency styling are unchanged.
+            // "Color these aircraft" replaces the base colour (and so fades with it); NoData grey and the emergency
+            // branch above outrank it.
             const uint32_t baseColor =
                 noData ? lgfx::color888(90, 90, 90)
+                       : highlighted ? hlColor888()
                        : (WxOutlineNow() ? wxs2::Pack(wxavionics::Plane(tracked.state.baroAltitude))
                        : (displayAltColor ? altitudeColor(tracked.state.baroAltitude)
                                           : lgfx::color888(0, 255, 0)));
@@ -4702,11 +5161,18 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             // under it (WD4f). With the layer off, nothing here changes.
             // The outline is 8 black copies of the marker, one per 1 px offset, for BOTH kinds: a disc 1 px larger
             // misses 8 of the dot's 32 neighbours under LovyanGFX's raster (WD5 addendum 3; test_wx_outline.cpp).
+            // The finished picture only changes when the aircraft turns, so it is kept and painted (include/MarkerShape.h);
+            // the 8 copies are drawn where no shape may be kept. The same pixels either way (test_marker_shape.cpp).
             const bool outline = WxOutlineNow();
+            const markershape::Shape* const kept =
+                outline ? markershape::Find(markerShapes, markerFrame, markerScratch, markerScratchPx, x, y, tracked.state.category,
+                                            displayTriangles, tracked.state.trueTrack, radarUpDeg, &edgeFull)
+                        : nullptr;
+            if (outline) { ++edgeDrawn; if (!kept) ++edgeCopies; }   // the [health] frame line's edge=
 #ifdef WX_LOOK_AB
             const uint32_t outlineT0 = outline ? micros() : 0;   // F7 (docs/wx-device.md): the outline's own cost
 #endif
-            if (outline)
+            if (outline && !kept)
                 for (int oy = -1; oy <= 1; ++oy)
                     for (int ox = -1; ox <= 1; ++ox) {
                         if (ox == 0 && oy == 0) continue;
@@ -4716,7 +5182,8 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
 #ifdef WX_LOOK_AB
             if (outline) outlineFrameUs += micros() - outlineT0;
 #endif
-            if (displayTriangles) DrawAircraftTriangle(backbuffer, x, y, tracked, markerColor);
+            if (kept) markershape::Paint(backbuffer, *kept, x, y, 0u, markerColor);
+            else if (displayTriangles) DrawAircraftTriangle(backbuffer, x, y, tracked, markerColor);
             else backbuffer.fillCircle(x, y, 3, markerColor);
         }
 
@@ -4725,25 +5192,39 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         // work on any data source. Drawn as an overlay (not a marker replacement)
         // so altitude colour, emergency styling, and the highlight/watchlist/pin
         // rings all still stack on top.
-        if (const SpecialAircraft::Class sc = SpecialClassOf(tracked); sc != SpecialAircraft::Class::None) {
+        //
+        // Where every badge goes -- inside the round edge, off every other aircraft's badges and off the boxes painted
+        // over the radar -- was decided in the pre-pass above, for the whole frame at once. Here it is applied.
+        const SpecialAircraft::Class sc = rc.sc;
+        const bool special = sc != SpecialAircraft::Class::None;
+        const bool claimFlag = rc.claimFlag;
+        const char* const* tags = rc.tags;   // the highlight tags, left of the aircraft
+        const int n = rc.n;
+        const badgeplace::Placement at = gBadgeAt[ci].p;
+        const int fh = rc.fh, specialW = rc.specialW, newW = rc.newW;
+
+        if (special) {
             const uint32_t col = SpecialColor(sc);
             backbuffer.drawLine(x,     y - 9, x + 9, y,     col);
             backbuffer.drawLine(x + 9, y,     x,     y + 9, col);
             backbuffer.drawLine(x,     y + 9, x - 9, y,     col);
             backbuffer.drawLine(x - 9, y,     x,     y - 9, col);
-            badge(SpecialAircraft::Tag(sc), x + 11, y - 3, col);
+            const badgeplace::Box b = badgeplace::Apply(at, badgeplace::Box{ x + 11, y - 3, x + 11 + specialW, y - 3 + fh }, x);
+            badge(SpecialAircraft::Tag(sc), b.x0, b.y0, col);
         }
 
         // Claimable: a gold NEW flag plus a ring, meaning "this TYPE is not in your
         // collection yet -- tap it". It clears the moment the card is opened, and
         // it comes back for the next unclaimed type rather than never again.
+        // Only the three nearest such contacts carry it (include/NewFlags.h).
         //
         // Only ever shown for a contact whose type is already known, which is a
         // real limit rather than an oversight: the type arrives from enrichment,
         // so on a board where enrichment is heap-gated (the C3) most blips carry
         // no badge and the reveal-on-tap path is what makes the mechanic work.
-        if (logbookEnabled && tracked.claimable) {
-            badge("NEW", x + 11, y + 6, lgfx::color888(255, 215, 0));
+        if (claimFlag) {
+            const badgeplace::Box b = badgeplace::Apply(at, badgeplace::Box{ x + 11, y + 6, x + 11 + newW, y + 6 + fh }, x);
+            badge("NEW", b.x0, b.y0, lgfx::color888(255, 215, 0));
             backbuffer.drawCircle(x, y, 7, lgfx::color888(255, 215, 0));
         }
 
@@ -4751,32 +5232,30 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
         if (showOverhead && IsOverhead(tracked))
             DrawOverheadAlert(backbuffer, x, y);
 
-        // ring the standout contacts; tags stack up-left to avoid the info text
-        if (displayHighlight) {
+        // ring the standout contacts; tags stack up-left to avoid the info text (up-right, with the other group, near
+        // the left edge). The tags were chosen and measured above, where both groups were placed.
+        if (n > 0) {
             const uint32_t HL = lgfx::color888(255, 0, 255); // magenta: not an altitude or emergency color
-            int tagY = y - 4;
-            auto highlight = [&](const String& tag) {
+            for (int i = 0; i < n; ++i) {
                 backbuffer.drawCircle(x, y, 7, HL);
-                // setTextSize BEFORE textWidth: the width is measured in the
-                // font the tag will actually be drawn in.
-                backbuffer.setTextSize(1);
-                badge(tag.c_str(), x - (int)backbuffer.textWidth(tag) - 9, tagY, HL);
-                tagY -= 9;
-            };
-            if (icao == nearestIcao) highlight("NEAR");
-            if (icao == highestIcao) highlight("HIGH");
-            if (icao == fastestIcao) highlight("FAST");
+                const int tw = rc.tagW[i];   // the pre-pass's measurement: the loop does not measure again (I4)
+                const badgeplace::Box b = badgeplace::Apply(
+                    at, badgeplace::Box{ x - tw - 9, y - 4 - BADGE_ROW_PX * i, x - 9, y - 4 - BADGE_ROW_PX * i + fh }, x);
+                badge(tags[i], b.x0, b.y0, HL);
+            }
         }
 
-        // watchlisted contact: amber ring + always-on callsign
-        if (MatchesWatchlist(tracked)) {
+        // watchlisted contact: amber ring + always-on callsign. A highlighted contact gets the same always-on callsign,
+        // full bright, in its highlight colour (which wins when both apply); the ring stays the watchlist's alone.
+        const bool watched = MatchesWatchlist(tracked);
+        if (watched || highlighted) {
             const uint32_t AMBER = lgfx::color888(255, 140, 0);
-            backbuffer.drawCircle(x, y, 8, AMBER);
+            if (watched) backbuffer.drawCircle(x, y, 8, AMBER);
             String cs = tracked.state.callsign;
             cs.trim();
             if (cs.isEmpty()) { cs = icao; cs.toUpperCase(); }
             backbuffer.setTextSize(1);
-            backbuffer.setTextColor(AMBER);
+            backbuffer.setTextColor(highlighted ? hlColor888() : AMBER);
             backbuffer.drawString(cs, x - (int)backbuffer.textWidth(cs) / 2, y - 16);
         }
 
@@ -4902,6 +5381,7 @@ void AircraftManager::DrawList(BandCanvas& backbuffer)
         if (const SpecialAircraft::Class sc = SpecialClassOf(t); sc != SpecialAircraft::Class::None)
             rowColor = SpecialColor(sc);              // military/special/heli
         if (MatchesWatchlist(t))         rowColor = lgfx::color888(255, 140, 0); // amber
+        if (MatchesHighlight(t))         rowColor = hlColor888();                 // "Color these aircraft"
         if (order[idx] == pinnedIcao)    rowColor = lgfx::color888(255, 255, 255); // pin wins
         backbuffer.setTextColor(rowColor);
 
@@ -4984,7 +5464,7 @@ void AircraftManager::DrawStats(BandCanvas& backbuffer)
 
     int y = 48;
     const int lh = backbuffer.fontHeight() + 10;
-    const int clockRow = SCREEN_SIZE - 30; // matches DrawClock's y
+    const int clockRow = chromebox::ClockRowY(SCREEN_SIZE); // DrawClock's row, stated once in ChromeBox.h
 
     // RESERVED, not space-guarded: the "Reset WiFi" control gets its own row just
     // above the clock, and everything else stops short of it. It used to be drawn
@@ -5433,14 +5913,14 @@ void AircraftManager::DrawConnect(BandCanvas& backbuffer)
     centred("[ Reset ]", resetY, lgfx::color888(0, 200, 0));
     // Tap target = the drawn row, padded to a fingertip, derived from the same
     // constant the text uses so the hit box cannot drift from the pixels.
-    resetRowY0 = resetY - 8;
+    resetRowY0 = resetY - connectlayout::RESET_HIT_ABOVE;
     resetRowY1 = resetY + lineH;
 }
 
 void AircraftManager::DrawScreenIndicator(BandCanvas& backbuffer) const
 {
-    constexpr int cx = SCREEN_SIZE_DIV_2;
-    const int y = SCREEN_SIZE - 16;
+    // Where each dot sits is ChromeBox.h's: the badge step keeps tags out of the same rect (REG_BADGES I8).
+    const int y = chromebox::DotsRowY(SCREEN_SIZE);
     // Dots for the screens a swipe can REACH, not for the enum. Follow is a
     // modal and is never in the carousel, so it never gets a dot: a dot for a
     // screen no swipe can select is a promise the device does not keep, which
@@ -5456,7 +5936,8 @@ void AircraftManager::DrawScreenIndicator(BandCanvas& backbuffer) const
         if (!InCarousel((Screen)i))
             continue;
         const bool active = (i == (int)screen);
-        backbuffer.fillCircle(cx - (shown - 1) * 6 + slot * 12, y, active ? 3 : 2,
+        backbuffer.fillCircle(chromebox::DotX(shown, slot, SCREEN_SIZE), y,
+                              active ? chromebox::DOT_R_ACTIVE : chromebox::DOT_R_IDLE,
                               active ? lgfx::color888(0, 255, 0) : lgfx::color888(0, 80, 0));
         ++slot;
     }
@@ -5465,7 +5946,7 @@ void AircraftManager::DrawScreenIndicator(BandCanvas& backbuffer) const
 void AircraftManager::DrawClock(BandCanvas& backbuffer) const
 {
     const time_t utc = time(nullptr);
-    if (utc < 1600000000) return; // NTP not synced yet
+    if (!chromebox::ClockShown((long long)utc)) return; // NTP not synced yet
 
     const time_t local = utc + utcOffsetSec;
     struct tm t;
@@ -5527,7 +6008,10 @@ void AircraftManager::DrawClock(BandCanvas& backbuffer) const
 
     backbuffer.setTextSize(1);
     const int cw = (int)backbuffer.textWidth(out);
-    const int cy = SCREEN_SIZE - 30;
+    // The clock's box is ChromeBox.h's: the badge step keeps tags out of the same rect (REG_BADGES I7).
+    const int lineH = backbuffer.fontHeight() > 0 ? backbuffer.fontHeight() : 8;
+    const chromebox::Rect cbox = chromebox::ClockBox(cw, lineH, SCREEN_SIZE);
+    const int cy = cbox.y0;
     // A PLATE ON THE FOLLOW SCREEN, AND ONLY THERE. Every other screen puts this
     // row over the dark background it was designed against. Follow's globe is
     // full-bleed, so at y=210 this row sits over ocean, coastline, terminator or
@@ -5536,13 +6020,12 @@ void AircraftManager::DrawClock(BandCanvas& backbuffer) const
     // face without the treatment, because it is drawn by a function that does
     // not know it is over a planet.
     if (screen == Screen::Follow) {
-        const int lineH = backbuffer.fontHeight() > 0 ? backbuffer.fontHeight() : 8;
         const int pw = cw + 8;
         backbuffer.fillRect(SCREEN_SIZE_DIV_2 - pw / 2, cy - 2, pw, lineH + 4,
                             lgfx::color888(0, 0, 0));
     }
     backbuffer.setTextColor(ink);
-    backbuffer.drawString(out, SCREEN_SIZE_DIV_2 - cw / 2, cy);
+    backbuffer.drawString(out, cbox.x0, cy);
 }
 
 // Minutes to arrival for the followed flight, or -1 when it cannot be known.
@@ -7947,7 +8430,7 @@ void AircraftManager::DrawFollowRouteStrip(BandCanvas& backbuffer)
     // and the plate is painted AFTER the face, so at 214 the strip was drawn
     // and then erased through the middle.
     //
-    // The clock sits at SCREEN_SIZE-30 and its plate starts 2 px above that, so
+    // The clock sits at chromebox::ClockRowY and its plate starts 2 px above that, so
     // this row ends where the plate begins. Scaled like everything else here,
     // so it holds on the 412 and 480 panels rather than only on the 240.
     const int y = Si(198.0f);
@@ -8391,7 +8874,7 @@ void AircraftManager::DrawFollowLocalFace(BandCanvas& backbuffer)
                       : String("-- ft MSL");
         }
         // 192, NOT 196. THE CLOCK OWNS THE BOTTOM OF THIS FACE and these three
-        // rows were stacked into it: DrawClock draws at SCREEN_SIZE-30 with a
+        // rows were stacked into it: DrawClock draws at chromebox::ClockRowY with a
         // PLATE from 208 to 220, and the screen dots sit at 224. The old
         // 196/208/220 put one row under the plate and one under the dots, which
         // is the "rows overlapping each other" on glass -- not a wrapping bug,
@@ -9722,14 +10205,14 @@ void AircraftManager::DrawRouteGlobe(BandCanvas& backbuffer, const RouteView& vi
     // THE ROWS THIS FACE ALWAYS DRAWS, as bands nothing else may sit in.
     //
     // THE CLOCK IS IN THIS LIST AND IS NOT DRAWN BY THIS FUNCTION. DrawClock
-    // runs after the screen switch, on every screen, at SCREEN_SIZE-30 -- so
+    // runs after the screen switch, on every screen, at chromebox::ClockRowY -- so
     // from here it is an obstacle that arrives later and cannot be negotiated
     // with. Leaving it out is how the state row came to overlap it (see below).
     const int GLOBE_HEADER_Y  = Si(26.0f);
     const int GLOBE_SUBHEAD_Y = Si(38.0f);   // used only by the two-line header
     const int GLOBE_STATE_Y   = Si(192.0f);
     const int GLOBE_READOUT_Y = Si(223.0f);
-    const int CLOCK_Y         = SCREEN_SIZE - 30;   // DrawClock's row, always drawn
+    const int CLOCK_Y         = chromebox::ClockRowY(SCREEN_SIZE);   // DrawClock's row, always drawn
     discgeom::Box reservedRow[5];
     int nReservedRow = 0;
     const auto reserveRow = [&](int y) {
@@ -9916,7 +10399,7 @@ void AircraftManager::DrawRouteGlobe(BandCanvas& backbuffer, const RouteView& vi
     if (!subLine.isEmpty()) plated(subLine, GLOBE_SUBHEAD_Y, FOLLOW_DIM);
 
     // THE STATE ROW MOVED FROM y=206 TO y=192, and that is a collision fix
-    // rather than a nudge for looks. DrawClock draws at SCREEN_SIZE-30 = 210 on
+    // rather than a nudge for looks. DrawClock draws at chromebox::ClockRowY = 210 on
     // every screen including this one, so at a font height of 8 the two bands
     // were 206..214 and 210..218 -- overlapping by four pixels. It has never
     // been photographed because the state row only draws in an ABSENT state and
@@ -10105,7 +10588,11 @@ void AircraftManager::HandleTouch()
     // only, because an overlapping touch I2C transfer wedged the CST816 off the bus until
     // reboot (PR #8 / commit 56a3df2). Removed 2026-08-09 with the board. Do not reinstate it
     // on an S3 as a precaution -- see the cost above, and TouchPoll.h for the same note.
-    touched = tft.getTouch(&tx, &ty);
+    //
+    // Through ReadTouch, like every other edition: it converts the panel's coordinates to the UI's (REG-U: x3 on the
+    // 4-inch, x2 on the 2.1). Reading the driver directly left every radar tap in panel pixels against UI-pixel
+    // targets -- the 4-inch's Reset row answered only a tap far above it (Sitting 1, REG-P4-TOUCHSCALE).
+    touched = ReadTouch(tft, http, tx, ty) == TouchPoll::Touched;
 #ifdef TOUCH_WEDGE_BENCH
     if (touchbench::Dead()) touched = false;   // the simulated dead chip reports nothing
 #endif
@@ -10291,6 +10778,14 @@ void AircraftManager::SeedLogbookFromTracked()
 
 void AircraftManager::ExitDetail()
 {
+    // THE AUTO CARD'S GAP STARTS HERE, whoever closes it: its own timer, its contact leaving, the owner's tap or swipe,
+    // or the idle close of a touched one. One place, so no closing path can skip it (CLAUDE.md, second paths); the one
+    // path that clears inDetail without coming here (OpenFollowFromCard) is caught in UpdateAutoCard.
+    if (autoCardOpen) {
+        autoCardOpen = false;
+        haveLastAutoCard = true;
+        lastAutoCardEndMs = millis();
+    }
     inDetail = false;
     detailPage = 0;
 #ifdef CARD_BENCH
@@ -10375,7 +10870,7 @@ void AircraftManager::HandleTap(int tx, int ty)
             // tap. Let the flip/close below have it rather than swallowing it.
         }
 
-        const bool hasPhoto = photoReady && photoIcao == selectedIcao && photoSprite.getBuffer() != nullptr;
+        const bool hasPhoto = PhotoHeld(selectedIcao);
         Serial.printf("[touch] tap-in-detail hasPhoto=%d page=%d -> %s\n",
                       (int)hasPhoto, detailPage, (hasPhoto && detailPage == 0) ? "flip-to-data" : "CLOSE");
         if (hasPhoto && detailPage == 0)
@@ -10828,12 +11323,20 @@ bool AircraftManager::HandleResetMenuTap(int tx, int ty)
     return true;
 }
 
+bool AircraftManager::PhotoHeld(const String& icao) const
+{
+    return photoReady && photoIcao == icao && photoSprite.getBuffer() != nullptr;
+}
+
 void AircraftManager::ProcessDetailLookups()
 {
-    if (!inDetail)
-        return;
+    if (inDetail)
+        LoadDetails(selectedIcao);
+}
 
-    auto it = trackedAircraft.find(selectedIcao);
+void AircraftManager::LoadDetails(const String& icao)
+{
+    auto it = trackedAircraft.find(icao);
     if (it == trackedAircraft.end())
         return;
     TrackedAircraft& tracked = it->second;
@@ -10845,7 +11348,7 @@ void AircraftManager::ProcessDetailLookups()
 
     // Same for a leaderboard submit that is already due -- but the check MUST be
     // here, at the top, and not left to the Request* calls below. This function
-    // commits state BEFORE it enqueues ("photoIcao = selectedIcao" is marked
+    // commits state BEFORE it enqueues ("photoIcao = icao" is marked
     // attempted regardless of outcome, with no retry; metadataState goes to
     // Fetching). A deferral swallowed inside RequestPhoto would therefore burn
     // the single attempt and the card would never load its photo -- the exact
@@ -10870,7 +11373,7 @@ void AircraftManager::ProcessDetailLookups()
     // through to adsbdb here would silently substitute a third party for the
     // source the user actually picked.
     if (useLocalSource && !UseCloudEnrich()) {
-        photoIcao = selectedIcao;   // mark resolved so the card stops saying "Loading"
+        photoIcao = icao;   // mark resolved so the card stops saying "Loading"
         photoResolved = true;
         return;
     }
@@ -10894,7 +11397,7 @@ void AircraftManager::ProcessDetailLookups()
             // fleet's failed type lookups when measured (2026-08-12), so this is
             // real traffic removed, not a micro-optimisation. The card shows
             // exactly what it would have shown anyway.
-            if (SpecialAircraft::IsNonIcaoAddress(selectedIcao)) {
+            if (SpecialAircraft::IsNonIcaoAddress(icao)) {
                 // MEASURING THE FEATURE BEFORE BUILDING IT. Many of these relayed
                 // contacts broadcast their REGISTRATION as the callsign, and a tail
                 // resolves perfectly well -- N998JS did, by hand, after its hex came
@@ -10917,14 +11420,14 @@ void AircraftManager::ProcessDetailLookups()
             // The LRU keeps the last few enrichments across aircraft eviction, so
             // re-inspecting a contact that flapped out of range is instant and
             // network-free. On a hit, fall through to the photo step below.
-            if (const CloudFeed::Enrichment* cached = enrichCache.Find(selectedIcao)) {
+            if (const CloudFeed::Enrichment* cached = enrichCache.Find(icao)) {
                 ApplyEnrichment(tracked, *cached, EnrichOutcome::Cached);
             } else {
                 String callsign = tracked.state.callsign;
                 callsign.trim();
                 auto [acLat, acLon] = tracked.GetDisplayPosition();
                 tracked.metadataState = TrackedAircraft::MetadataState::Fetching;
-                RequestCloudEnrich(selectedIcao, callsign, acLat, acLon,
+                RequestCloudEnrich(icao, callsign, acLat, acLon,
                                tracked.state.trueTrack, tracked.state.velocity > 1.0f);
                 return;
             }
@@ -10936,12 +11439,12 @@ void AircraftManager::ProcessDetailLookups()
         // authenticated with the cloud key (the /api/v1/blipscope/photo route requires it).
         // photoUrl is the absolute proxy URL ApplyEnrichment built from `p`, or
         // "" when the library has no image (-> silhouette, as before).
-        if (photoIcao != selectedIcao) {
-            photoIcao = selectedIcao; // mark attempted regardless of outcome (no retry)
+        if (photoIcao != icao) {
+            photoIcao = icao; // mark attempted regardless of outcome (no retry)
             photoReady = false;
             if (!tracked.photoUrl.isEmpty()) {
                 photoResolved = false; // a fetch is coming; card shows "Loading..." until it lands
-                RequestPhoto(selectedIcao, tracked.photoUrl, cloudKey);
+                RequestPhoto(icao, tracked.photoUrl, cloudKey);
             } else {
                 photoResolved = true;  // no licensed image: resolved now, card shows the silhouette
             }
@@ -10980,7 +11483,7 @@ void AircraftManager::ProcessDetailLookups()
             cs.trim();
             tracked.metadataState = TrackedAircraft::MetadataState::Fetching;
             auto [dLat, dLon] = tracked.GetDisplayPosition();
-            RequestCloudEnrich(selectedIcao, cs, dLat, dLon,
+            RequestCloudEnrich(icao, cs, dLat, dLon,
                                tracked.state.trueTrack, tracked.state.velocity > 1.0f);
         }
 #endif
@@ -10994,12 +11497,12 @@ void AircraftManager::ProcessDetailLookups()
     //    lookup existed only because adsbdb had two endpoints.
 
     // 3. photo, once per aircraft
-    if (photoIcao != selectedIcao) {
-        photoIcao = selectedIcao; // mark attempted regardless of outcome (no retry)
+    if (photoIcao != icao) {
+        photoIcao = icao; // mark attempted regardless of outcome (no retry)
         photoReady = false;
         if (!tracked.photoUrl.isEmpty()) {
             photoResolved = false; // a fetch is coming; the card shows "Loading..." until it lands
-            RequestPhoto(selectedIcao, tracked.photoUrl);
+            RequestPhoto(icao, tracked.photoUrl);
         } else {
             photoResolved = true;  // adsbdb has none: resolved now, so the card shows the silhouette
         }
@@ -11447,14 +11950,183 @@ AircraftManager::WatchClass AircraftManager::ClassifyWatchlist(const TrackedAirc
     return category ? WatchClass::Category : WatchClass::None;
 }
 
+float AircraftManager::CentreDistanceKm(const TrackedAircraft& tracked) const
+{
+    auto [aLat, aLon] = tracked.GetDisplayPosition();
+    const float dLatKm = (aLat - (float)lat) * 111.0f;
+    const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
+    return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm);
+}
+
 bool AircraftManager::IsOverhead(const TrackedAircraft& tracked) const
 {
     if (tracked.state.onGround)
         return false;
-    auto [aLat, aLon] = tracked.GetDisplayPosition();
-    const float dLatKm = (aLat - (float)lat) * 111.0f;
-    const float dLonKm = (aLon - (float)lon) * 111.0f * cosf(radians((float)lat));
-    return sqrtf(dLatKm * dLatKm + dLonKm * dLonKm) <= (float)overheadKm;
+    // The ghosts rule: no overhead claim from a picture too old to be true. Every claim -- the LOOK UP ring, the tone,
+    // ntfy, MQTT's flag and its event -- comes through here, so the rule lives here once. (The auto card picks its own
+    // way, CentreDistanceKm + autocard::Pick, so it carries the same check itself.)
+    if (!PictureFreshForAlert(tracked))
+        return false;
+    return CentreDistanceKm(tracked) <= (float)overheadKm;
+}
+
+// THE AUTO CARD (#427). The rule is include/AutoCard.h (host-tested); this only gathers its inputs and acts on its
+// answer. Called every frame from Update(), before the inDetail return.
+void AircraftManager::UpdateAutoCard(unsigned long now)
+{
+    constexpr uint32_t AUTO_CARD_CHECK_MS = 500;   // the open check; the close check runs every frame
+
+    if (autoCardOpen) {
+        // A CARD CAN CLOSE BY A PATH THAT IS NOT ExitDetail (OpenFollowFromCard sets inDetail = false itself, on
+        // purpose). The auto card ends with the card whatever closed it, and its gap starts then: without this, a
+        // stale autoCardOpen would later time out the OWNER's next tapped card.
+        if (!inDetail) {
+            Serial.println("[autocard] ended: the card closed by another path");
+            autoCardOpen = false;
+            haveLastAutoCard = true;
+            lastAutoCardEndMs = now;
+            return;
+        }
+        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touch sample after it opened (lastTouchActivityMs is the one
+        // touch clock). The logbook claim a tap would have made at open is made now; nothing here closes it again.
+        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {
+            autoCard.touched = true;
+            Serial.println("[autocard] touched: now the owner's card");
+            auto sel = trackedAircraft.find(selectedIcao);
+            if (sel != trackedAircraft.end())
+                ClaimTappedAircraft(sel->second);
+            return;
+        }
+        if (autoCard.touched)
+            return;
+        const bool present = trackedAircraft.find(selectedIcao) != trackedAircraft.end();
+        if (autocard::ShouldClose(autoCard, (uint32_t)now, present)) {
+            Serial.printf("[autocard] close: %s\n", present ? "dwell" : "contact gone");
+            ExitDetail();
+        }
+        return;
+    }
+
+    if (inDetail)
+        return;   // a card the owner opened: never ours
+    if (autocard::Since((uint32_t)now, lastAutoCardCheckMs) < (int32_t)AUTO_CARD_CHECK_MS)
+        return;
+    lastAutoCardCheckMs = (uint32_t)now;
+    if (screen == Screen::Connect)
+        return;   // A14: never over the set-up screen
+    if (visualAlertActive)
+        return;   // A18: an emergency / military edge ring or flash comes first (docs/v17-overhead-card.md rule 5)
+
+    autocard::Gate g{};
+    const time_t utc = time(nullptr);
+    g.enabled = autoCardEnabled;
+    g.clockSynced = utc > 1600000000;   // the same "NTP has set the clock" test the dimming uses
+    // The dimming's own night: solar night at the radar centre, the bench override applied the same way.
+    g.night = nightoverride::Resolve(g.clockSynced && isNightNow(lat, lon, utc));
+    g.cardOpen = inDetail;
+    g.menuOpen = resetMenu != ResetMenu::Closed;
+    g.followOnScreen = screen == Screen::Follow;
+#ifdef FEATURE_CLOUD_FEED
+    g.cloudSource = useCloudSource;     // v21: no card on an own-receiver or OpenSky board (the owner, 2026-12-10)
+#endif
+    g.staleLine = StaleLineShows();     // ... nor while the STALE line shows
+    g.nowMs = (uint32_t)now;
+    g.lastTouchMs = (uint32_t)lastTouchActivityMs;
+    g.haveLastCard = haveLastAutoCard;
+    g.lastCardEndMs = lastAutoCardEndMs;
+
+    // The photo it was loading has had its answer and is not there: none for this contact this session. The slot is freed, so
+    // that a tap on it asks again.
+    if (!autoCardLoading.isEmpty() && photoIcao == autoCardLoading && photoResolved && !photoReady) {
+        auto failed = trackedAircraft.find(autoCardLoading);
+        if (failed != trackedAircraft.end())
+            failed->second.autoCardNoPhoto = true;
+        Serial.println("[autocard] no photo: no card");
+        photoIcao = "";
+        photoResolved = false;
+    }
+
+    // One candidate per tracked contact, in map order, and every one of them: MAX_AIRCRAFT bounds one answer, not the map,
+    // which also holds contacts that have left the feed and are kept for a while (75 at once, 2026-12-07). A list kept
+    // between checks, as the radar's own records are; only the loop task comes here. 8 B each.
+    // IN PSRAM, NEVER IN FAST MEMORY (the owner's 1.28 running sum, 2026-12-12): as a std::vector reserved at 2 x MAX_AIRCRAFT
+    // it was 960 B, under ALWAYSINTERNAL's 4,096 B, so internal, and held for good: ~980 B off the 1.28's lowest free fast
+    // memory. The block grows only when the map outgrows it; with no PSRAM block to be had, this check picks nothing.
+    static autocard::Candidate* cand = nullptr;
+    static size_t candCap = 0;
+    if (trackedAircraft.size() > candCap) {
+        const size_t cap = std::max(trackedAircraft.size(), (size_t)(2 * MAX_AIRCRAFT));
+        void* grown = heap_caps_malloc(cap * sizeof(autocard::Candidate), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (grown == nullptr)
+            return;
+        if (cand != nullptr)
+            heap_caps_free(cand);
+        cand = (autocard::Candidate*)grown;
+        candCap = cap;
+    }
+    int n = 0;
+    int loading = -1;
+    for (const auto& kv : trackedAircraft) {
+        if (kv.first == autoCardLoading)
+            loading = n;
+        cand[n++] = {CentreDistanceKm(kv.second), kv.second.state.onGround, kv.second.autoCardFired,
+                     !PictureFreshForAlert(kv.second), AutoCardPhoto(kv.first, kv.second)};
+    }
+    const autocard::Choice choice = autocard::Pick(g, cand, n, (float)overheadKm, loading);
+    if (choice.index < 0) {
+        autoCardLoading = "";
+        return;
+    }
+    auto it = std::next(trackedAircraft.begin(), choice.index);   // the map has not changed since the loop above
+    autoCardLoading = choice.open ? String() : it->first;
+    if (choice.open)
+        AutoOpenCard(it->second, it->first, now);
+    else
+        LoadDetails(it->first);   // the card's own lookups, one step a check; the screen stays as it is
+}
+
+// What the auto card may count on (AutoCard.h, Photo). Ready is the very test the card draws by, so a card that opens by itself
+// shows its photo on its first frame. A library photo of the aircraft's TYPE counts: the card captions it.
+autocard::Photo AircraftManager::AutoCardPhoto(const String& icao, const TrackedAircraft& tracked) const
+{
+    if (PhotoHeld(icao))
+        return autocard::Photo::Ready;
+    if (tracked.autoCardNoPhoto)
+        return autocard::Photo::None;
+    if (tracked.metadataState == TrackedAircraft::MetadataState::Fetched && tracked.photoUrl.isEmpty())
+        return autocard::Photo::None;      // the details are here and name no photo
+    if (tracked.metadataState == TrackedAircraft::MetadataState::NotFetched && millis() < tracked.metadataRetryAfter)
+        return autocard::Photo::None;      // the lookup failed and is waiting; the next nearest gets its turn
+    return autocard::Photo::Unknown;
+}
+
+// SILENT, AND NOT THE OWNER'S ACTION (A7): no logbook claim, no usage count, no tone, no ntfy, no MQTT, no NVS write.
+// check_autocard_open.py (S1) reads this body and refuses any of them. It opens the card exactly as a tap does
+// otherwise, so the card itself, its photo and its lookups are the tapped card's.
+void AircraftManager::AutoOpenCard(TrackedAircraft& tracked, const String& icao, unsigned long now)
+{
+    tracked.autoCardFired = true;   // once per pass
+    selectedIcao = icao;
+    inDetail = true;
+    detailPage = 0;
+    autoCardOpen = true;
+    autoCard = autocard::Open{(uint32_t)now, false};
+    Serial.printf("[autocard] open d=%.1f km (within %.1f)\n", CentreDistanceKm(tracked), overheadKm);
+}
+
+bool AircraftManager::PictureFreshForAlert(const TrackedAircraft& tracked) const
+{
+#ifdef FEATURE_CLOUD_FEED
+    // Cloud only: the one source whose pictures carry a snapshot time and pass through a cache. (a) the contact's
+    // picture was no older than the limit WHEN IT ARRIVED (its age now would tie the check to the 60 s night poll);
+    // (b) the board is not past its own Aging point, which is what covers an outage. DataAgeMs() >= STALE_AGING_MS is
+    // CurrentStaleStage() >= Aging without that function's poll-cadence arithmetic, which a per-contact, per-frame
+    // check does not need.
+    if (useCloudSource)
+        return pictureage::FreshForAlert(tracked.pictureLagMs, DataAgeMs() >= STALE_AGING_MS);
+#endif
+    (void)tracked;
+    return true;
 }
 
 void AircraftManager::ProcessAlerts()
@@ -11507,13 +12179,22 @@ void AircraftManager::ProcessAlerts()
 // Queue an ntfy POST onto the enrichment task. The POST used to run right here on
 // the loop -- a slow ntfy.sh or a cold TLS handshake stalled rendering for seconds
 // and ate taps (the loop polls touch once per pass). False = queue busy, try later.
-bool AircraftManager::QueueNtfyPost(const String& title, const String& tags, const String& body)
+//
+// EVERY RADAR ALERT PASSES HERE, SO THE EMPTY-ADDRESS CHECK IS HERE. ProcessAlerts has
+// always returned on an empty address, but that only covers the alerts it raises: the
+// follow alert is raised by HandleFollowTransition and didn't look, so a board whose
+// owner had cleared the address still POSTed the followed flight to https://ntfy.sh/.
+// ntfy.sh answers that with a 400 and publishes nothing, but the name had left the house.
+bool AircraftManager::QueueNtfyPost(ntfypost::Kind kind, const String& title, const String& tags, const String& body)
 {
+    if (ntfyTopic.isEmpty())
+        return false; // no address = send nothing
     if (enrichInFlight)
         return false; // one outstanding request at a time, shared with enrichment
     EnrichRequest* req = new EnrichRequest{};
     req->kind = EnrichKind::Ntfy;
     req->url = "https://ntfy.sh/" + ntfyTopic;
+    req->ntfyKind = kind;
     req->ntfyTitle = title;
     req->ntfyTags = tags;
     req->ntfyBody = body;
@@ -11609,7 +12290,8 @@ bool AircraftManager::SendFlyoverNotification(const TrackedAircraft& tracked, bo
     if (!tracked.operatorName.isEmpty()) body += " " + tracked.operatorName;
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost(military ? "Blipscope military flyover" : "Blipscope flyover",
+    return QueueNtfyPost(military ? ntfypost::Kind::MilitaryFlyover : ntfypost::Kind::Flyover,
+                         military ? "Blipscope military flyover" : "Blipscope flyover",
                          military ? "rotating_light" : "airplane", body);
 }
 
@@ -11623,7 +12305,7 @@ bool AircraftManager::SendOverheadNotification(const TrackedAircraft& tracked)
     if (!tracked.typeCode.isEmpty()) body += " (" + tracked.typeCode + ")";
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost("Blipscope overhead - look up!", "eyes", body);
+    return QueueNtfyPost(ntfypost::Kind::Overhead, "Blipscope overhead - look up!", "eyes", body);
 }
 
 bool AircraftManager::SendEmergencyNotification(const TrackedAircraft& tracked)
@@ -11641,7 +12323,7 @@ bool AircraftManager::SendEmergencyNotification(const TrackedAircraft& tracked)
     if (!tracked.operatorName.isEmpty()) body += " " + tracked.operatorName;
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
 
-    return QueueNtfyPost("Blipscope EMERGENCY squawk", "sos", body);
+    return QueueNtfyPost(ntfypost::Kind::Emergency, "Blipscope EMERGENCY squawk", "sos", body);
 }
 
 // Follow Mode alerts (§14 toggles, §6 copy).
@@ -11749,7 +12431,11 @@ bool AircraftManager::SendFollowAlert(follow::State was, follow::State now)
     const char* tag = (now == follow::State::Airborne) ? "airplane"
                     : (now == follow::State::Landed)   ? "checkered_flag"
                                                        : "grey_question";
-    return QueueNtfyPost(String(title), tag, body);
+    const ntfypost::Kind kind = (now == follow::State::Airborne)     ? ntfypost::Kind::FollowTakeoff
+                              : (now == follow::State::Landed)       ? ntfypost::Kind::FollowLanding
+                              : (now == follow::State::ApproachLost) ? ntfypost::Kind::FollowApproachLost
+                                                                     : ntfypost::Kind::FollowSignalLost;
+    return QueueNtfyPost(kind, String(title), tag, body);
 }
 
 void AircraftManager::PublishMqttState()
@@ -12203,10 +12889,11 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
     //   !hasPhoto  -- no photo at all: the slot layout, silhouette or "Loading...",
     //                 with full telemetry beneath it
     //   otherwise  -- the data page, tapped over from a full-bleed photo
-    const bool hasPhoto = photoReady && photoIcao == selectedIcao && photoSprite.getBuffer() != nullptr;
+    const bool hasPhoto = PhotoHeld(selectedIcao);
     const bool showPhoto = hasPhoto && detailPage == 0;
     const bool photoSettled = photoIcao == selectedIcao && photoResolved; // we now know there's no photo
     const bool useSlot = !hasPhoto;                                       // silhouette / loading layout
+    const bool stockPhoto = photocaption::Shows(tracked.photoRepresentative, tracked.typeCode.c_str());   // both pages
 
     // ---- FULL-BLEED PHOTO PAGE ---------------------------------------------
     // The photo fills the disc and the only text over it is the callsign.
@@ -12292,11 +12979,15 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
         // is the most redundant text on the card -- every other screen teaches
         // the tap, and a customer learns it once. A per-airframe photo (pk:"hex")
         // IS that aircraft, so it keeps the hint and stays uncaptioned.
+        //
+        // IT NAMES THE TYPE (the owner, 2026-12-10): "stock photo: B739", so an
+        // Alaska flight over a Delta jet reads as a picture of that type of plane.
+        // The photo's own type, from its address (include/PhotoCaption.h).
         backbuffer.setTextSize(1);
         backbuffer.setTextColor(lgfx::color888(0, 150, 0));
-        centered(CaptionForDisc(backbuffer,
-                                tracked.photoRepresentative ? "representative photo" : "tap: details",
-                                tracked.photoRepresentative ? "stock photo" : "tap: details"),
+        char stock[photocaption::SIZE];
+        photocaption::Write(stock, tracked.photoUrl.c_str());
+        centered(stockPhoto ? CaptionForDisc(backbuffer, stock, photocaption::PLAIN) : "tap: details",
                  FULLBLEED_HINT_Y);
         // The one exception to "nothing else belongs over the photograph", and
         // it earns the pixels: this is page 0, the page a card OPENS on, so it
@@ -12359,7 +13050,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
         backbuffer.setTextSize(2);
         centered(title, cardlayout::DATA_TITLE_Y);
         y = cardlayout::DATA_FLOW_Y;
-        if (tracked.photoRepresentative) {
+        if (stockPhoto) {
             // Provenance for the stock library: this is a generic shot of the TYPE,
             // not this airframe (a per-hex override is uncaptioned). It moved here
             // from the photo page with the other category-descriptive fields --
@@ -12367,7 +13058,7 @@ void AircraftManager::DrawDetailCard(BandCanvas& backbuffer, const TrackedAircra
             // fact as "Type:" and belongs beside it.
             backbuffer.setTextSize(1);
             backbuffer.setTextColor(lgfx::color888(0, 130, 0));
-            centered("representative photo", cardlayout::DATA_CAPTION_Y);
+            centered(photocaption::PLAIN, cardlayout::DATA_CAPTION_Y);
             backbuffer.setTextColor(lgfx::color888(0, 200, 0));
         }
     }

@@ -1,0 +1,47 @@
+# blipscope-snapshot: the ONE worldwide-snapshot fetcher (src/snapshot/, the snapshot build plan, B0).
+#
+# ONE Worker, ONE holder, for BOTH environments. One fetch per 5 s is what adsb.fi agreed to; a staging fetcher beside
+# a production one would double it. So this config has no [env.staging] and no [env.production]: the proxies bind to
+# this one Worker by script name, and neither proxy ever fetches the snapshot itself.
+#
+# WHAT SNAP_RUN SAYS IN THIS FILE IS WHAT IS RUNNING. It is never set on the command line for a steady run: the repo would
+# then say "off" while the holder fetches, and the next plain deploy would switch it off without anyone meaning to.
+# Deployed with wrangler directly, under the deploy claim (snapshot:top-level); deploy.sh has no target for this file.
+#
+# Two values are deliberately NOT in this file. Both were entered by the owner in the dashboard, as type SECRET, on
+# 2026-12-10. A plain-text value there would be removed by the next deploy, because this file does not list it.
+#   ADSBFI_SNAPSHOT_KEY  his key. Never here, never logged.
+#   SNAP_URL             the snapshot endpoint, from his format document, which is never copied into a repo.
+
+name = "blipscope-snapshot"
+main = "src/snapshot/worker.ts"
+compatibility_date = "2025-12-01"
+# B2 asks "br, gzip" on two of its steps (plan section 3); without this flag a Worker cannot request brotli at all.
+compatibility_flags = ["brotli_content_encoding"]
+account_id = "48822e896bb10c45aa6bfe139bcff3d1"
+workers_dev = false
+
+# Nothing is stored by Cloudflare (the probe's setting): results are read from `wrangler tail`.
+[observability]
+enabled = false
+
+# The cron only keeps the holder's alarm armed while a run is open, and logs which state it found. It never fetches.
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+# "1" the steady run, day and night: one fetch per 5 s. "b2" the scripted first run (src/snapshot/b2plan.ts, 28 steps, once).
+# Anything else: the holder fetches nothing and its alarm is not re-armed (plan section 1). TO STOP IT: "0", and deploy.
+# On since Monday 14 December 2026, on the owner's yes of 9 December: "if Friday's results read as predicted".
+SNAP_RUN = "1"
+# Never below 5000: a smaller value is raised to 5000 in code (core.ts, effectiveIntervalMs), never obeyed.
+SNAP_INTERVAL_MS = "5000"
+
+[[durable_objects.bindings]]
+name = "HOLDER"
+class_name = "SnapshotHolderDO"
+
+# A Durable Object class is created by a migration, and removed by one (deleted_classes) -- never by deleting lines.
+[[migrations]]
+tag = "v1-snapshot-holder"
+new_sqlite_classes = ["SnapshotHolderDO"]

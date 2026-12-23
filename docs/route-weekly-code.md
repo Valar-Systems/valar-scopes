@@ -1953,3 +1953,48 @@ PREDICTED, both environments.**
 - **KV reads:** 8 by the code path (a `meta:routes` get and a journal get per dry run). Analytics cannot isolate 8
   among production's background reads.
 - This is an EXTRA reading: step 2 on 11-18 still re-reads upstream and dry-runs immediately before the run.
+
+## 8. The attended repair of a sealed mirror (F1; appended 2026-12-01, nothing above is edited)
+
+**Why it exists.** A key missing from a SEALED mirror had no way back. The weekly run's one repair re-runs the same
+write, which covers only the diff against the sealed snapshot plus the journal. `--force-shard` is refused in key-level
+mode (D5), and the full mode is refused for production (D4). So a hole would make every later weekly run end
+`verify-fail`.
+
+There are two known ways to make such a hole:
+- a bulk put that dropped a key after the verify;
+- the Worker's runtime route cache putting a TTL'd value over a mirror key, which then expires 24 h later.
+
+The second is what the verify's `ttl:` line (O3(a)) catches before a seal, by failing on a TTL'd corpus key.
+
+**The runbook, when a weekly run ends `verify-fail` and the failing keys are not this run's writes:**
+1. **The list.** `npx tsx scripts/verify-routes.ts --env <env> --file <the SEALED snapshot> --out-missing <file>`.
+   - It prints `missing: M key(s), ttl: T key(s), listed in <file> (not printed)`.
+   - The file names the keys; the screen never does.
+2. **The owner's word,** with M and T stated. Each repair is a production write.
+3. **The repair.** `npx tsx scripts/ingest-routes.ts --key-level --repair-missing <file> --env <env> --file <the SEALED
+   snapshot> --backup <file outside every git tree>`.
+   - Add `--max-repairs <exactly M+T>` only above 1,000 keys.
+   - It prints `repair-missing: re-put N key(s) (missing M, ttl T) from the sealed snapshot <12hex>; read back N/N
+     byte-identical`.
+4. **The verify again,** presence only: `--file` with the sealed snapshot. It must PASS. There is no seal step, because
+   `meta:routes` is unchanged.
+
+**What it refuses**, each leaving the store byte-identical:
+- any other flag;
+- `--max-repairs` anywhere else;
+- running inside GitHub Actions;
+- no backup;
+- a list that is malformed, for another environment, made against another `meta:routes`, or more than 60 minutes old;
+- a key that is not a mirror route key or not in the corpus;
+- a listed missing key that is present, or a listed TTL'd key that is absent;
+- `--file` not the sealed snapshot;
+- more than 1,000 keys without `--max-repairs` equal to the count;
+- a current journal (an unsealed run's writes since the seal: seal or converge that first).
+
+**The undo:** `--key-level --restore <the backup> --env <env>`, on the owner's word. RS2 accepts a repair's backup
+when there is no journal (a repair writes none, and leaves meta byte-identical). A STALE journal present at restore time
+makes RS2 refuse. That happens only if a seal's journal clear failed.
+
+**Rows:** `scripts/routes-repair.selftest.sh` (26 rows, through the fake KV), run in `workers.yml`. **Plants:** W8's
+S-RMp and S-RMx. S-RM itself (a removed key, proved restored) lives in RM9, with its removal proved applied first.

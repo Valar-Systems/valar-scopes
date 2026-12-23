@@ -64,6 +64,23 @@ public:
 struct StripInk { uint32_t ground, border, headline, body; };
 constexpr StripInk RADAR_INK = { 0x000000UL, 0xFFB000UL, 0xFFB000UL, 0xFFFFFFUL };
 
+/// The strip's box, computed once: DrawStrip fills and outlines exactly this, and the radar's stale
+/// banner places itself below exactly this (StaleLook.h, REG_STALEGLOW) -- two computations of one
+/// rect drift apart. rowH is the line pitch inside it. Leaves the canvas at text size 1.
+struct StripBox { int x, y, w, h, rowH; };
+
+template <class Canvas>
+inline StripBox StripBoxFor(Canvas& c, const Strip& st, int screenSize)
+{
+    const int C = screenSize / 2 - 1;
+    c.setTextSize(1);
+    const int th = (int)c.fontHeight();
+    const int rowH = th + 2;
+    const int w = (int)c.textWidth(st.line3) + 12;
+    const int boxH = 3 * rowH + 6;
+    return StripBox{ C - w / 2, StripTopY(w, boxH, screenSize), w, boxH, rowH };
+}
+
 /// The strip's box and three lines, over whatever screen is up -- DrawTouchUnavailable's body,
 /// moved here with its colours made a parameter. Three lines high, placed by the chord rule so
 /// the whole box is on the glass (StripTopY). Nothing on it asks to be tapped: touch is what's
@@ -72,19 +89,14 @@ template <class Canvas>
 inline void DrawStrip(Canvas& c, const Strip& st, const StripInk& ink, int screenSize)
 {
     const int C = screenSize / 2 - 1;
-    c.setTextSize(1);
-    const int th = (int)c.fontHeight();
-    const int rowH = th + 2;
-    const int w = (int)c.textWidth(st.line3) + 12;
-    const int boxH = 3 * rowH + 6;
-    const int boxTop = StripTopY(w, boxH, screenSize);
-    const int y0 = boxTop + 4;
-    c.fillRect(C - w / 2, boxTop, w, boxH, ink.ground);
-    c.drawRect(C - w / 2, boxTop, w, boxH, ink.border);
+    const StripBox b = StripBoxFor(c, st, screenSize);
+    const int y0 = b.y + 4;
+    c.fillRect(b.x, b.y, b.w, b.h, ink.ground);
+    c.drawRect(b.x, b.y, b.w, b.h, ink.border);
     const char* lines[3] = { st.line1, st.line2, st.line3 };
     for (int i = 0; i < 3; ++i) {
         c.setTextColor(i == 0 ? ink.headline : ink.body);
-        c.drawString(lines[i], C - (int)c.textWidth(lines[i]) / 2, y0 + i * rowH);
+        c.drawString(lines[i], C - (int)c.textWidth(lines[i]) / 2, y0 + i * b.rowH);
     }
 }
 
@@ -168,6 +180,16 @@ public:
     {
         if (!StripShown(st_)) return;
         DrawStrip(c, StripFor(deviceId), ink, screenSize);
+    }
+
+    /// The box Draw paints, when it paints one: false (and *out untouched) while the strip is not
+    /// shown. Same Shown() test and same StripBoxFor as Draw, so the two cannot disagree.
+    template <class Canvas>
+    bool Box(Canvas& c, const char* deviceId, int screenSize, StripBox* out) const
+    {
+        if (!StripShown(st_)) return false;
+        *out = StripBoxFor(c, StripFor(deviceId), screenSize);
+        return true;
     }
 
     bool Shown() const { return StripShown(st_); }

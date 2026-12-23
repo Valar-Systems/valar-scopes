@@ -150,6 +150,54 @@ fi
 note_block $? "ConfigMigration"
 
 echo
+echo "== the auto card (#427): which contact, when it opens, when it closes (AutoCard.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS $INCLUDES \
+      "$ROOT/test/host/test_autocard.cpp" \
+      -o "$OUT/test_autocard.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the auto card tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_autocard.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+elif [ "$rc" -ne 0 ]; then
+  fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card (#427): AutoCard.h"
+
+echo
+echo "== the auto card's switch: on for existing owners, no migration (#427) =="
+(
+  fail=0
+# The fixture is the v20 page's checkbox vocabulary, generated from the v20 TAG (gen_v20_form_checkboxes.py; its
+# --check runs below, where python is found). Exit 2 from the binary means it could not read the fixture: the rig.
+if ! "$CXX" $FLAGS $INCLUDES \
+      "$ROOT/test/host/test_autocard_settings.cpp" \
+      -o "$OUT/test_autocard_settings.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the auto card switch tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_autocard_settings.exe" "$ROOT/test/host/fixtures/v20_form_checkboxes.txt"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run, or could not read its fixture (exit $rc). This is the RIG, not the code."
+  exit 2
+elif [ "$rc" -ne 0 ]; then
+  fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card's switch (#427): ResolveToggle + the v20 vocabulary"
+
+echo
 echo "== FollowState + FollowGeometry =="
 (
   fail=0
@@ -202,6 +250,30 @@ fi
 echo
 if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_portal_timeout_policy.cpp"       -o "$OUT/test_portal_timeout_policy.exe" 2>"$OUT/build.log"; then
   echo "FAIL: the portal timeout policy test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+# --- the 4-inch keeps its Wi-Fi across a restart (REG-WIFI-HOST, 2026-12-04) ---
+#
+# On a P4 the radio is a C6 that forgets its network at every boot (RAM-only
+# storage + a slave reset at every host boot). The P4 keeps its own copy and
+# seeds it back. P1 proves the model reproduces the failure; P6 proves the
+# portal /erase must go through factoryreset::Perform.
+echo
+if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_host_wifi_copy.cpp"       -o "$OUT/test_host_wifi_copy.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the host Wi-Fi copy test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+# --- the reachability ladder on a documentation base (REG-P4-NETWD X2) -----------
+#
+# The 4-inch bench envs build CLOUD_FEED_BASE = TEST-NET-1, so the ladder would
+# escalate against an outage nobody can fix, and on a P4 its radio-reset wipes the
+# C6's config. netwatch holds the ladder when IsDocumentationBase(CLOUD_FEED_BASE)
+# is true at compile time. The FALSE cases matter most: a wrong TRUE on a real base
+# would switch the ladder off for the fleet.
+if ! "$CXX" $FLAGS $INCLUDES "$ROOT/test/host/test_doc_base.cpp"             -o "$OUT/test_doc_base.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the documentation-base test did not compile"
   cat "$OUT/build.log"
   exit 2
 fi
@@ -272,9 +344,9 @@ if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
 fi
 [ "$rc" -ne 0 ] && fail=1
 
-"$OUT/test_join_failure.exe"
+"$OUT/test_join_failure.exe" "$ROOT"
 rc=$?
-if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
   exit 2
 fi
@@ -449,6 +521,26 @@ fi
 note_block $? "radar swipe-to-zoom: the ladder, one step, the idle test (RadarZoom.h)"
 
 echo
+echo "== radar badges inside the round edge: every position on the disc, every badge group (BadgePlace.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_badge_edge.cpp" -o "$OUT/test_badge_edge.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-edge test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_badge_edge.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "radar badges inside the round edge: every position on the disc, every badge group (BadgePlace.h)"
+
+echo
 echo "== long press to toggle zoom: ring start, threshold, rejoin, consumed release (LongPressPolicy.h) =="
 (
   fail=0
@@ -603,6 +695,22 @@ fi
 [ "$rc" -ne 0 ] && fail=1
 
 "$OUT/test_portal_timeout_policy.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+
+"$OUT/test_host_wifi_copy.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+
+"$OUT/test_doc_base.exe"
 rc=$?
 if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
   echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
@@ -1114,6 +1222,84 @@ fi
 )
 note_block $? "follow privacy (spec 17)"
 
+# No badge over another aircraft's badges, or under the screen's fixed boxes (BadgePlace.h's neighbour step, ChromeBox.h;
+# registration REG_BADGES). The full sweep, then that DrawRadar really goes through it: the wiring check on the tree, and
+# its two plants on copies. The sweep is the longest single test here, so its time is printed. Its sabotages (a sparse
+# sweep per plant): python -I test/host/sabotage_badge_neighbour.py
+echo
+echo "== radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_badge_neighbour.cpp" -o "$OUT/test_badge_neighbour.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-neighbour test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+t0=$(date +%s)
+"$OUT/test_badge_neighbour.exe"
+rc=$?
+echo "  (the sweep took $(($(date +%s) - t0)) s)"
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the badge-neighbour wiring check cannot run."
+  fail=1
+else
+  rm -rf "$OUT/badge-wired-plants"   # this block's own copies, from the last run
+  "$PY" "$ROOT/scripts/check_badge_neighbour_wired.py" --root "$ROOT" --plants "$OUT/badge-wired-plants"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the badge-neighbour wiring check could not read the tree (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h)"
+
+echo
+echo "== touch reads: every edition through ReadTouch; the Reset row at x1/x2/x3 (REG-P4-TOUCHSCALE) =="
+# The radar read the touch driver directly while every other edition went through ReadTouch (include/TouchPoll.h),
+# the one place that converts the panel's pixels to the UI's. On the 4-inch (x3) its Reset row then ignored a tap on
+# the row and answered one far above it (Sitting 1, 2026-12-07). The scan fails on any direct read outside its
+# printed allowlist; the test grades the conversion and the Reset row's box together, red first on the old path.
+# The scan is called with no root: it finds the repo from its own path (Windows Python cannot resolve an MSYS one).
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the touch-read scan cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/scripts/check_touch_reads.py" --selftest
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL: the touch-read scan's own selftest did not pass. This is the RIG."
+    exit 2
+  fi
+  "$PY" "$ROOT/scripts/check_touch_reads.py"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then fail=1; fi
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_touch_scale.cpp" -o "$OUT/test_touch_scale.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the touch-scale test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_touch_scale.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "touch reads + touch scale (REG-P4-TOUCHSCALE)"
+
 echo
 echo "== Missileer E-4B table (docs/missileer-e4b-table.md) =="
 (
@@ -1217,6 +1403,40 @@ fi
 note_block $? "forbidden symbols"
 
 echo
+echo "== phone alerts: a cleared ntfy address sends nothing, and serial names no aircraft (v21) =="
+(
+  fail=0
+# The REAL senders, cut out of AircraftManager.cpp by extract_ntfy_alert.py and run against a recording network and a
+# recording serial port. A piece it can't find exactly once is BLIND, never a pass.
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the phone-alert code cannot be cut out."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/extract_ntfy_alert.py" "$ROOT" "$OUT/ntfy_alert_real.inc"
+rc=$?
+if [ "$rc" -gt 1 ]; then
+  echo "FAIL: the phone-alert test could not see what it checks (exit $rc)"
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if ! "$CXX" $FLAGS -I"$ROOT/test/host/arduino_shim" -I"$ROOT/include" -I"$OUT" "$ROOT/test/host/test_ntfy_alert.cpp" \
+      -o "$OUT/test_ntfy_alert.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the phone-alert test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_ntfy_alert.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "phone alerts: a cleared ntfy address"
+
+echo
 echo "== usage report: the Follow flag (v15 item 2) =="
 (
   fail=0
@@ -1267,6 +1487,17 @@ elif [ "$rc" -eq 2 ]; then
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1
+
+# --- when the setup screen may name a failed join (JoinFailure.h SaveAttempt, v21) ---
+#
+# The rows are test_join_failure's F rows, run far above; their plants are here because they need Python, found below them.
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the setup screen's verdict sabotages cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/sabotage_join_verdict.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
 
 # --- an alert is never consumed unseen (AlertEdge.h, 2026-09-26) ------------
 #
@@ -1337,6 +1568,42 @@ fi
   exit "$fail"
 )
 note_block $? "DayNight SY: no product symbol in include/DayNight.h"
+
+# What old data looks like (include/StaleLook.h; registration REG_STALEGLOW): while the sweep is hidden the contacts
+# hold one steady brightness instead of pulsing to an unseen beam and hold their place (the hold, H rows), and the stale
+# banner is painted last on its own box, clear of the touch strip. The rules (G, H rows) and their wiring (W rows).
+# Its plants: python -I test/host/sabotage_stale_look.py
+echo
+echo "== what old data looks like: steady brightness, the banner's box (StaleLook.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_stale_look.cpp" -o "$OUT/test_stale_look.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the stale-look test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_stale_look.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the stale-look wiring check cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/check_stale_look_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the stale-look wiring check could not read the tree (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "what old data looks like: steady brightness, the banner's box (StaleLook.h)"
 
 # The WXC1 weather-crop decoder (include/WxCrop.h), shared by Weatherscope and the Blipscope weather
 # layer, against crops the weather spike's OWN encoder wrote (test/fixtures/wx/, two references in
@@ -1789,6 +2056,30 @@ fi
 )
 note_block $? "WxSweep"
 
+# The sweep's wedge, one copy (include/SweepWedge.h; the owner's "one constant", 2026-11-22): the device's FillWedge
+# against wxsweep::Rasterise at 1,272 frames, pixel for pixel, and DrawHelpers.h read to prove DrawRadarSweep goes
+# through it. Its sabotages (the device's own afterglow, a slice, the peak, main's body, the call):
+# python -I test/host/sabotage_sweep_wedge.py
+echo
+echo "== SweepWedge =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_sweep_wedge.cpp" -o "$OUT/test_sweep_wedge.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the sweep wedge test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_sweep_wedge.exe" "$ROOT/include/DrawHelpers.h"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 2 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "SweepWedge"
+
 # The config page's weather legend (include/WxLegendHtml.h; docs/wx-device.md WD8): the HTML the device serves, both
 # looks, each swatch against the layer's own colour. Its sabotage (a swatch typed in by hand, one level off):
 # python -I test/host/sabotage_wx_legend_html.py. The served page: scripts/check-wx-legend.py --url.
@@ -1979,6 +2270,44 @@ fi
 )
 note_block $? "Web kiosk and airfield"
 
+# The board's own share of a slower pace (docs/poll-share.md): the rule as a device and as the web build; that Update()
+# asks it (check_poll_share_wired.py); and the plants (test/host/sabotage_poll_share.py), each with its own red rows.
+echo
+echo "== The board's own share of a slower pace (PollCadence.h) =="
+(
+  fail=0
+for name in test_poll_share test_poll_share_web; do
+  if ! "$CXX" $FLAGS "$ROOT/test/host/$name.cpp" -o "$OUT/$name.exe" 2>"$OUT/build.log"; then
+    echo "FAIL: $name did not compile"
+    cat "$OUT/build.log"
+    exit 2
+  fi
+  "$OUT/$name.exe"
+  rc=$?
+  if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+    echo "FAIL: $name did not run (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+done
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the share's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_poll_share_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_poll_share.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the board's own share of a slower pace"
+
 # WD5o, the dot marker's black outline (docs/wx-device.md, WD5 addendum 3): the construction is read from
 # src/AircraftManager.cpp and rasterised with LovyanGFX's fillCircle, ported. The bench cannot grade it, since
 # markers are triangles by default. Its sabotages: test/host/sabotage_wx_outline.py, run below.
@@ -2008,6 +2337,273 @@ fi
   exit "$fail"
 )
 note_block $? "WX outline"
+
+# The ghosts rule (include/PictureAge.h): a picture older than the one on screen is never merged, and "Look up!" never
+# fires from a picture older than MAX_PICTURE_AGE_S on arrival or while the board is past its Aging point. The test
+# holds the arithmetic; check_picture_age_wired.py proves ConsumeFetchResult and IsOverhead ask it; the sabotages
+# (test/host/sabotage_picture_age.py) break each rule once and must see exactly the named cases go red.
+echo
+echo "== the ghosts rule: picture age (PictureAge.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_picture_age.cpp" -o "$OUT/test_picture_age.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the picture age tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_picture_age.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the picture age tests did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the ghosts rule's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_picture_age_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_picture_age.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the ghosts rule: picture age"
+
+# The gold NEW (include/NewFlags.h): only the three nearest aircraft that qualify carry it. The test holds the rule;
+# check_new_flags_wired.py proves DrawRadar asks it, and that NEAR measures with the same distance; the sabotages
+# (test/host/sabotage_new_flags.py) break each part once and must see exactly the named cases go red.
+echo
+echo "== NEW on the three nearest (NewFlags.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_new_flags.cpp" -o "$OUT/test_new_flags.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the NEW flag tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_new_flags.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the NEW flag tests did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the NEW flag's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_new_flags_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_new_flags.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "NEW on the three nearest"
+
+# The highlight list's matching rule (include/PrefixMatch.h, HIGHLIGHT_FINAL a3) is the watchlist's rule, written twice
+# in v21. Every case runs through the matcher AND through the real ClassifyWatchlist, cut out of AircraftManager.cpp by
+# extract_classify_watchlist.py (not found exactly once = BLIND, never a pass), so the two copies cannot drift apart
+# unseen. -I include and -I $OUT for this binary only: the header comes by -I so sabotage_prefix_match.py (run in the
+# full-driver pass) can swap in a planted copy, and $OUT holds the cut .inc.
+echo
+echo "== highlight matcher = the watchlist's rule (PrefixMatch.h against the real ClassifyWatchlist) =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the watchlist's rule cannot be cut out."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/extract_classify_watchlist.py" "$ROOT" "$OUT/classify_watchlist_real.inc"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL: the matcher test could not see the watchlist's rule (exit $rc)"
+  exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$OUT" "$ROOT/test/host/test_prefix_match.cpp" \
+      -o "$OUT/test_prefix_match.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the matcher test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_prefix_match.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight matcher = the watchlist's rule"
+
+# T-A1 (HIGHLIGHT_FINAL a5): the highlight list never reaches a tone, an ntfy POST or an MQTT message. The check walks up
+# from the three sinks to every function that reaches one, requires that set to equal its FROZEN list (a new alert path
+# fails here until someone reads it), and finds no highlight symbol in any of them or in MqttPublisher.cpp. Its control
+# (the walker found ProcessAlerts and PublishMqttEvents) failing is BLIND, exit 2: the RIG, never a pass. Its plants:
+# python -I test/host/sabotage_highlight_quiet.py (run in the full-driver pass).
+echo
+echo "== highlight is never an alert: no tone, ntfy or MQTT (scripts/check_highlight_quiet.py) =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the quiet check cannot run."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/scripts/check_highlight_quiet.py" "$ROOT"
+rc=$?
+if [ "$rc" -ge 2 ]; then
+  echo "FAIL: the quiet check could not see the alert code (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight is never an alert"
+
+# The highlight colors (include/HighlightColors.h) are chosen by this test's written rule, not by hand: each at least
+# delta-E 25 from every color the radar already uses, and the table exactly his pick from the rule's choice (teal alone,
+# his word of 22 Dec), with an unset hl-color rendering teal. Its control, watchlist amber vs military orange, must be
+# refused. -I include for this binary only: the header comes by -I so
+# sabotage_highlight_colors.py (the full-driver pass) can swap in a planted copy.
+echo
+echo "== highlight colors: far from every taken color, chosen by the rule (HighlightColors.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_highlight_colors.cpp" \
+      -o "$OUT/test_highlight_colors.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the color test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_highlight_colors.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight colors"
+
+echo
+echo "== highlight page: the tick rule, the stored form, the custom box, the color index, one airline table, no color choice =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_highlight_page.cpp" \
+      -o "$OUT/test_highlight_page.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the page test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_highlight_page.exe" "$ROOT/src/ConfigurationWebServer.cpp"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight page"
+
+# The live count under the "Also color" box (the owner's word of 17 Dec: "live count: yes, with the long-entry note").
+# highlight_count_page.mjs lifts the page's own script out of src/ConfigurationWebServer.cpp and runs it under node on a
+# corpus; test_highlight_count.cpp grades what it shows against the save, computed through include/PrefixMatch.h. No
+# node is the RIG, never a pass. Its plants: python -I test/host/sabotage_highlight_count.py (the full-driver pass).
+echo
+echo "== highlight live count: the page's script against the save's rule (PrefixMatch.h) =="
+(
+  fail=0
+if ! command -v node >/dev/null 2>&1; then
+  echo "FAIL: no node found; the page's script cannot run. This is the RIG, not the code."
+  exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_highlight_count.cpp" \
+      -o "$OUT/test_highlight_count.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the live-count grader did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+node "$ROOT/test/host/highlight_count_page.mjs" "$ROOT/src/ConfigurationWebServer.cpp" "$OUT/highlight_count.txt"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL: the page's script could not be lifted or run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+"$OUT/test_highlight_count.exe" "$OUT/highlight_count.txt"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -gt 1 ]; then
+  echo "FAIL: the binary did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+exit "$fail"
+)
+note_block $? "highlight live count"
+
+# The black edge, painted from a kept shape (include/MarkerShape.h): pixel for pixel the marker and its 8 black copies.
+# "Today" is src/AircraftManager.cpp's own text, cut out by cut_marker.py, which also checks the wiring (W1).
+echo
+echo "== Marker shapes =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the marker cannot be cut from the source."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/cut_marker.py" "$ROOT" "$OUT/today_marker.inc"
+rc=$?
+[ "$rc" -ge 2 ] && { echo "FAIL: the marker could not be cut from the source (exit $rc). This is the RIG, not the code."; exit 2; }
+[ "$rc" -ne 0 ] && fail=1
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$OUT" "$ROOT/test/host/test_marker_shape.cpp" -o "$OUT/test_marker_shape.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the marker shape test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_marker_shape.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the marker shape test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+CXX="$CXX" "$PY" -I -B "$ROOT/test/host/sabotage_marker_shape.py"
+[ "$?" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "Marker shapes"
+
+# The same scratch through the REAL LovyanGFX (REG_REAL_LGFX.txt, the K stop of 2026-12-13): the port above could not show
+# that setBuffer(..., 8) leaves the library writing two bytes a pixel. markershape::AttachScratch sets the depth first;
+# check_setbuffer_depth.py makes every setBuffer below 16 bits go through it, and the test holds it to the library with guard
+# bytes. The library is .pio/libdeps' copy, its version checked against the pin; none or another version is BLIND (exit 2).
+# Unlike the Marker shapes block above, this block does NOT call its sabotage driver (sabotage_marker_scratch_lgfx.py):
+# the glob loops (sabotage controls, sabotage drivers in full) already run it twice, and each run builds the library
+# again. A third call adds that time and no coverage (fe's ruling, 2026-12-13). The asymmetry is deliberate.
+echo
+echo "== Marker scratch through the real LovyanGFX =="
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the wiring check and the marker cut cannot run."
+  exit 2
+fi
+bash "$ROOT/test/host/run_marker_scratch_lgfx.sh" "$CXX" "$PY" "$OUT"
+)
+note_block $? "Marker scratch (real LovyanGFX)"
 
 echo
 echo "== WX wiring: the switch's default, and GetBytes' body (docs/wx-device.md, WD5b and WD5t4) =="
@@ -2048,6 +2644,97 @@ fi
 )
 note_block $? "Config save: no toggle counted that the page never renders (the v20 'left unchanged' fix)"
 
+# v21: a setting the store refused is said, never "Saved". The shipping include/CheckedPrefs.h on a made-up store with a
+# limit; that /save, /location and /enroll-key use it and answer it first (check_saved_wired.py); and the plants
+# (test/host/sabotage_checked_prefs.py), each with its own red rows.
+echo
+echo "== Config save: a setting that was not stored is said (CheckedPrefs.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/test/host/nvs_shim" -I"$ROOT/test/host/arduino_shim" -I"$ROOT/include" "$ROOT/test/host/test_checked_prefs.cpp" -o "$OUT/test_checked_prefs.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the checked-prefs test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_checked_prefs.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the checked-prefs test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the save handlers' wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_saved_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_checked_prefs.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "Config save: a setting that was not stored is said"
+
+# v21: a Wi-Fi or factory reset clears the persisted join failure (REG_RESET_JOIN, 2026-12-22). The REAL
+# src/FactoryReset.cpp on a namespaced made-up store (test/host/reset_shim/), and the REAL SetupTitle.h choosing the
+# setup title from what is left; the plants are test/host/sabotage_reset_join.py, run by the sabotage passes below.
+# C++17 for this block only: FactoryReset.cpp uses `if constexpr`, which a compiler older than GCC 7 cannot compile
+# (MinGW 5.1.0 is one). That failure is the compiler's, never a pass; CI's g++ builds it.
+echo
+echo "== Reset: a Wi-Fi or factory reset clears the join failure (FactoryReset.cpp) =="
+(
+if ! "$CXX" $FLAGS -std=c++17 -I"$ROOT/test/host/reset_shim" -I"$ROOT/include" "$ROOT/test/host/test_reset_join.cpp" \
+      "$ROOT/src/FactoryReset.cpp" -o "$OUT/test_reset_join.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the reset-join test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_reset_join.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the reset-join test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "Reset: a Wi-Fi or factory reset clears the join failure"
+
+echo
+echo "== the auto card (#427): a silent open, the idle close spares it, and the v20 fixture =="
+(
+  fail=0
+# S1/S3/S4 read AircraftManager.cpp: the auto open makes no claim, count, tone, ntfy, MQTT or NVS write, Update()'s
+# 3-minute idle close spares an untouched auto card, and the card asks "Look up!"'s age rule (each with a CONTROL; exit
+# 2 = the rig). The fixture check compares against the v20 tag where it resolves, else against the fixture's pinned sha
+# (CI's checkout carries no tags).
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the auto card's source checks cannot run."
+  fail=1
+else
+  "$PY" -I "$ROOT/test/host/check_autocard_open.py" "$ROOT"
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+  # Each rule broken once, here and in AutoCard.h: exactly the named checks go red.
+  "$PY" -I "$ROOT/test/host/sabotage_autocard.py" "$ROOT" "$CXX"
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" -I "$ROOT/test/host/gen_v20_form_checkboxes.py" "$ROOT" --check
+  rc=$?
+  [ "$rc" -eq 2 ] && exit 2
+  [ "$rc" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the auto card (#427): silent open, idle close spares it, v20 fixture"
+
 # WD5e's bench analysis (scripts/wx-fb-check.py; docs/wx-device.md, WD5 addendum 4) is graded here on synthetic
 # frames, one verdict each, so it is known to fail, refuse and go blind before it ever reads a real capture.
 echo
@@ -2060,10 +2747,42 @@ if [ -z "$PY" ]; then
 else
   "$PY" "$ROOT/scripts/wx-fb-check.py" --selftest
   [ "$?" -ne 0 ] && fail=1
+  # Its glyphs come from a fixture, so it needs no .pio. Here the fixture is held to the LovyanGFX version platformio.ini
+  # pins and, where a build has fetched the library, to its font.
+  "$PY" -I "$ROOT/scripts/wx-fb-check.py" --glyphs
+  [ "$?" -ne 0 ] && fail=1
 fi
   exit "$fail"
 )
 note_block $? "WX frame check (WD5e's analysis, selftest)"
+
+# The frame check's highlight test ports include/BadgePlace.h to Python (a THIRD copy of the rule, REG-BADGE-128
+# Correction 11). The port is held to the rule itself here: badge_place_dump.cpp is BadgePlace.h with no other logic,
+# fed the port's own cases -- every position on the 240 square times every badge set -- and the two are compared WHOLE
+# line by whole line. Its sabotage (that the comparison can fail): python -I test/host/sabotage_badge_port.py
+echo
+echo "== badge port parity: wx-fb-check.py's port of BadgePlace.h against the C++ (every position, every badge set) =="
+(
+  fail=0
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the badge port's parity cannot run."
+  exit 2
+fi
+if ! "$CXX" $FLAGS "$ROOT/test/host/badge_place_dump.cpp" -o "$OUT/badge_place_dump.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the badge-place dump did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$PY" -I "$ROOT/scripts/wx-fb-check.py" --parity "$OUT/badge_place_dump.exe"
+rc=$?
+if [ "$rc" -gt 1 ]; then
+  echo "FAIL: the parity could not run (exit $rc). This is the RIG, not the port."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "badge port parity: wx-fb-check.py's port of BadgePlace.h against the C++ (every position, every badge set)"
 
 # Weatherscope's feed interfaces (src/weatherscope/WxFeeds.h) against fakes, with no Arduino core and no stored
 # implementation (docs/weatherscope-stage3.md A6.2, D1). Its sabotage: python -I tools/weatherscope/s32/s32.py d1host --sabotage
@@ -2472,6 +3191,28 @@ fi
 )
 note_block $? "BodyCap"
 
+# The screen-speed switch's pure part (include/DispSpeed.h; the owner, 2026-11-28: "switch: in v20", "default: auto"):
+# the key's value -> the boot clock (an unreadable value boots STANDARD, never fast), the save (a change reboots once;
+# the same value, and a never-saved board's first save of "auto", do not; a value outside the three is refused) and the
+# page's shown value (test_disp_speed.cpp, 18 named rows). Its plants: python -I test/host/sabotage_disp_speed.py
+echo
+echo "== DispSpeed =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_disp_speed.cpp" -o "$OUT/test_disp_speed.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the screen-speed switch test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_disp_speed.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the screen-speed switch test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "DispSpeed"
+
 # The Blipscope's map draw, step B (docs/blipscope-map-client-steps.md): check_map_draw.py holds CD4 (CB10's refusal is
 # present wherever a draw region is, and BLIPSCOPE_MAP_STEP_C is defined nowhere but step C's header); CD1-CD3 join it
 # with the draw files. Its sabotages: python -I test/host/sabotage_map_draw.py (run by the driver blocks below).
@@ -2534,6 +3275,60 @@ fi
 exit "$rc"
 )
 note_block $? "MapCompose"
+
+# The radar map scaled up for a bigger screen (REG-UPSCALE U1, U1c, U1t, U2, C1): include/UpscaleSmooth.h against a double-precision
+# reference, on random and edged pictures and the three map fixtures, at scale 2 and 3, with nearest neighbour as the control that must
+# fail; and MapCompose.h's Compose at any size.
+echo
+echo "== the map scaled up smoothly (UpscaleSmooth.h) =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_upscale_smooth.cpp" -o "$OUT/test_upscale_smooth.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the upscale test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_upscale_smooth.exe" "$ROOT/test/fixtures/wx"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the upscale test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "the map scaled up smoothly (UpscaleSmooth.h)"
+
+# Step D (docs/blipscope-map-client-steps.md, "Step D" and "Step D's other half"): the page's map section
+# (include/MapSettingsHtml.h: DOC2, DNC2, D1's page row), the terrain setting (include/MapTerrain.h: D1; D3 against
+# test/host/ref/MapLayer_main.h, main's MapLayer.h before step D) and the town names in the composer (DNP1, DNP2) and S8C (test_map_s8: terrain never moves a line). DOC1
+# and DNC1 are in test_config_migration above. Their plants: python -I test/host/sabotage_map_settings.py.
+echo
+echo "== Step D: the map's settings =="
+(
+if ! "$CXX" $FLAGS -I"$ROOT/include" "$ROOT/test/host/test_map_settings_html.cpp" -o "$OUT/test_map_settings_html.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the map settings page test did not compile"; cat "$OUT/build.log"; exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" -I"$ROOT/test/host" "$ROOT/test/host/test_map_terrain.cpp" -o "$OUT/test_map_terrain.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the terrain setting test did not compile"; cat "$OUT/build.log"; exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_map_names.cpp" -o "$OUT/test_map_names.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the town names test did not compile"; cat "$OUT/build.log"; exit 2
+fi
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/src/weatherscope" "$ROOT/test/host/test_map_s8.cpp" -o "$OUT/test_map_s8.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the S8 line measure did not compile"; cat "$OUT/build.log"; exit 2
+fi
+worst=0
+for t in "test_map_settings_html.exe" "test_map_terrain.exe $ROOT/test/fixtures/wx" "test_map_names.exe $ROOT/test/fixtures/wx" "test_map_s8.exe $ROOT/test/fixtures/wx"; do
+  # shellcheck disable=SC2086
+  "$OUT/"$t
+  rc=$?
+  if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+    echo "FAIL: $t did not run as a test (exit $rc). This is the RIG, not the code."; exit 2
+  fi
+  [ "$rc" -gt "$worst" ] && worst=$rc
+done
+exit "$worst"
+)
+note_block $? "Step D"
 
 # Step C's scope addition (docs/blipscope-map-client-steps.md, "Step C's scope addition: airportsGen moves only when the
 # airports CONTENT changes", and its amendment): include/MapAirportsKey.h held to its 13 rows -- an identical refetch,
@@ -2771,6 +3566,55 @@ fi
 )
 note_block $? "GameConfig (the served /config, through ParseGameConfig)"
 
+# A cut-off blips body is never a smaller sky (map-client's truncated-body answer). Every prefix of a real-shaped body,
+# through two readers, the REAL parse gate and the REAL ParseBlips -- both cut out of the firmware by
+# extract_blips_parse.py -- must be refused, and the whole body must give its 5 aircraft; then the arm order in
+# RunFetchTask and the merge under res->ok are read from the source. ArduinoJson from .pio/libdeps (JSON_INCLUDES),
+# pin-checked by the test. Its sabotages: sabotage_truncated_body.py.
+echo
+echo "== a cut-off blips body: every prefix refused, the whole body parsed, the order wired =="
+(
+  fail=0
+if [ -z "$JSON_INCLUDES" ]; then
+  echo "  BLIND: no ArduinoJson under .pio/libdeps (run pio run once)"
+  echo "FAIL: the truncated-body test could not be built (BLIND)"
+  exit 2
+fi
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the parser and the gate cannot be cut out."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/extract_blips_parse.py" "$ROOT" "$OUT/blips_parse_real.inc"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL: the truncated-body test could not see what it checks (exit $rc)"
+  exit 2
+fi
+if ! "$CXX" $FLAGS -DFEATURE_CLOUD_FEED -DARDUINOJSON_ENABLE_ARDUINO_STRING=1 -I"$ROOT/test/host/arduino_shim" \
+      -I"$ROOT/src" -I"$ROOT/include" $JSON_INCLUDES -I"$OUT" "$ROOT/test/host/test_blips_truncated.cpp" \
+      -o "$OUT/test_blips_truncated.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the truncated-body test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_blips_truncated.exe" "$AJSON_PIN"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the truncated-body test did not run, or could not trust its inputs (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+"$PY" -I -B "$ROOT/test/host/check_truncated_body_wired.py" "$ROOT"
+rc=$?
+if [ "$rc" -ge 2 ]; then
+  echo "FAIL: the truncated-body wiring check could not read the source (exit $rc). This is the RIG."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+  exit "$fail"
+)
+note_block $? "a cut-off blips body: every prefix refused, the whole body parsed, the order wired"
+
 # Weatherscope's reference controls (docs/weatherscope-stage3.md A12.18): ref35.py's R0 against the reviewer's 3.5a
 # mockups and geo35.py's R0b against the Bend mockups, from the pinned fixtures in test/fixtures/wx/r0/. Pillow is
 # required (R0a' rests on its polygon rasteriser, pinned in CI); a missing Pillow or a refused pin is the RIG (exit 2),
@@ -2840,6 +3684,48 @@ fi
 exit "$rc"
 )
 note_block $? "P6: the label cache against today's layout"
+
+# Labels default to the type only (the owner's ruling, 2026-11-25; _handoffs/p4/typeonly/REG-type-only.txt). It reads
+# the SHIPPING field table and preset buttons from the tree at run time, so it tests them and not a copy. Its plants:
+# _handoffs/p4/typeonly/sabotage_type_only.py.
+echo
+echo "== labels default to the type only =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_type_only_default.cpp" -o "$OUT/test_type_only_default.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the type-only default test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_type_only_default.exe" "$ROOT"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the type-only default test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "labels default to the type only"
+
+# The config page's Aircraft details list marks exactly one option selected, and its hint says what Blipscope Cloud
+# sends (the owner, 2026-11-26; _handoffs/p4/privacy/REG-hint-v20.txt). It reads the SHIPPING
+# src/ConfigurationWebServer.cpp at run time, so it tests the real <select> and processor lines, not a copy.
+echo
+echo "== the Aircraft details list: one option selected =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_local_details_select.cpp" -o "$OUT/test_local_details_select.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the Aircraft details list test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_local_details_select.exe" "$ROOT"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the Aircraft details list test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "the Aircraft details list: one option selected"
 
 echo
 echo "== strings_elf: the image-level text check's selftest (Q-6b-6) =="
@@ -2937,6 +3823,34 @@ fi
 exit "$rc"
 )
 note_block $? "P5 1b: the table blends against wxsweep::Blend and mapsweep::Blend"
+
+# v21 (include/PortalLockdown.h): the setup network refuses /update, /u, /erase, /info and /restart. The test proves which
+# paths Refused() takes; check_portal_lockdown.py proves the wiring in include/WiFiManagerHelpers.h, as text (L1-L5). Only
+# the bench proves the core honours it. Its plants (test/host/sabotage_portal_lockdown.py) run in the drivers' passes above.
+echo
+echo "== portal lockdown: the refused setup routes and their wiring =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_portal_lockdown.cpp" -o "$OUT/test_portal_lockdown.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the portal lockdown test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_portal_lockdown.exe"
+t=$?
+if [ "$t" -eq 127 ] || [ "$t" -ge 2 ]; then
+  echo "FAIL: the portal lockdown test did not run (exit $t). This is the RIG, not the code."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/check_portal_lockdown.py" "$ROOT"
+w=$?
+if [ "$w" -ge 2 ]; then
+  echo "FAIL: the portal lockdown wiring check could not read the tree (exit $w). This is the RIG, not the code."
+  exit 2
+fi
+[ "$t" -eq 0 ] && [ "$w" -eq 0 ] && exit 0
+exit 1
+)
+note_block $? "portal lockdown: the refused setup routes and their wiring"
 
 # W2/W3 (#799): the web build's photo decode (tools/web-renderer/web/web_jpg.cpp over LovyanGFX's own lgfx_tjpgd.c)
 # against Pillow's, and the fixtures CI's card_photo.mjs grades the wasm against. No workflow runs this, so this block is

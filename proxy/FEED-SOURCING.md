@@ -7,14 +7,14 @@ cloud path has to work on its own.
 
 > ## RESOLVED 2026-08-21 — the adsb.fi terms are settled, in writing
 >
-> **The licensing question this document was written around is closed.** Samuli
+> **The licensing question this document was written around is closed.** The operator
 > (adsb.fi) confirmed in writing on **2026-08-21** that the **$50/month sponsorship
 > covers redistributing the feed to our customers' devices** — which is exactly what
 > the relay + SWR + KV architecture does, and exactly the thing the drafts below were
 > written to ask for.
 >
 > **Two dates, and keep both.** This sits on top of, and does not replace, the earlier
-> grant: on **2026-08-05** Samuli granted commercial use *including caching*,
+> grant: on **2026-08-05** adsb.fi's operator granted commercial use *including caching*,
 > conditional on staying inside the Open Data API rate limit and on nothing else. They
 > answer different questions, and the difference is load-bearing if the sponsorship
 > ever lapses — the 2026-08-05 grant is free and rate-conditional, while the

@@ -172,7 +172,7 @@ to hurt us" has a concrete answer — we just don't have it yet. Revisit when th
 is real fleet traffic to measure against.*~~
 
 **The premise was wrong, not just unmeasured.** It assumed the thing at risk was
-*capacity* — a quota that a farm of self-enrolled keys could exhaust. Samuli
+*capacity* — a quota that a farm of self-enrolled keys could exhaust. adsb.fi's operator
 granted sponsored access with **leeway rather than a hard ceiling**, so there is
 no quota to exhaust. What a farm of keys would actually do is make us the source
 of the traffic he sees.

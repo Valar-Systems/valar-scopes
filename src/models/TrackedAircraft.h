@@ -2,16 +2,25 @@
 
 #include "CardCopy.h"
 #include "LabelCache.h"   // P6: the contact's label cache (one pointer here; the entry is in PSRAM)
+#include "StaleLook.h"    // the paint fade's floor, stated once (stalelook::kPaintFloor)
 
 #include "Aircraft.h"
 
 struct TrackedAircraft {
     Aircraft state;
     unsigned long lastSeen;
+    // How old the picture that last carried this contact already was when it arrived (the merge's dataLagAtMergeMs;
+    // 0 for a source with no snapshot time). "Look up!" and the auto card read it: a contact from a picture older than
+    // pictureage::ALERT_MAX_PICTURE_AGE_S on arrival cannot fire (include/PictureAge.h, the ghosts rule).
+    uint32_t pictureLagMs = 0;
 
     // blending state
     float blendFromLat = 0.0f;
     float blendFromLon = 0.0f;
+    // Rule 5 (StaleLook.h): the speed (m/s) and track (deg) the from-point keeps flying at -- the PREVIOUS fix's,
+    // captured by Update before the state is replaced.
+    float blendFromVel = 0.0f;
+    float blendFromTrk = 0.0f;
     float blendAlpha = 1.0f;  // 1.0 = blend complete, no interpolation active
 
     unsigned long lastTick = 0;
@@ -26,6 +35,11 @@ struct TrackedAircraft {
     // PredictPosition. AircraftManager::CurrentStaleStage keys its NoData stage off
     // this exact value so the two can never disagree.
     static constexpr float MAX_DR_SECONDS = 600.0f;
+
+    // THE HOLD (include/StaleLook.h, rule 3): one for the whole sky, stepped once a frame by AircraftManager::Update.
+    // Static, because PredictPosition is reached through GetDisplayPosition from every screen that draws or hit-tests
+    // a contact, and all of them must see the same held picture.
+    static inline stalelook::Hold skyHold;
 
     enum class MetadataState : uint8_t { NotFetched, Fetching, Fetched };
     MetadataState metadataState = MetadataState::NotFetched;
@@ -53,6 +67,8 @@ struct TrackedAircraft {
                                     // or not; its own flag so the flash can wait without it
     bool emgNotified = false;       // an emergency-squawk ntfy alert has been sent this session
     bool overheadToneFired = false; // the overhead alert tone has sounded this session (HAS_AUDIO)
+    bool autoCardFired = false;     // its auto card (#427) has opened this session: once per pass (AutoCard.h)
+    bool autoCardNoPhoto = false;   // ... its photo was asked for and did not arrive or decode: no auto card this session
     // MQTT event dedupe (Home Assistant "events, not state"): one bit per event
     // class already fired for this contact this session, so an automation fires
     // once per aircraft, not every poll. Bit0 watchlist, 1 emergency, 2 military,
@@ -72,7 +88,7 @@ struct TrackedAircraft {
     String operatorName = "";
     String registration = "";
     String photoUrl = "";    // adsbdb url_photo_thumbnail (BYO) or the proxy stock photo (cloud); fetched/decoded on inspect
-    bool photoRepresentative = false; // cloud stock photo is a generic type shot -> card captions "representative photo"
+    bool photoRepresentative = false; // cloud stock photo is a generic type shot -> card captions "stock photo" (include/PhotoCaption.h)
 
     // Flight route, looked up by callsign from adsbdb only when the aircraft is
     // inspected (detail view). routeCallsign records the callsign the route was
@@ -186,6 +202,8 @@ struct TrackedAircraft {
         : state(ac), lastSeen(now),
         blendFromLat(ac.latitude),
         blendFromLon(ac.longitude),
+        blendFromVel(ac.velocity),
+        blendFromTrk(ac.trueTrack),
         blendAlpha(1.0f) {
     }
 
@@ -195,6 +213,10 @@ struct TrackedAircraft {
         auto [curLat, curLon] = GetDisplayPosition();
         blendFromLat = curLat;
         blendFromLon = curLon;
+        // Rule 5 (StaleLook.h): from here the from-point flies on at the speed and track it was drawn at, the OLD
+        // fix's, so they are read before the state is replaced. lastSeen (below) is the merge time it flies from.
+        blendFromVel = state.velocity;
+        blendFromTrk = state.trueTrack;
         blendAlpha = 0.0f;  // restart blend
 
         state = newState;
@@ -284,8 +306,10 @@ struct TrackedAircraft {
         const float age = (millis() - lastPaintMs) / (float)periodMs;
         float b = 1.0f - age;
         // The whole contact (marker + trail + label) is scaled by this, so the
-        // floor keeps the dimmest state legible rather than only visible.
-        constexpr float floor = 0.30f;
+        // floor keeps the dimmest state legible rather than only visible. It is
+        // stated once, in StaleLook.h, because old data's steady brightness is
+        // derived from it (the midpoint of this fade's range).
+        constexpr float floor = stalelook::kPaintFloor;
         if (b < floor) b = floor;
         if (b > 1.0f) b = 1.0f;
         return b;
@@ -300,9 +324,17 @@ struct TrackedAircraft {
         // ease-in-out for smoother feel
         float t = blendAlpha * blendAlpha * (3.0f - 2.0f * blendAlpha);
 
+        // Rule 5 (StaleLook.h): the from-point keeps flying from the merge (lastSeen) at the old fix's speed and
+        // track, exactly as far as the dead reckoning is projected (ProjectMs: it stops with the hold) and capped the
+        // same, so the blend eases only the correction between the two tracks: no lag, then no catch-up.
+        float carried = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;
+        if (carried > MAX_DR_SECONDS) carried = MAX_DR_SECONDS;
+        float fromLat, fromLon;
+        stalelook::CarryForward(blendFromLat, blendFromLon, blendFromVel, blendFromTrk, carried, fromLat, fromLon);
+
         return {
-            blendFromLat + t * (deadLat - blendFromLat),
-            blendFromLon + t * (deadLon - blendFromLon)
+            fromLat + t * (deadLat - fromLat),
+            fromLon + t * (deadLon - fromLon)
         };
     }
 
@@ -311,7 +343,8 @@ struct TrackedAircraft {
         if (state.timePosition > 0 && state.lastContact > 0)
             dataAgeOnArrival = (float)(state.lastContact - state.timePosition);
 
-        float localElapsed = (millis() - lastSeen) / 1000.0f;
+        // Live: now minus the fix, as always. While the sweep is stopped: only to the frame it stopped (the hold).
+        float localElapsed = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;
         float dt = localElapsed + dataAgeOnArrival;
 
         // Cap the dead-reckoning horizon. Between polls dt is a few seconds (up to

@@ -23,9 +23,20 @@ notify() { # notify <class>: the issue and ntfy (a dry run under the test hooks)
   if [ -n "$TEST" ]; then "${TSX[@]}" scripts/routes-notify.ts --class "$1" --env "$ENV" "${COUNTS[@]}" --dry-run
   else "${TSX[@]}" scripts/routes-notify.ts --class "$1" --env "$ENV" "${COUNTS[@]}"; fi
 }
+count_back() { # CNT3 (the read-after-write fix, 2026-12-08): what READ BACK of the writer's plan, never the plan's numbers
+  # No plan file (a stop before the writer's stage 2, G1 included) means no count: a gap, never a number (CNT2, CNT4).
+  [ -f "$T/plan.json" ] || return 0
+  "${TSX[@]}" scripts/routes-count.ts --env "$ENV" --plan "$T/plan.json" > "$T/count.out" 2>&1
+  cat "$T/count.out"
+  local h g
+  h=$(sed -nE 's/^read-back count: held ([0-9]+), gone ([0-9]+) .*/\1/p' "$T/count.out" | tail -1)
+  g=$(sed -nE 's/^read-back count: held ([0-9]+), gone ([0-9]+) .*/\2/p' "$T/count.out" | tail -1)
+  if [ -n "$h" ] && [ -n "$g" ]; then COUNTS=(--count "held=$h" --count "gone=$g"); else COUNTS=(); fi
+}
 finish() { # finish <class>: the run failed or refused
   echo "routes-refresh: FAILED, class $1"
   [ -n "${GITHUB_OUTPUT:-}" ] && echo "class=$1" >> "$GITHUB_OUTPUT"
+  count_back
   notify "$1"
   exit 1
 }
@@ -87,7 +98,7 @@ if [ "$NEW" = "$SEALED" ]; then
   REPAIRABLE=""; REPLAY=1
 else
   fetch "$SEALED" || finish source-unreachable
-  W=(--key-level --no-seal --env "$ENV" --prev "$T/$SEALED.tar.gz" --file "$T/$NEW.tar.gz" --readback "$READBACK")
+  W=(--key-level --no-seal --env "$ENV" --prev "$T/$SEALED.tar.gz" --file "$T/$NEW.tar.gz" --readback "$READBACK" --out-plan "$T/plan.json")
   REPAIRABLE=1
 fi
 W+=(--out-written "$T/w.json" --out-deleted "$T/d.json")
@@ -99,12 +110,12 @@ write() {
   if [ -n "${REPLAY:-}" ] && [ "$rc" = 6 ] && grep -q "(JN1)" "$T/w.out"; then
     echo "a journal of unsealed writes: the key-level write for the same source, not a replay"
     W=(--key-level --no-seal --env "$ENV" --prev "$T/$NEW.tar.gz" --file "$T/$NEW.tar.gz" --readback "$READBACK"
-       --out-written "$T/w.json" --out-deleted "$T/d.json")
+       --out-written "$T/w.json" --out-deleted "$T/d.json" --out-plan "$T/plan.json")
     REPAIRABLE=1; REPLAY=""
     write; return $?
   fi
   [ -n "${REPLAY:-}" ] && [ "$rc" = 0 ] && echo "replaying the last change (${PREVSRC:0:12} -> ${NEW:0:12})"
-  local n; n=$(grep -oE 'key-level writes: [0-9]+' "$T/w.out" | grep -oE '[0-9]+$' | head -1); [ -n "$n" ] && COUNTS=(--count "written=$n")
+  # CNT1 (2026-12-08): no count is ever taken from a plan line such as `key-level writes:`; finish() counts what reads back.
   if [ "$rc" != 0 ]; then grep -q "REFUSING EVERYTHING (G1)" "$T/w.out" && finish refused-g1; finish run-failed; fi
   if grep -q "not sealed, and must not be" "$T/w.out"; then
     local g; g=$(grep -oE '^ +FAIL G[2-6]' "$T/w.out" | head -1 | grep -oE '[2-6]$'); finish "refused-g${g:-6}"

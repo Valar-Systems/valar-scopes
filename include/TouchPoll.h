@@ -2,9 +2,11 @@
 
 #include <stdint.h>
 #include "HttpRequestManager.h"
+#include "TouchScale.h"
 #include "variants/Variant.h"
 
-// One shared touch poll for every edition's HandleTouch.
+// One shared touch poll for every edition's HandleTouch -- enforced by scripts/check_touch_reads.py, which fails
+// the host suite on an edition that reads the driver around it (the radar did, until 2026-12-07: REG-P4-TOUCHSCALE).
 //
 // Every SKU is a dual-core S3: touch sits on its own I2C bus and the network runs
 // on another core, so there is nothing to serialize and the poll runs ungated.
@@ -26,5 +28,8 @@ template <typename Tft>
 inline TouchPoll ReadTouch(Tft& tft, HttpRequestManager& http, int32_t& tx, int32_t& ty)
 {
     (void)http; // no bus serialization on any current SKU -- see above
-    return tft.getTouch(&tx, &ty) ? TouchPoll::Touched : TouchPoll::Idle;
+    if (!tft.getTouch(&tx, &ty)) return TouchPoll::Idle;
+    tx = touchscale::ToUi(tx, variant::UI_SCALE);   // REG-U U3: the panel's coordinates to the UI's
+    ty = touchscale::ToUi(ty, variant::UI_SCALE);   // (UI_SCALE > 1 only where a variant shows the UI scaled)
+    return TouchPoll::Touched;
 }

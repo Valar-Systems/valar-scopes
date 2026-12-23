@@ -24,7 +24,8 @@ SKU=${1:-s3-128}
 case "$SKU" in
   s3-128) VARIANT=BLIPSCOPE_VARIANT_S3_128 ;;
   s3-21)  VARIANT=BLIPSCOPE_VARIANT_S3_21 ;;
-  *) echo "unknown SKU '$SKU' (s3-128 or s3-21)"; exit 2 ;;
+  p4-40)  VARIANT=BLIPSCOPE_VARIANT_P4_40 ;;   # bench layout only (docs/p4-40-bringup.md section 5); never released
+  *) echo "unknown SKU '$SKU' (s3-128, s3-21 or p4-40)"; exit 2 ;;
 esac
 DIST=${2:-$HERE/dist}
 OUT=$DIST/$SKU
@@ -34,6 +35,9 @@ OBJ=${OBJ:-$HERE/.obj/$SKU-$(basename "$SRC_ROOT")}
 # check that cannot fail is caught here too. Before anything is compiled.
 node "$HERE/check_wx_off.mjs" "$HERE"
 node "$HERE/check_wx_off.mjs" --selftest
+# The auto card (#427) stays ON on the website and the kiosk (the owner, 2026-12-08; docs/autocard.md): the same pair.
+node "$HERE/check_autocard_on.mjs" "$HERE"
+node "$HERE/check_autocard_on.mjs" --selftest
 FW=$(sed -n 's/^constexpr int FW_VERSION = \([0-9][0-9]*\);.*/\1/p' "$SRC_ROOT/src/OtaUpdater.h")
 [ -n "$FW" ] || { echo "no FW_VERSION in $SRC_ROOT/src/OtaUpdater.h"; exit 3; }
 if ! command -v em++ >/dev/null 2>&1; then

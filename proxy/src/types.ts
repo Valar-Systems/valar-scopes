@@ -49,6 +49,8 @@ export interface Env {
   UPSTREAM_ADSB_FI_ENABLED?: string;        // "true" in staging + production: adsb.fi is the chain PRIMARY (adsb_fi.ts)
   UPSTREAM_ADSB_FI_BASE?: string;           // adsb.fi via relay-a (/fi prefix); unset -> opendata.adsb.fi direct (dev/test)
   UPSTREAM_ADSB_FI_BASE_B?: string;         // adsb.fi via relay-b; unset -> the secondary feed is disabled
+  UPSTREAM_ADSB_FI_DATA_BASE?: string;      // adsb.fi's paid Data API base; with ADSBFI_API_KEY -> data mode (adsb_fi.ts)
+  ADSBFI_API_KEY?: string;                  // SECRET: the owner's adsb.fi key, sent as `Authorization: Key <key>`; never logged
   UPSTREAM_FEED_ORDER?: string;             // ROLLBACK KNOB, e.g. "adsb_lol,adsb_lol_b" -- moves those feeds to
                                             // the front of both chains; unlisted feeds keep their default order
   UPSTREAM_AIRPLANES_LIVE_ENABLED?: string; // DEAD no-op: airplanes.live is prohibited by operator (see airplanes_live.ts)
@@ -64,6 +66,10 @@ export interface Env {
   BLIPS_FRESH_TTL_MS?: string;        // default 3000
   BLIPS_SERVE_DEADLINE_MS?: string;   // default 3500 (cold-miss wait cap; see blips.ts)
   BLIPS_STALE_SERVE_MS?: string;      // default 12000 (in-band refresh past this age; see blips.ts)
+  BLIPS_MAX_PICTURE_AGE_S?: string;   // default MAX_PICTURE_AGE_S (pictureage.ts): the oldest picture served
+  // Santa's staging rehearsal only: whole seconds added to "now" for his window and schedule. Never in production
+  // (test/santa-wire.test.ts W12 reads wrangler.toml; smoke-prod.sh FAILs a non-zero /healthz santa.offsetS).
+  SANTA_CLOCK_OFFSET_S?: string;
   BLIPS_FEED_MAX_AGE_MS?: string;     // default 45000; a feed answering 200 with a picture older
                                       // than this is DEGRADED -> try the next feed (chain.ts).
                                       // Must stay >= 2 x the relay CACHE_TTL + 25s.

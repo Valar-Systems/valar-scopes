@@ -32,6 +32,9 @@ import { basemapHealth, handleBasemap } from "./basemap/handler";
 import { PRODUCTS, ROUTED } from "./wx/products";
 import { handleWeatherscope, weatherscopeHealth } from "./weatherscope/handler";
 import { routesHealth } from "./routeshealth";
+import { sitefeedHealth } from "./sitefeed/bend";
+import { santaEnrich, santaHealth } from "./santa/santa";
+import { santaPhoto } from "./santa/picture";
 
 // Authenticate a request. Per-device keys are now the ONLY way in: an
 // HMAC-derived key that is only valid when presented with the X-Blip-Device id
@@ -99,8 +102,15 @@ async function handleHealth(env: Env): Promise<Response> {
   //
   // `routes`: the rt: mirror's age from meta:routes (src/routeshealth.ts, docs/route-mirror-age.md), never a made-up
   // age. Flat, with no arrays and no "commit" key, for the same two readers' sake as `wx` above.
+  //
+  // `sitefeed`: the site feed's last served snapshot -- n aircraft, how many carry the malformed-flags marker, its age
+  // (sitefeed/bend.ts sitefeedHealth). Until this, /healthz could not express the site feed at all. Flat, for the same
+  // two readers; never throws (a failed read is `read_error`). Printed by smoke-prod.sh (sitefeed-line.sh) and by
+  // scripts/reconcile-fleet.py, which are where a person already looks.
   return jsonResponse({ ok: true, commit: BUILD_COMMIT, upstreams: feedHealth(env), wx: await wxHealth(env, PRODUCTS, ROUTED), basemap: basemapHealth(env),
-                        weatherscope: weatherscopeHealth(), routes: await routesHealth(env) });
+                        weatherscope: weatherscopeHealth(), routes: await routesHealth(env), sitefeed: await sitefeedHealth(env),
+                        // Santa (src/santa/santa.ts): {state, kill, offsetS}; read by smoke-prod.sh (santa-line.sh).
+                        santa: await santaHealth(env) });
 }
 
 // ---- edition-namespaced URLs (see docs/web-url-convention.md) ---------------
@@ -150,7 +160,10 @@ function apiEndpoint(pathname: string): { edition: "blipscope" | "weatherscope";
 // rather than held as bytes because these are served rarely (a human arriving,
 // not a fleet polling), and max-age=300 matches the leaderboard page -- markup
 // changes on deploys, so five minutes is the cost of being wrong.
-function staticPage(html: string, status = 200): Response {
+//
+// `asIs` adds no-transform: nothing on the way out may add a script to the page (or
+// compress it). Used for the activation page.
+function staticPage(html: string, status = 200, asIs = false): Response {
   const bytes = new TextEncoder().encode(html);
   // A 404 gets a SHORT cache. The 300 s that suits a live page would keep
   // serving "not found" for five minutes after the page it names starts
@@ -161,7 +174,7 @@ function staticPage(html: string, status = 200): Response {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Length": String(bytes.byteLength),
-      "Cache-Control": status === 200 ? "public, max-age=300" : "public, max-age=30",
+      "Cache-Control": (status === 200 ? "public, max-age=300" : "public, max-age=30") + (asIs ? ", no-transform" : ""),
     },
   });
 }
@@ -276,7 +289,7 @@ async function route(
   if (url.pathname === `${PAGE_PREFIX}/enroll`) {
     return request.method === "POST"
       ? handleEnroll(request, env)
-      : staticPage(enrollHtml(env.TURNSTILE_SITEKEY ?? ""));
+      : staticPage(enrollHtml(env.TURNSTILE_SITEKEY ?? ""), 200, true);
   }
   // THE SHORT URL, and it is not a nicety. The device's fallback text tells a
   // customer with no internet on that machine to TYPE this on their phone, next
@@ -395,7 +408,7 @@ async function route(
   recordFleetFirmware(env, ctx, meta);
 
   recordOtaMem(env, request.headers.get("X-Blip-OTA-Mem"), meta.model, meta.dev);
-  // Anonymous feature-use counts, at most hourly per device, on the same
+  // Feature-use counts, kept against the device's identifier, at most hourly per device, on the same
   // already-authenticated request and behind the same rate limiting for the same
   // reason: an anonymous caller must never be able to spend our Analytics Engine
   // budget. Counts only -- what a device DOES, never what it does it to. See
@@ -424,11 +437,13 @@ async function route(
   // airport routes read together.
   const airportMatch = api.suffix.match(/^airport\/([^/]+)$/);
   if (airportMatch) return handleAirportByCode(env, airportMatch[1] as string);
-  if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env);
+  if (isLeaderboardSubmit) return handleLeaderboardSubmit(request, env, auth.deviceId);   // the verified id, never the body
   const enrichMatch = api.suffix.match(/^enrich\/([^/]+)$/);
-  if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta);
+  // Santa may answer first, and only here (src/santa/santa.ts): the screen service calls handleEnrich without him.
+  if (enrichMatch) return handleEnrich(request, env, ctx, enrichMatch[1] as string, meta, santaEnrich);
   const photoMatch = api.suffix.match(/^photo\/([^/]+)$/);
-  if (photoMatch) return handlePhoto(env, photoMatch[1] as string);
+  // Santa's picture first, from the bundle (src/santa/picture.ts: his keys only, no KV read); every other key unchanged.
+  if (photoMatch) return santaPhoto(photoMatch[1] as string) ?? handlePhoto(env, photoMatch[1] as string);
   // Weather under the planes: one WXC1 crop of the newest frame of <product> (docs/wx-server.md).
   const wxMatch = api.suffix.match(/^wx\/([^/]+)$/);
   if (wxMatch) return handleWx(request, env, wxMatch[1] as string);
@@ -439,7 +454,8 @@ async function route(
 
 // The Bend site feed's Durable Object and its service-binding entrypoint (docs/bend-site-feed.md).
 // Named exports, not routes: no public request can reach BendFeed. Removable; see README "Bend site feed".
-export { BendFeed, BendSnapshotDO } from "./sitefeed/bend";
+// `SiteFeed` is the same entrypoint under a neutral name: the screen service binds it (screen.wrangler.toml).
+export { BendFeed, BendFeed as SiteFeed, BendSnapshotDO } from "./sitefeed/bend";
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

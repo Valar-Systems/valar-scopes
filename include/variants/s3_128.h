@@ -16,9 +16,9 @@
 // (power latch also senses on 15), USB VBUS detect P_ST=17, battery ADC on GPIO1
 // (divider x2, 4095 @ 3.3 V), PCF85063 RTC INT=45 (RTC unpopulated on base SKU),
 // TF card MISO=48 SCK=41 MOSI=47 CS=40, speaker MAX98357 / mic ICS-43434 are I2S.
-// RF: chip antenna vs u.FL is a SOLDER_TERMINATION/FEED_TERMINATION link by the
-// matching network (schematic ANT1/RF1) -- factory-selectable; we require the u.FL
-// configuration for production units (chip antenna failed association at -64 dBm).
+// RF: a 0-ohm link by the matching network picks the antenna: R31 = the u.FL socket (RF1),
+// R10 = the on-board chip antenna (ANT1). Factory-selectable; we require R31 fitted and R10
+// empty for production units (the chip antenna failed association at -64 dBm).
 //
 // (2026-07-09 incoming inspection, probe-s3-128 sweep on the actual unit):
 //   TOUCH BUS VERIFIED: SDA=8 SCL=9, sole device 0x15 (RTC/IMU pads unpopulated on this
@@ -104,6 +104,7 @@ namespace variant {
                                                 // builds MaintainNoSleep, and this batch keeps
                                                 // 0xFE=1 across resets, so the incoming gate is
                                                 // the protection (INCOMING-INSPECTION.md, sec. 3).
+    constexpr bool WIFI_CREDS_ON_HOST = false;  // on-chip radio: the SDK's own store keeps the credentials (HostWifiCopy.h)
 
     // OTA + identity. SLUG names the per-SKU release asset (firmware-<SLUG>.bin / version-<SLUG>.txt).
     constexpr char SLUG[] = "s3-128";

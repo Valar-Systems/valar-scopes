@@ -10,7 +10,12 @@
 // NOT inside the diag guard below: the portal ladder ships. (It was briefly put
 // there by an edit whose anchor matched exactly once -- in the wrong block.)
 #include "PortalTimeoutPolicy.h"
+#include "WifiNvsNames.h"      // the two namespace names below, shared with FactoryReset.cpp
+#include "FactoryReset.h"      // REG-WIFI-HOST D5: the portal's /erase goes through Perform on a P4
+#include "PortalLockdown.h"    // v21: the setup network's upload/erase/info/reboot routes are refused
 #include "JoinFailure.h"       // the setup screen names the last failure
+#include "SaveWatch.h"      // the one attempt the setup page's latest Save makes
+#include "SetupTitle.h"        // v21: ...or that saved Wi-Fi could not be reached
 #ifdef BLIPSCOPE_JOIN_DIAG
 #include "JoinDiagScreen.h"
 #endif
@@ -75,7 +80,7 @@ namespace WiFiManagerHelpers
     // hint is dropped so we never chase a dead node twice.
     namespace detail
     {
-        constexpr char     FAST_NS[]      = "wifi-fast";
+        using wifinvs::FAST_NS;                   // "wifi-fast" (WifiNvsNames.h)
         constexpr int32_t  FAST_MIN_RSSI  = -70;  // don't pin a node we barely heard
         constexpr uint32_t FAST_JOIN_MS   = 6000; // then give up and scan properly
 
@@ -83,7 +88,7 @@ namespace WiFiManagerHelpers
         // calls p.clear(), and a counter living there would be wiped by every weak
         // connect -- silently returning a moved board to the vanishing-hotspot
         // behaviour this counter exists to end.
-        constexpr const char* JOIN_NS = "wifi-join";
+        using wifinvs::JOIN_NS;                   // "wifi-join" (WifiNvsNames.h)
     }
 
     /// Consecutive boots that failed to join, persisted because the evidence has
@@ -116,8 +121,9 @@ namespace WiFiManagerHelpers
      *
      * So the reason is persisted and rendered on the SETUP screen itself, which
      * is the screen they are looking at when they come back to try again. It
-     * survives the reboot, and it is cleared by a successful join rather than by
-     * a timer, so it can never outlive the problem it describes.
+     * survives the reboot, and it is cleared by a successful join, or by a Wi-Fi
+     * or factory reset (factoryreset::Perform), rather than by a timer, so it can
+     * never outlive the problem it describes.
      */
     inline void PersistJoinFailure(uint8_t reason)
     {
@@ -206,6 +212,12 @@ namespace WiFiManagerHelpers
 
         // Credentials live in the SDK's own store (WiFiManager put them there); read
         // them back rather than keeping a second copy of the password anywhere.
+        // EXCEPT ON A P4 (variant::WIFI_CREDS_ON_HOST): there the SDK's store is on
+        // the C6, RAM-only and reset at every boot, so it is empty on every boot
+        // until hostwifi::SeedAtBoot() writes the P4's own copy back into it (main.cpp,
+        // before ConfigureWiFiManager). This still reads the SDK's store -- the copy
+        // only refills it. The copy is the S3 store's exposure class: plaintext NVS
+        // on the device's own flash, never sent anywhere, never printed.
         WiFi.mode(WIFI_STA); // starts the driver so the saved config is readable
         wifi_config_t conf = {};
         if (esp_wifi_get_config(WIFI_IF_STA, &conf) != ESP_OK) return false;
@@ -396,7 +408,9 @@ namespace WiFiManagerHelpers
         LGFX* tft = nullptr;
         LGFX_Sprite* fb = nullptr;
         uint32_t fg = 0;
-        const char* title = "";       // a string literal (SETUP, or joinfail advice)
+        const char* title = "";       // a string literal (SetupTitle.h: SETUP, CAN'T REACH WI-FI, or joinfail advice)
+        bool saved = false;           // what the AP callback knew: saved credentials...
+        uint8_t persistedReason = 0;  // ...and the failure persisted by an earlier boot
         volatile bool stop = false;
         TaskHandle_t task = nullptr;
         SemaphoreHandle_t done = nullptr;
@@ -415,15 +429,39 @@ namespace WiFiManagerHelpers
         bool shownConnected = false;
         uint32_t zeroSince = 0;
         while (!w.stop) {
+            // A SAVE THAT FAILED SAYS WHY, AND THE PORTAL STAYS OPEN (the owner's fix 2). WiFiManager calls nothing on a
+            // failed join, so this poll is the only place that can see it. The title changes on the QR screen whether or not a
+            // phone is still connected, because the QR and the line are what the buyer needs next. A verdict is persisted
+            // when it is drawn, so a later reboot still says it, and cleared by the next successful join (RecordJoinOutcome)
+            // or by a Wi-Fi or factory reset (factoryreset::Perform).
+            bool phoneMayCover = true;
+            {
+                bool saveSeen = false;
+                const joinfail::Verdict v = savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen);
+                phoneMayCover = setuptitle::PhoneMayCover(saveSeen, v);
+                const setuptitle::Shown s = setuptitle::Current(w.saved, w.persistedReason, saveSeen, v);
+                if (strcmp(s.title, w.title) != 0) {
+                    w.title = s.title;
+                    w.fg = s.amber ? lgfx::color888(255, 176, 0) : lgfx::color888(0, 255, 0);
+                    if (s.failedSinceSave) PersistJoinFailure(v.reason);
+                    DrawSetupQrScreen(*w.tft, *w.fb, w.fg, w.title, WiFiManagerName().c_str());
+                    static const char* const WHY[] = { "a new Save, still trying", "the key was rejected twice",
+                                                       "the time limit", "the tries are over" };
+                    Serial.printf("[setup] t=%lu screen -> QR titled \"%s\" (%s; reason %u)\n", (unsigned long)millis(),
+                                  w.title, WHY[(int)v.why], (unsigned)v.reason);
+                }
+            }
             const int n = SetupStationCount();
             const uint32_t now = millis();
             if (n > 0) {
                 zeroSince = 0;
                 if (!shownConnected) {
-                    shownConnected = true;
-                    DrawPhoneConnectedScreen(*w.tft, *w.fb, w.fg);
-                    Serial.printf("[setup] t=%lu screen -> Phone connected (%lu ms after association)\n",
-                                  (unsigned long)millis(), (unsigned long)(millis() - AssocMs()));
+                    shownConnected = true;   // also when not drawn: a phone that is still here must not cover the verdict
+                    if (phoneMayCover) {
+                        DrawPhoneConnectedScreen(*w.tft, *w.fb, w.fg);
+                        Serial.printf("[setup] t=%lu screen -> Phone connected (%lu ms after association)\n",
+                                      (unsigned long)millis(), (unsigned long)(millis() - AssocMs()));
+                    }
                 }
             } else if (shownConnected) {
                 if (zeroSince == 0) zeroSince = now ? now : 1;
@@ -440,13 +478,16 @@ namespace WiFiManagerHelpers
         vTaskDelete(nullptr);
     }
 
-    inline void StartSetupWatcher(LGFX& tft, LGFX_Sprite& fb, uint32_t fg, const char* title)
+    inline void StartSetupWatcher(LGFX& tft, LGFX_Sprite& fb, uint32_t fg, const char* title,
+                                  bool saved, uint8_t persistedReason)
     {
         SetupWatch& w = Watch();
         if (w.task) return;                           // one watcher per portal
         w.tft = &tft; w.fb = &fb; w.fg = fg; w.title = title; w.stop = false;
+        w.saved = saved; w.persistedReason = persistedReason;
         if (!w.done) w.done = xSemaphoreCreateBinary();
-        if (xTaskCreatePinnedToCore(SetupWatchTask, "setupwatch", 4096, nullptr, 1, &w.task, 0) != pdPASS) {
+        // 6144, not 4096: the watcher now also writes NVS (PersistJoinFailure) on top of drawing the QR screen.
+        if (xTaskCreatePinnedToCore(SetupWatchTask, "setupwatch", 6144, nullptr, 1, &w.task, 0) != pdPASS) {
             w.task = nullptr;                          // the QR stays; only the feedback is lost
             Serial.println("[setup] watcher task NOT started -- QR only, no 'Phone connected'");
         }
@@ -497,14 +538,48 @@ namespace WiFiManagerHelpers
     /// the body, which carry the customer's Wi-Fi password on /wifisave.
     inline void TimePortalRequests(WiFiManager& wm)
     {
-        wm.setWebServerCallback([&wm]() {
-            wm.server->addMiddleware([](WebServer& srv, Middleware::Callback next) -> bool {
+        WiFiManager* const wmp = &wm;
+        wm.setWebServerCallback([wmp]() {
+            // v21 (PortalLockdown.h): a 404 for each refused route, registered HERE because WiFiManager runs this
+            // callback before it registers its own routes, and the core takes the first handler that matches.
+            // No upload function: canUpload() is false, so not one byte of a POST /u reaches the library. (The
+            // middleware below cannot do this: the core has parsed the upload before any middleware runs.)
+            for (const char* p : portallock::kRefused)
+                wmp->server->on(p, HTTP_ANY, [wmp]() { wmp->server->send(404, "text/plain", "Not found"); });
+            wmp->server->addMiddleware([wmp](WebServer& srv, Middleware::Callback next) -> bool {
                 // Captured BEFORE next(): WebServer::_handleRequest() clears the URI
                 // when the handler returns (WebServer.cpp: _currentUri = ""), and the
                 // first version of this read it afterwards and logged every request
                 // with no path -- unable to tell the captive page from /wifi's scan.
                 const String host = srv.hostHeader();
                 const String path = srv.uri();
+
+                // v21: a refused route is answered 404 by its handler above, and never reaches the P4 /erase hook
+                // below, which runs before any handler. The path printed is one of kRefused's five strings.
+                if (portallock::Refused(path.c_str())) {
+                    const bool r = next();
+                    Serial.printf("[portal] refused %s\n", path.c_str());
+                    return r;
+                }
+
+                // REG-WIFI-HOST D5: the path around factoryreset::Perform. WiFiManager's
+                // own "Erase WiFi config" (its info-page button, the /erase route)
+                // calls WiFi_eraseConfig() directly -- no reset callback, no Perform.
+                // On a P4 that erases the radio and leaves the P4's own copy, so the
+                // next boot would seed the erased network straight back. Route it
+                // through Perform first; next() then lets WiFiManager's erase page and
+                // reboot run as before. Perform runs on the setup task here (this
+                // WebServer is served from inside autoConnect, and loop() has not
+                // started), so FactoryReset.h's loop-task rule, which guards against
+                // the ASYNC config server racing the loop's NVS writers, is not
+                // crossed. Not done on the S3s: there the same button only leaves the
+                // fast-join pin behind, which TryFastJoin ignores once the store is
+                // empty (a finding for after v20).
+                if constexpr (variant::WIFI_CREDS_ON_HOST) {
+                    if (path == "/erase")
+                        factoryreset::Perform(factoryreset::Tier::Wifi, [wmp]() { wmp->resetSettings(); });
+                }
+
                 const uint32_t t0 = millis();
                 const bool r = next();
                 const uint32_t n = ++ReqSinceAssoc();
@@ -546,6 +621,13 @@ namespace WiFiManagerHelpers
         // `[WiFi] DISCONNECTED reason=N` line, not WiFiManager's.
         wm.setDebugOutput(true, WM_DEBUG_NOTIFY);
         wm.setTitle("Blipscope - Setup WiFi");
+        // v21: the setup menu is the setup copy (the "custom" token, filled by setCustomMenuHTML below) above Configure
+        // WiFi -- no Info, Exit or Update buttons. No menu before v21 had the "custom" token, so the copy never showed.
+        // This HIDES buttons only; the routes themselves are refused in TimePortalRequests (PortalLockdown.h).
+        const char* kSetupMenu[] = { "custom", "wifi" };
+        wm.setMenu(kSetupMenu, 2);
+        wm.setShowInfoErase(false);
+        wm.setShowInfoUpdate(false);
 
         /* ------------------------------------------------------------------
          * THE PORTAL IS THE FIRST SCREEN A CUSTOMER EVER SEES, and it was the
@@ -613,15 +695,18 @@ namespace WiFiManagerHelpers
          * that a wrong password is a thing that happens, is survivable, and is
          * retried from this same page. WiFiManager says "If it fails reconnect
          * to AP to try again" only AFTER a save, in small text, on a page the
-         * phone has often already navigated away from. */
+         * phone has often already navigated away from.
+         * It shows from v21: the menu's "custom" token (kSetupMenu above) is
+         * what renders it, and no menu had that token before. The last line's
+         * wording is held by test/host/check_portal_lockdown.py's L6. */
         wm.setCustomMenuHTML(
             R"(<div class="msg" style="margin-bottom:1rem">)"
             R"(<b>Set up your Blipscope</b><br>)"
             R"(1. Tap <b>Configure WiFi</b> below<br>)"
             R"(2. Choose your home network and enter its password<br>)"
             R"(3. Give it about 30 seconds to join<br><br>)"
-            R"(If it doesn't join, the password is the usual reason &mdash; )"
-            R"(reconnect to this hotspot and try again.)"
+            R"(If it doesn't join, the password is the usual reason. )"
+            R"(Reconnect to this hotspot and try again.)"
             R"(</div>)");
 
         // unique DHCP/mDNS hostname so the router lists each board distinctly
@@ -632,8 +717,9 @@ namespace WiFiManagerHelpers
         // timeout) bail on the first transient failure and fall back to the portal.
         // Give it several timed attempts so it keeps trying until one sticks, the
         // way a normal client does.
-        wm.setConnectRetries(5);
-        wm.setConnectTimeout(15); // seconds per attempt; polls through transient reason-2 disconnects
+        // JoinFailure.h computes from these two when a failed join may be named.
+        wm.setConnectRetries(joinfail::TRIES);
+        wm.setConnectTimeout(joinfail::TRY_SECONDS); // seconds per attempt; polls through transient reason-2 disconnects
 
         // ---------------------------------------------------------------
         // WHY WE DO NOT ASK WiFiManager WHETHER CREDENTIALS EXIST.
@@ -705,7 +791,11 @@ namespace WiFiManagerHelpers
         // identical at the first failure and obvious after several, so the timeout
         // stretches once failures pile up. See PortalTimeoutPolicy.h; it still
         // times out, so the self-heal above is preserved.
-        if (haveSavedCredentials()) {
+        //
+        // Asked ONCE and kept: the setup screen's title below needs the same answer (a unit with saved Wi-Fi that is
+        // on the setup screen could not reach it, and says so -- SetupTitle.h).
+        const bool saved = haveSavedCredentials();
+        if (saved) {
             const uint8_t fails = JoinFailureCount();
             const uint16_t timeout = portaltimeout::TimeoutSeconds(true, fails);
             wm.setConfigPortalTimeout(timeout);
@@ -725,12 +815,28 @@ namespace WiFiManagerHelpers
         // that the portal was used at all -- setup() has to restart afterwards, and
         // this is the only reliable way to know the portal actually ran. See
         // PortalProvisioned() for why the restart is not optional.
+        // MARK THE SAVE (the owner's fix 2). The pre-save callback runs when the setup page's form arrives, before the
+        // join is tried (WiFiManager.cpp:1872, then connect=true at :1899). Whether the station is already on decides where
+        // this Save's events begin (SaveAttempt::Save). (The save callback below runs only after a SUCCESSFUL join, which is
+        // why it could never carry a failure.)
+        // A Save with nothing to join starts no attempt (WillTry): it said JOINING... and then stored COULD NOT CONNECT.
+        // The form's fields are only asked whether they are empty; nothing here may print them.
+        wm.setPreSaveConfigCallback([&wm]() {
+            const bool stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0;
+            const uint32_t now = millis();
+            const bool tries = joinfail::WillTry(wm.server->arg("s").c_str()[0] != 0, wm.server->arg("p").c_str()[0] != 0,
+                                                 wm.getWiFiSSID(true).length() != 0);
+            if (tries) savewatch::With([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });
+            Serial.printf("[setup] t=%lu Save (station %s)%s\n", (unsigned long)now, stationOn ? "on" : "off",
+                          tries ? "" : ": nothing to join");
+        });
+
         wm.setSaveConfigCallback([]() {
             Serial.println("[WiFi] Portal saved credentials, attempting to connect...");
             PortalProvisionedFlag() = true;
         });
 
-        wm.setAPCallback([&tft, &backbuffer](WiFiManager* wifiManager) {
+        wm.setAPCallback([&tft, &backbuffer, saved](WiFiManager* wifiManager) {
 #ifdef BLIPSCOPE_JOIN_DIAG
             // BENCH DIAGNOSTIC BUILD: the portal opening IS the failure signal, so
             // this is the moment to scan and put the evidence on the glass.
@@ -748,27 +854,25 @@ namespace WiFiManagerHelpers
             // Composed through the backbuffer so it renders on the SPD2010 (direct per-glyph writes
             // don't); direct on every other SKU. See BootScreen.h.
             //
-            // THE LAST FAILURE REPLACES THE TITLE when there is one. "SETUP" is the
-            // least informative line to someone who has already tried once and
-            // failed -- they know it is the setup screen; what they do not know is
-            // why the last attempt did not work. The QR and the hotspot name stay
-            // either way, because joining the hotspot is the thing they have to do.
+            // THE TITLE SAYS WHAT HAPPENED (SetupTitle.h). The last failure at the
+            // setup page when there is one ("SETUP" is the least informative line to
+            // someone who has already tried once and failed); else, on a unit with
+            // saved Wi-Fi, that it could not reach it (v21: such a unit used to say
+            // "SETUP" and look like it had forgotten everything); else "SETUP". The QR
+            // and the hotspot name stay either way, because joining the hotspot is the
+            // thing they have to do.
             //
             // A Wi-Fi QR since v15 (DrawSetupQrScreen, BootScreen.h): the phone's
             // camera offers "Join", and the name below it is the fallback. The AP is
             // OPEN (main.cpp's autoConnect has no password), hence T:nopass.
             const uint8_t failReason = LastPersistedJoinReason();
-            if (failReason != 0) {
-                const joinfail::Advice a = joinfail::AdviceFor(joinfail::Classify(failReason));
-                DrawSetupQrScreen(tft, backbuffer,
-                                  lgfx::color888(255, 176, 0),   // amber: something went wrong
-                                  a.l0, WiFiManagerName().c_str());
-                StartSetupWatcher(tft, backbuffer, lgfx::color888(255, 176, 0), a.l0);
-                return;
-            }
-            DrawSetupQrScreen(tft, backbuffer, lgfx::color888(0, 255, 0),
-                              "SETUP", WiFiManagerName().c_str());
-            StartSetupWatcher(tft, backbuffer, lgfx::color888(0, 255, 0), "SETUP");
+            const setuptitle::Kind kind = setuptitle::Choose(saved, failReason);
+            const char* title = setuptitle::Text(kind, failReason);
+            const uint32_t colour = setuptitle::Amber(kind)
+                                        ? lgfx::color888(255, 176, 0)   // amber: something went wrong
+                                        : lgfx::color888(0, 255, 0);
+            DrawSetupQrScreen(tft, backbuffer, colour, title, WiFiManagerName().c_str());
+            StartSetupWatcher(tft, backbuffer, colour, title, saved, failReason);
             }
         );
     }

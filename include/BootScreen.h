@@ -2,6 +2,7 @@
 
 #include "LGFX.h"     // LGFX + LGFX_Sprite
 #include "Layout.h"   // SCREEN_SIZE
+#include "Board.h"    // board::Present (REG-F5): the 4-inch shows a composed frame 3x
 
 // Render up to three centered text lines as a full-screen message (boot / Wi-Fi-setup screens).
 //
@@ -41,8 +42,8 @@ inline void DrawCenteredScreen([[maybe_unused]] LGFX& tft, [[maybe_unused]] LGFX
   // the "Update failed" message. Silence is the worst possible rendering of either.
   if constexpr (!variant::BANDED_RENDER) {
     if (fb.getBuffer() != nullptr) {
-      paint(fb);            // compose off-screen...
-      fb.pushSprite(0, 0);  // ...and land it in one blit: no flash
+      paint(fb);                    // compose off-screen...
+      board::Present(tft, fb, 0);   // ...and land it in one blit: no flash (REG-F5 S2: 3x on the 4-inch)
     } else {
       paint(tft);
     }
@@ -76,7 +77,7 @@ inline void ComposeFullScreen([[maybe_unused]] LGFX& tft, [[maybe_unused]] LGFX_
   if constexpr (!variant::BANDED_RENDER) {
     if (fb.getBuffer() != nullptr) {
       paint(fb);
-      fb.pushSprite(0, 0);
+      board::Present(tft, fb, 0);   // REG-F5 S3: the setup/QR screens, 3x on the 4-inch
     } else {
       paint(tft);
     }

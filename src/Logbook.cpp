@@ -174,9 +174,9 @@ void Logbook::Begin()
 // How much room this board actually has, checked against what the caps want.
 //
 // The NVS size is a per-env partition table, not a property of the code, and the
-// shipping radar SKUs differ by 4x: blipscope-s3-128 gets 84 KB / 2646 entries
-// (partitions-s3-16mb-bignvs.csv), while blipscope-s3-146 and blipscope-pro-s3-21
-// take the stock default_16MB.csv and get 20 KB / 630 -- the same 20 KB that
+// shipping radar SKUs differ by 4x: blipscope-s3-128 (and, since 2026-12-22,
+// blipscope-pro-s3-21) gets 84 KB / 2646 entries (partitions-s3-16mb-bignvs.csv),
+// while blipscope-s3-146 takes the stock default_16MB.csv and gets 20 KB / 630 -- the same 20 KB that
 // CSV's own header documents as unable to hold this application. The caps in
 // Logbook.h were sized for the big table and say so; nothing in the source can
 // see which table a board actually booted with.

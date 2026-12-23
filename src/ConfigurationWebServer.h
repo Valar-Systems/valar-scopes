@@ -34,6 +34,10 @@ private:
     /// trivially `volatile`-safe across the two tasks.
     volatile uint8_t resetTierRequested = 0;
 
+    // Raised by /save when "disp-speed" CHANGED (include/DispSpeed.h); loop() restarts the board once, because the
+    // display clock is applied only before tft.init(). Set only in an image with the switch (BLIPSCOPE_DISP_FAST_HZ).
+    volatile bool displayRestartRequested = false;
+
     // PUBLISHED BY THE LOOP, READ BY THE PAGE -- the reverse direction of
     // configChanged above, and for the same reason: the page renders on the
     // async_tcp task and must never reach into AircraftManager, which the loop
@@ -104,6 +108,14 @@ public:
 
     /// Record a request. Safe from the async web task -- it only sets a flag.
     void RequestReset(factoryreset::Tier tier);
+
+    /// True once after a save CHANGED the screen speed, and clears it. Called from the loop task; main.cpp restarts.
+    bool ConsumeDisplayRestart()
+    {
+        const bool r = displayRestartRequested;
+        displayRestartRequested = false;
+        return r;
+    }
 
     // Publish the loop task's credential state for the page to render. Called
     // every loop; a plain store, no consume -- this is a LEVEL, not an event, and

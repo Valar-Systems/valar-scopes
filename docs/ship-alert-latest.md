@@ -95,3 +95,50 @@ That is by design: it never reads an unseen leg as green. But nothing in the PR'
 re-run rule applies: quote the run, the job, the step and the error to the reviewer first, then `--failed` once per
 job per sha. An INSTRUMENT whose error is about this repo's own wiring (403 on `actions: read`, no job named
 `build (<env>, <slug>)`) is not GitHub-side, and is fixed rather than re-run.
+
+## 2026-12-14: it asks again while a build has no result yet
+
+**What happened (2026-12-10).** On PR #901, run 48599034138, the s3-128 build passed at 17:07:56Z and ship-alert started
+at 17:08:00Z. The jobs API still answered `conclusion: null` for the leg, and ship-alert refused (exit 2, "cannot see").
+On main that is a red with nothing wrong.
+
+**The rule (fe, 2026-12-10 17:16Z).** Ask again for up to 60 s while a build has no result yet. Still REFUSE after
+that, and refuse at once on any real failure. The refusal is the guard, so the wait must never turn a build that did not
+finish into a pass.
+
+**The change.** `scripts/ship-alert.py --run <owner/repo> <run id>` asks GitHub itself (`jobs?filter=latest`, the
+same read the workflow did), every 10 s for at most 60 s, and only while "no result yet" is the one thing wrong: every
+other shipping leg's latest execution is success. A failed, skipped or missing leg is answered at once. `--jobs` stays,
+for a saved answer. The workflow's decide step loses its `gh api` lines and calls `--run`; what it does with the exit
+code is unchanged.
+
+**Left as it is, deliberately.** One shipping leg failed while another has no result yet: today's answer is exit 2
+("cannot see"), which sends no phone alert (SW5). There is one shipping slug (s3-128, `skus.yml`), so this cannot happen
+until a second one is added; that change should revisit it.
+
+| case (pretend clock) | the leg reads | want: exit, questions, seconds |
+|---|---|---|
+| **SW1** no result, then passed at 15 s | null, then success | **0**, 3, 20 |
+| **SW2** no result until 61 s | null, then success at 61 s | **2**, 7, 60: refused at the limit |
+| **SW3** failed | failure | **1**, 1, 0: at once |
+| **SW4** no result, then failed at 15 s | null, then failure | **1**, 3, 20 |
+| **SW5** one leg failed, the other no result | failure + null | **2**, 1, 0: at once |
+| **SW6** passed | success | **0**, 1, 0 |
+| **SW7** no job at all | nothing | **2**, 1, 0 |
+| **SW8** skipped | skipped | **2**, 1, 0 |
+
+The selftest also stops after 100 questions, so a broken wait that never moves the clock fails rather than hangs.
+
+**Rows**, registered before the branch ran (12:20:22Z), each read as predicted:
+
+| row | read |
+|---|---|
+| **R1** `--selftest` | SA1-SA9 and SW1-SW8 as in the tables; `SELFTEST PASSED`; exit 0 |
+| **R2** the red before: a copy with today's behaviour (one question only) | OFF on exactly SW1, SW2, SW4; exit 1 |
+| **R3** four broken guards on copies | no limit {SW2}; asks again after a failure {SW3, SW4, SW5, SW7, SW8}; a leg without a result at the limit passes {SW2}; another leg's failure does not stop the wait {SW5}; each exit 1 |
+| **R4** real reads (read-only) | main's run 49278607898: `build (blipscope-s3-128, s3-128): success (attempt 1)`, `green: 1 shipping leg(s) read, all success`, exit 0, no wait. Run id 1: `INSTRUMENT: ... HTTP 404`, exit 2 |
+| **R5** readers | `skus.py --check-readers`, `check_ota_url.py --check-wiring`, `check_ota_identity.py --check-wiring`: exit 0 each |
+
+R1-R4 were first run on 12-10 on the draft (byte-identical to this script). These rows prove the branch carries it
+unchanged and the workflow edit reads; the graded evidence is this PR's ship-alert (report only, `green: 1 shipping
+leg(s) read`) and the first push to main after it merges. Any "asking again" line in either is the change working.

@@ -91,6 +91,8 @@ const MODEL_PANEL: Record<string, number> = {
   "s3-128": 240,
   "s3-146": 412,
   "s3-21": 480,
+  // The 4-inch (720x720) draws the 1.28" UI at 3x, so its square is the 240 one (the owner's ruling, 2026-12-02).
+  "p4-40": 240,
 };
 
 /**
@@ -171,6 +173,12 @@ export async function handlePhoto(env: Env, key: string): Promise<Response> {
     });
   }
 
+  return jpegResponse(body);
+}
+
+// The 200 for a baseline JPEG blob. Shared by the library's KV path above and Santa's embedded picture
+// (src/santa/picture.ts), so the two cannot drift on type, length or cache. Content-addressed, so immutable is safe.
+export function jpegResponse(body: ArrayBuffer | Uint8Array): Response {
   return new Response(body, {
     status: 200,
     headers: {

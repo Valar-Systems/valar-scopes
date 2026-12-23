@@ -75,7 +75,9 @@ def run_lines(text):
 
 
 SEGMENTS = re.compile(r"&&|\|\||;|\|")  # D6 (2m): each command in a line is judged alone
-XTRACE = re.compile(r"\b(?:bash|sh)\s+-[A-Za-z]*x|\bset\s+-o\s+xtrace\b")
+# N4 (docs/route-weekly-code.md 4b): `set -ex` / `set -eux` turn xtrace on too, so any short-flag `set` whose flags hold
+# an x is flagged; `set -euo pipefail` (no x) is not.
+XTRACE = re.compile(r"\b(?:bash|sh)\s+-[A-Za-z]*x|\bset\s+-o\s+xtrace\b|\bset\s+-[A-Za-z]*x")
 BARE_ENV = re.compile(r"^env(\s+-\S+)*$")  # env printing the environment, not `env VAR=x cmd`
 
 
@@ -90,7 +92,7 @@ def check_target(text, sab=None):
     scan = run_lines(text) if sab != "sc3" else []  # the sabotage: the scan sees no run: line at all
     for n, l in scan:
         segs = [s.strip() for s in SEGMENTS.split(l)]
-        if ("secrets." in l or "set -x" in l or "printenv" in l or XTRACE.search(l)
+        if ("secrets." in l or "secrets[" in l or "set -x" in l or "printenv" in l or XTRACE.search(l)  # N4: secrets['X'] too
                 or any(BARE_ENV.match(s) for s in segs)):
             f.append(("SC3e", n, "a run: line that can echo a secret"))
     for n, l in code_lines(text):
@@ -195,21 +197,29 @@ def selftest():
         "NPM1c": {TARGET: plant(first_run, "        run: npm ci && npm install left-pad\n")},
         "SC3b": {TARGET: plant(first_run, "        run: bash -x scripts/routes-refresh-run.sh staging\n")},
         "SC3n": {TARGET: plant(first_run, "        run: env\n")},
+        # N4 (docs/route-weekly-code.md 4b): xtrace through `set -ex` / `set -eux`, and a secret by subscript in an echo
+        "SC3s": {TARGET: plant(first_run, "        run: set -ex; npm ci\n")},
+        "SC3u": {TARGET: plant(first_run, "        run: set -eux; npm ci\n")},
+        "SC3k": {TARGET: plant(first_run, "        run: echo ${{ secrets['ROUTES_KV_TOKEN'] }}\n")},
     }
     want = {"SC1t": "SC1t", "SC1e": "SC1e", "SC1k": "SC1k", "SC3e": "SC3e", "SC3x": "SC3e", "SC3p": "SC3e",
             "SC5": "SC5", "PIN1": "PIN1", "NPM1": "NPM1", "NPM1x": "NPM1", "PIN2": "PIN2",
-            "SC1q": "SC1t", "SC1z": "SC1t", "SC5b": "SC5", "SC5j": "SC5", "NPM1c": "NPM1", "SC3b": "SC3e", "SC3n": "SC3e"}
+            "SC1q": "SC1t", "SC1z": "SC1t", "SC5b": "SC5", "SC5j": "SC5", "NPM1c": "NPM1", "SC3b": "SC3e", "SC3n": "SC3e",
+            "SC3s": "SC3e", "SC3u": "SC3e", "SC3k": "SC3e"}
     for rid, fs in plants.items():
         got = rows_of({**files, **fs})
         row(rid, want[rid] in got, f"the plant reads {sorted(got) or 'clean'} (must include {want[rid]})")
     real_rows = rows_of(files)
     row("CTL", real_rows == set(), f"(control) the real workflows read {sorted(real_rows) or 'clean'}")
+    # N4's control: `set -e` without an x enables no xtrace, so it must NOT read SC3e (the new pattern is not a blanket)
+    ctl = rows_of({**files, TARGET: plant(first_run, "        run: set -euo pipefail; npm ci\n")})
+    row("SC3-ctl", "SC3e" not in ctl, f"(control) set -euo pipefail reads {sorted(ctl) or 'clean'} (must not include SC3e)")
     # Each sabotage weakens one check: exactly its own plant must then read green, and the others stay red.
     # S3 was registered as "the scan limited to env: blocks", which cannot work: env blocks legitimately map
     # ${{ secrets.ROUTES_* }}, so that scan flags everything. Re-registered before its run: the scan sees no run: line.
     # D6 (2m): the sets grow with the new plants, re-registered before their run.
     for sab, turn, label in (("sc1", {"SC1t", "SC1q", "SC1z"}, "S1"),
-                             ("sc3", {"SC3e", "SC3x", "SC3p", "SC3b", "SC3n"}, "S3"),
+                             ("sc3", {"SC3e", "SC3x", "SC3p", "SC3b", "SC3n", "SC3s", "SC3u", "SC3k"}, "S3"),
                              ("sc5", {"SC5", "SC5b", "SC5j"}, "S5")):
         still_red = {p for p in plants if want[p] in rows_of({**files, **plants[p]}, sab)}
         turned = set(plants) - still_red

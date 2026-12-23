@@ -5,7 +5,13 @@
 #include "WxLegendHtml.h" // the Weather section's legend (docs/wx-device.md WD8)
 #include "WxLookSelectHtml.h" // the Weather section's look select (docs/wx-device.md K1)
 #endif
+// Step D: the map's section, under BLIPSCOPE_MAP_FETCH's own definition spelled in -D names (AircraftManager.h is not
+// included here, so that macro is never defined in this file, and check_save_vocab.py reads -D names only).
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+#include "MapSettingsHtml.h" // the map, town names and terrain shading controls (docs/blipscope-map-client-steps.md, (b))
+#endif
 #include "ConfigMigration.h"
+#include "AutoCard.h"         // #427: the auto card's default, resolved here exactly as AircraftManager resolves it
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <lwip/tcpip.h>            // LOCK_TCPIP_CORE / UNLOCK_TCPIP_CORE
@@ -16,7 +22,9 @@
 #include "OtaUpdater.h"
 #include "SaveLock.h"         // a save and a touch-wedge reboot never overlap; a refused save says so
 #include "BuildIdentity.h"
+#include "CheckedPrefs.h"     // /save, /location, /enroll-key: a refused write is said, never "Saved"
 #include "CoordParse.h"       // forgiving lat/lon parsing for /save (see the header)
+#include "DispSpeed.h"        // the screen-speed switch (v20): its key, values and save rule
 #ifdef FEATURE_CLOUD_FEED
 #include "CloudFeed.h"        // NormalizeBaseUrl + the CLOUD_FEED_BASE default, for the leaderboard link
 #endif
@@ -26,6 +34,9 @@
 #include <esp_heap_caps.h>
 #include <memory>
 #include "Logbook.h"              // radar-only; serves the spotting lifelist as /logbook.json
+#include "PrefixMatch.h"          // "Color these aircraft": the list rule /save applies before it stores hl-list
+#include "HighlightColors.h"      // "Color these aircraft": the colour and hl-color's one rule
+#include "HighlightAirlines.h"    // "Color these aircraft": the 48 boxes, one table for the page and the processor
 #endif
 #ifdef FEATURE_WEATHERSCOPE
 #include "FrameBuffer.h"           // the radar's /diag/fb, served by Weatherscope too (A8.7)
@@ -735,6 +746,7 @@ static const char CONFIG_HTML[] PROGMEM = R"(
                         <option value="nmi" %RADIUS_UNIT_NMI%>nmi</option>
                     </select>
                 </label>
+                %MAPCOVERS%
 
                 </div><!-- /sec -->
 
@@ -877,7 +889,7 @@ R"(
                             <option value="off" %LD_OFF%>Off &mdash; receiver data only</option>
                         </select>
                     </label>
-                    <span class="hint">Positions always come from your receiver; this only chooses where card details (type, airline, route, photo) come from. No default &mdash; <b>until you choose, details stay off.</b><br><b>Blipscope Cloud</b> sends the tapped aircraft's hex, callsign and position, plus your device model, firmware and access key; never your receiver's address or your location &mdash; though <i>a tapped aircraft is near you, so treat it as coarse location</i>. Only Cloud has photos.<br><b>Off</b> contacts nothing; the card shows what your receiver reported.</span>
+                    <span class="hint">Positions always come from your receiver; this only chooses where card details (type, airline, route, photo) come from. No default &mdash; <b>until you choose, details stay off.</b><br><b>Blipscope Cloud</b> asks us about each aircraft in view (nearest first) and any you tap: its hex, callsign, position to about 1 km and heading, plus your Blipscope's identifier, model, firmware and access key; our request log keeps these for up to seven days. Never your receiver's address or your location &mdash; though <i>an aircraft in view is near you, so treat it as coarse location</i>. Only Cloud has photos.<br><b>Off</b> sends us nothing; the card shows what your receiver reported.</span>
                 </div>
 
                 </div><!-- /sec -->
@@ -926,8 +938,44 @@ R"(
                         busy general-aviation area that can be a lot of small strips &mdash; narrow it to the
                         fields with scheduled service.
                     </span>
+                    %DISPSPEED%
+                </fieldset>
+                <fieldset><legend>Color these aircraft</legend>
+                    <div class="grid3">)" HL_AIRLINES(HL_BOX_HTML) R"(</div>
+                    <span class="hint">Flights sold as United Express, Delta Connection or American Eagle carry the code of the airline that flies them, so tick that airline (for example SkyWest).</span>
+                    <label class="stack"><span>Also color (callsign / tail / ICAO / type, comma-separated):</span><textarea name="hl-custom" rows="2">%HL_CUSTOM%</textarea></label>
+                    <span class="hint" id="hl-n"></span>
+                    <script>
+                    (function(){
+                      var f=document.getElementById('cfg'), n=document.getElementById('hl-n'), en=new TextEncoder();
+                      function sp(c){ return c==' '||c=='\t'||c=='\n'||c=='\v'||c=='\f'||c=='\r'; }
+                      function count(){
+                        var s=f.elements['hl-custom'].value, q=f.querySelectorAll('[name=hl-a]:checked'), u=[], l='', i, t, b, e, a;
+                        for(i=0;i<q.length;i++) s+=','+q[i].value;
+                        a=s.split(/[,;\r\n]/);
+                        for(i=0;i<a.length;i++){
+                          t=a[i]; b=0; e=t.length;
+                          while(b<e&&sp(t[b])) b++;
+                          while(e>b&&sp(t[e-1])) e--;
+                          t=t.slice(b,e);
+                          if(t&&u.indexOf(t)<0){ u.push(t); if(!l&&en.encode(t).length>15) l=t; }
+                        }
+                        n.textContent=(u.length>16?u.length+' of 16 entries used: remove '+(u.length-16)+' before saving, or the list will not be saved.'
+                          :u.length+' of 16 entries used (each ticked airline counts as one).')+(l?' "'+l+'" is longer than 15 characters.':'');
+                      }
+                      f.addEventListener('input',count); f.addEventListener('change',count); count();
+                    })();
+                    </script>)"
+    // The live count under the box (the owner's word of 17 Dec, "live count: yes, with the long-entry note"). It counts
+    // the way /save does below: the custom text, then each ticked code, split on , ; CR LF, trimmed of IsSpace's six
+    // characters and no others (JS trim() would also strip a no-break space, which the save keeps), exact duplicates
+    // once; and it names the first entry over 15 UTF-8 bytes in the save's own words. test/host/test_highlight_count.cpp
+    // grades it against PrefixMatch.h, through this very script lifted out by test/host/highlight_count_page.mjs.
+    R"(
+                    <span class="hint">A callsign or ICAO hex code colors an aircraft as soon as it appears. A tail number or aircraft type colors it only once the aircraft's details have been looked up, so it can take a while, and some aircraft never get them.</span>
                 </fieldset>
                 %WXSECTION%
+                %MAPSECTION%
 
                 </div><!-- /sec -->
 
@@ -1021,6 +1069,8 @@ R"(
                         <label class="check"><input name="lookup-alert" type="checkbox" %LOOKUP_ALERT%><span>also ntfy</span></label>
                     </div>
                     <span class="hint mt">Cyan &ldquo;LOOK UP&rdquo; ring when a contact passes within that distance.</span>
+                    <label class="check mt"><input name="lookup-card" type="checkbox" %LOOKUP_CARD%><span>Open the card by itself</span></label>
+                    <span class="hint mt">When a contact passes within that distance, a photo of its type shows for about %LOOKUP_CARD_S% seconds, silently, then the screen comes back: tap the photo for the contact's details. Nothing opens for a contact whose type has no photo. Never at night, while you are touching the screen, or over Follow. Blipscope Cloud only for now.</span>
                 </fieldset>
 
                 </div><!-- /sec -->
@@ -1073,7 +1123,7 @@ R"(
 
                 <details class="auto">
                     <summary>Spotting logbook <input name="logbook" type="checkbox" %LOGBOOK%></summary>
-                    <span class="hint">A lifelist of every aircraft type, airline, country and route airport seen overhead, on the Stats screen. Unclaimed ones show a gold &ldquo;NEW&rdquo; &mdash; tap to claim. Adds a little network traffic. Download: <a href="/logbook.json?download=1" target="_blank" rel="noopener">logbook.json</a>.</span>
+                    <span class="hint">A lifelist of every aircraft type, airline, country and route airport seen overhead, on the Stats screen. A gold NEW marks the three nearest aircraft whose type you haven&rsquo;t claimed. Tap to claim. Adds a little network traffic. Download: <a href="/logbook.json?download=1" target="_blank" rel="noopener">logbook.json</a>.</span>
                 </details>
 
                 <details class="auto">
@@ -2555,6 +2605,31 @@ static const char CONFIG_HTML[] PROGMEM = R"(
 )";
 #endif
 
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+// The "Screen speed" select (include/DispSpeed.h; its names, values, labels and help text are the switch's registered
+// S1). `shown` is dispspeed::PageValue -- a member of the three, never a stored string -- so nothing here needs
+// escaping. Only an image with the switch renders it; every other page has no such field.
+static String DispSpeedSelectHtml(const String& shown)
+{
+    auto opt = [&shown](const char* v, const char* label) {
+        return String("<option value=\"") + v + "\"" + (shown == v ? " selected" : "") + ">" + label + "</option>";
+    };
+    return String("<label class=\"field mt\"><span>Screen speed:</span><select name=\"") + dispspeed::kKey +
+           "\" class=\"grow\">" + opt("auto", "Automatic (fast)") + opt("standard", "Standard (40 MHz)") +
+           opt("fast", "Fast (80 MHz)") +
+           "</select></label>"
+           "<span class=\"hint\">If the picture looks damaged after an update, choose Standard. "
+           "The board restarts once to apply it.</span>";
+}
+#endif
+
+// "Color these aircraft": prefixmatch's Canonical/CustomOnly write through any sink with append(ptr, len); this one
+// appends to an Arduino String (the page's custom box, and the list /save stores).
+struct HlStringSink {
+    String& s;
+    void append(const char* p, size_t n) { s.concat(p, (unsigned int)n); }
+};
+
 // Escape a user-sourced value before it is echoed into the config page. Without
 // this a stored value containing ' " < > & either shreds the form on the next
 // load (a legit apostrophe in a watchlist/URL/username terminates the attribute)
@@ -2776,8 +2851,22 @@ void ConfigurationWebServer::Initialise() {
         // The weather look (docs/wx-device.md, K1): a shipping setting since 2026-10-29, read through
         // wxs2::LookFromStored, so absence means look A, the default Daniel chose.
         const String wxLookStored = prefs.getString("wx-look", "");
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+        // Step D: the map's three settings, RAW ("" when absent), resolved only inside mapsettingshtml::Html through
+        // ResolveToggle and mapterrain::Classify -- the same rules AircraftManager reads (DO1, DN1, D1).
+        const String mapLayerStored = prefs.isKey("map-layer") ? prefs.getString("map-layer", "") : String();
+        const String mapNamesStored = prefs.isKey("map-names") ? prefs.getString("map-names", "") : String();
+        const String mapTerrainStored = prefs.isKey("map-terrain") ? prefs.getString("map-terrain", "") : String();
+#endif
         const String airportsEnabled = HtmlEscape(prefs.isKey("airports") ? prefs.getString("airports", "true") : "true");
         const String airportsMin = HtmlEscape(prefs.isKey("airports-min") ? prefs.getString("airports-min", "all") : "all");
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        // The screen-speed select shows PageValue: "auto" for a board that never chose, "standard" for a stored value
+        // nobody can account for (what the board is running), else the value itself (include/DispSpeed.h).
+        const bool dispSpeedHad = prefs.isKey(dispspeed::kKey);
+        const String dispSpeedStored = dispSpeedHad ? prefs.getString(dispspeed::kKey, "") : String();
+        const String dispSpeedShown = dispspeed::PageValue(dispSpeedHad, dispSpeedStored.c_str());
+#endif
         const String trailEnabled = HtmlEscape(prefs.getString("trail", "true"));
         const String altColorEnabled = HtmlEscape(prefs.getString("altcolor", "true"));
         const String highlightEnabled = HtmlEscape(prefs.getString("highlight", "true"));
@@ -2816,6 +2905,9 @@ void ConfigurationWebServer::Initialise() {
                   + " from location";
         const String radarUp = HtmlEscape(prefs.isKey("radar-up") ? prefs.getString("radar-up", "0") : "0");
         const String watchlist = HtmlEscape(prefs.getString("watchlist", ""));
+        // "Color these aircraft": read RAW, because the boxes tick on the stored text (prefixmatch::HasEntry); only the
+        // custom box's text reaches the page, and it is escaped there (HL_CUSTOM below).
+        const String hlListStored = prefs.isKey("hl-list") ? prefs.getString("hl-list", "") : String();
         const String ntfyTopic = HtmlEscape(prefs.getString("ntfy-topic", ""));
         // isKey() guards keep the not-yet-saved reads from logging NVS NOT_FOUND
         const String milShow = HtmlEscape(prefs.isKey("mil-show") ? prefs.getString("mil-show", "true") : "true");
@@ -2952,6 +3044,10 @@ void ConfigurationWebServer::Initialise() {
         const String lookupOn = HtmlEscape(prefs.isKey("lookup") ? prefs.getString("lookup", "false") : "false");
         const String lookupAlert = HtmlEscape(prefs.isKey("lookup-alert") ? prefs.getString("lookup-alert", "false") : "false");
         const String lookupDist = HtmlEscape(prefs.isKey("lookup-dist") ? prefs.getString("lookup-dist", "3") : "3");
+        // #427: absent means ON (never written: every device before this release), through the same ResolveToggle the
+        // device reads, so the box and the behaviour cannot disagree.
+        const bool lookupCard = configmigration::ResolveToggle(
+            prefs.isKey("lookup-card") ? prefs.getString("lookup-card", "").c_str() : nullptr, autocard::DEFAULT_ON);
         const String mqttOn = HtmlEscape(prefs.isKey("mqtt") ? prefs.getString("mqtt", "false") : "false");
         const String mqttHost = HtmlEscape(prefs.getString("mqtt-host", ""));
         const String mqttPort = HtmlEscape(prefs.isKey("mqtt-port") ? prefs.getString("mqtt-port", "1883") : "1883");
@@ -3206,9 +3302,15 @@ void ConfigurationWebServer::Initialise() {
         AsyncWebServerResponse* response = request->beginResponse(
             200, "text/html",
             (const uint8_t*)CONFIG_HTML, sizeof(CONFIG_HTML) - 1,
-            [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
+            [deviceName, deviceIp, wifiRssi, latitude, longitude, radius, radiusUnit, openskyClientId, openskySecret, dataSource, localUrl, localDetails, scanlineEnabled, fadeEnabled, infoTextEnabled, triangleEnabled, wxLayerEnabled, wxLookStored, airportsEnabled, trailEnabled, altColorEnabled, highlightEnabled, autoDimEnabled, nightClockOn, brightness, tzOffset, tzAuto, radarUp, watchlist, hlListStored, ntfyTopic, milShow, milAlert, heliShow, spcShow, emgAlert, tonesOn, milVisual, emgVisual, visualNight, logbookOn, lbEnabled, lbName, lbLink, lbStanding, followTarget, followTrack, followUp, followDown, followLost, startSection, creditsLink, airportsMin, loc0Name, loc0Lat, loc0Lon, loc1Name, loc1Lat, loc1Lon, loc2Name, loc2Lat, loc2Lon, lookupOn, lookupAlert, lookupDist, lookupCard, mqttOn, mqttHost, mqttPort, mqttUser, mqttPass, mqttBase, mqttDisco, infoFieldsHtml
 #ifdef FEATURE_CLOUD_FEED
              , cloudUrlCfg, cloudKeyCfg, enrolled, refused, deviceIdCfg
+#endif
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+             , mapLayerStored, mapNamesStored, mapTerrainStored   // step D: the map's section
+#endif
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+             , dispSpeedShown   // the screen-speed select (include/DispSpeed.h)
 #endif
             ]
             (const String& var) -> String {
@@ -3239,7 +3341,7 @@ void ConfigurationWebServer::Initialise() {
                 // placeholder selected rather than quietly implying a choice.
                 if (var == "LD_CLOUD")  return localDetails == "cloud"  ? "selected" : "";
                 if (var == "LD_OFF")    return localDetails == "off"    ? "selected" : "";
-                if (var == "LD_UNSET")  return localDetails == "cloud" ? "" : "selected";
+                if (var == "LD_UNSET")  return (localDetails == "cloud" || localDetails == "off") ? "" : "selected";
                 if (var == "SCANLINE")       return scanlineEnabled == "true" ? "checked" : "";
                 if (var == "FADE")           return fadeEnabled == "true" ? "checked" : "";
                 if (var == "INFOTEXT")       return infoTextEnabled == "true" ? "checked" : "";
@@ -3262,6 +3364,21 @@ void ConfigurationWebServer::Initialise() {
                          + "</fieldset>";
 #else
                 if (var == "WXSECTION")      return "";   // no weather in this build, so no section (WxLayerSwitch.h)
+#endif
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+                // Step D: the map's section, exactly what mapsettingshtml::Html returns (DOC2 and DNC2 grade that
+                // header), under its own gate, never nested in the weather's. Hidden, never unticked, wherever the
+                // map is not built (DO4, DN4).
+                if (var == "MAPSECTION")
+                    return String(mapsettingshtml::Html(mapLayerStored.c_str(), mapNamesStored.c_str(),
+                                                        mapTerrainStored.c_str()).c_str());
+                // D4, "clamp: map only" (the owner, 2026-11-25): one line by the radius setting. The saved radius is
+                // never shrunk; above 100 mi the ring stays and the map stops at 100 mi (MapQuery.h, MapLayer.h).
+                if (var == "MAPCOVERS")
+                    return "<span class=\"hint\">The map covers up to 100 miles.</span>";
+#else
+                if (var == "MAPSECTION")     return "";   // no map in this build, so no section
+                if (var == "MAPCOVERS")      return "";   // no map in this build, so no line about it
 #endif
                 if (var == "AIRPORTS")       return airportsEnabled == "true" ? "checked" : "";
                 if (var == "TRAIL")          return trailEnabled == "true" ? "checked" : "";
@@ -3305,6 +3422,24 @@ void ConfigurationWebServer::Initialise() {
                 if (var == "AIRPORTS_MIN_ALL")   return airportsMin == "all" ? "selected" : "";
                 if (var == "AIRPORTS_MIN_MED")   return airportsMin == "med" ? "selected" : "";
                 if (var == "AIRPORTS_MIN_LARGE") return airportsMin == "large" ? "selected" : "";
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+                if (var == "DISPSPEED")      return DispSpeedSelectHtml(dispSpeedShown);
+#else
+                if (var == "DISPSPEED")      return "";   // no switch in this image, so no field
+#endif
+                // "Color these aircraft". HLA_<code>: the box is ticked when the stored list holds its code as an
+                // entry (trim + case: prefixmatch::HasEntry). HL_CUSTOM: the stored list minus the boxes' codes,
+                // escaped, since the owner typed it. No color choice on the page (the owner, 22 Dec: teal only).
+                if (var.startsWith("HLA_"))
+                    return prefixmatch::HasEntry(hlListStored.c_str(), var.c_str() + 4) ? "checked" : "";
+                if (var == "HL_CUSTOM") {
+                    static const char* const kHlCodes[] = { HL_AIRLINES(HL_CODE) };
+                    String custom;
+                    HlStringSink sink{ custom };
+                    prefixmatch::CustomOnly(hlListStored.c_str(), kHlCodes, (int)(sizeof kHlCodes / sizeof kHlCodes[0]),
+                                            sink);
+                    return HtmlEscape(custom);
+                }
                 if (var == "LOC0_NAME") return loc0Name;
                 if (var == "LOC0_LAT")  return loc0Lat;
                 if (var == "LOC0_LON")  return loc0Lon;
@@ -3317,6 +3452,8 @@ void ConfigurationWebServer::Initialise() {
                 if (var == "LOOKUP")         return lookupOn == "true" ? "checked" : "";
                 if (var == "LOOKUP_ALERT")   return lookupAlert == "true" ? "checked" : "";
                 if (var == "LOOKUP_DIST")    return lookupDist;
+                if (var == "LOOKUP_CARD")    return lookupCard ? "checked" : "";
+                if (var == "LOOKUP_CARD_S")  return String(autocard::DWELL_MS / 1000);
                 if (var == "MQTT")           return mqttOn == "true" ? "checked" : "";
                 if (var == "MQTT_HOST")      return mqttHost;
                 if (var == "MQTT_PORT")      return mqttPort;
@@ -3634,13 +3771,16 @@ void ConfigurationWebServer::Initialise() {
             return;
         }
         const String sLa = CoordParse::Format(la), sLo = CoordParse::Format(lo);
-        Preferences prefs;
-        bool ok = prefs.begin("config", false);
-        if (ok) ok = prefs.putString("latitude", sLa) > 0 && prefs.putString("longitude", sLo) > 0;
+        checkedprefs::CheckedPrefs prefs;
+        prefs.begin("config", false);
+        // As a pair: a refused longitude puts the old latitude back, so the store never holds a new latitude beside
+        // an old longitude without the answer saying so (CheckedPrefs.h, putPair).
+        prefs.putPair("latitude", &sLa, "longitude", &sLo);
         prefs.end();
-        if (!ok) {
-            Serial.println("[location] NVS write failed");
-            request->send(500, "application/json", "{\"ok\":false}");
+        char why[checkedprefs::PAIR_ANSWER];
+        if (checkedprefs::RefusalOfPair(prefs.Writes(), "location", why, sizeof why)) {
+            request->send(checkedprefs::REFUSED_STATUS, "application/json",
+                          String("{\"ok\":false,\"error\":\"") + why + "\"}");
             return;
         }
         configChanged = true;   // the loop re-reads settings, exactly as after /save
@@ -3657,11 +3797,11 @@ void ConfigurationWebServer::Initialise() {
         if (!save.Admitted()) return;
         Serial.println("[POST] Handling form submission to config web server...");
 
-        Preferences prefs;
+        checkedprefs::CheckedPrefs prefs;   // counts every write the store refuses; answered below, before "Saved"
 
         // Form field names double as NVS keys, and NVS caps key names at 15 chars
-        // (NVS_KEY_NAME_MAX_SIZE - 1). Longer keys make putString/isKey fail
-        // SILENTLY (the toggle just never sticks), so keep every name <= 15.
+        // (NVS_KEY_NAME_MAX_SIZE - 1). A longer name is never stored, and every save
+        // would then answer NOT SAVED, so keep every name <= 15 (check_saved_wired.py).
 
         // safe parameter retrieval helper lambda
         auto TrySaveParam = [request, &prefs](const char* paramName) {
@@ -3683,13 +3823,25 @@ void ConfigurationWebServer::Initialise() {
 #ifdef FEATURE_WEATHERSCOPE
         bool badTheme = false;   // 3.5t t5 (A12.66): a wx-theme outside the set, refused
 #endif
-        auto TrySaveCoord = [request, &prefs, &badCoord](const char* paramName, bool isLat) {
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        bool badSpeed = false;           // a disp-speed outside the three, refused (include/DispSpeed.h)
+        bool dispSpeedRestart = false;   // disp-speed CHANGED: restart once, raised only after every write below
+#endif
+#if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
+        int hlRefused = 0;          // "Color these aircraft": 1 = over 16 entries, 2 = an entry over 15 characters
+        String hlLongEntry;         // reply 2's entry, as typed (trimmed)
+        bool hlBadColor = false;    // an hl-color outside ColorIndexOf's rule, refused
+#endif
+        // ReadCoord only READS a box: true and `out` set when it is present and readable (a cleared box is a value),
+        // false when it is absent or unreadable. The write is TrySaveCoordPair's, below, and only there: a
+        // latitude/longitude key reaches the store through putPair and nowhere else (check_saved_wired.py, W8).
+        auto ReadCoord = [request, &badCoord](const char* paramName, bool isLat, String& out) {
             const auto* param = request->getParam(paramName, true);
             if (param == nullptr)
                 return false;
             const String raw = param->value();
             if (raw.length() == 0) { // clearing a field is a legitimate edit
-                prefs.putString(paramName, raw);
+                out = raw;
                 return true;
             }
             double v = 0.0;
@@ -3715,8 +3867,17 @@ void ConfigurationWebServer::Initialise() {
                     return false;
                 }
             }
-            prefs.putString(paramName, CoordParse::Format(v));
+            out = CoordParse::Format(v);
             return true;
+            };
+        // One location's two boxes, as a pair when both are present and readable, otherwise box by box (an absent or
+        // unreadable box keeps what it had). The pair puts the old latitude back if the longitude is refused, so a
+        // full store never leaves a new latitude beside an old longitude unsaid (CheckedPrefs.h, putPair).
+        auto TrySaveCoordPair = [&prefs, &ReadCoord](const char* latName, const char* lonName) {
+            String la, lo;
+            const bool haveLa = ReadCoord(latName, true, la);
+            const bool haveLo = ReadCoord(lonName, false, lo);
+            prefs.putPair(latName, haveLa ? &la : nullptr, lonName, haveLo ? &lo : nullptr);
             };
 
         // CHECKBOX SEMANTICS. An unchecked box is simply absent from the body, so
@@ -3755,12 +3916,11 @@ void ConfigurationWebServer::Initialise() {
         prefs.begin("config", false);
 
 #if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         // Saved location profiles (home / work / trip).
-        TrySaveParam("loc0-name"); TrySaveCoord("loc0-lat", true); TrySaveCoord("loc0-lon", false);
-        TrySaveParam("loc1-name"); TrySaveCoord("loc1-lat", true); TrySaveCoord("loc1-lon", false);
-        TrySaveParam("loc2-name"); TrySaveCoord("loc2-lat", true); TrySaveCoord("loc2-lon", false);
+        TrySaveParam("loc0-name"); TrySaveCoordPair("loc0-lat", "loc0-lon");
+        TrySaveParam("loc1-name"); TrySaveCoordPair("loc1-lat", "loc1-lon");
+        TrySaveParam("loc2-name"); TrySaveCoordPair("loc2-lat", "loc2-lon");
         TrySaveParam("radius");
         TrySaveParam("radius-unit");
         TrySaveParam("brightness");
@@ -3779,6 +3939,49 @@ void ConfigurationWebServer::Initialise() {
             }
         }
         TrySaveParam("watchlist");
+        // "Color these aircraft" (fe 20:29:20Z, defaults 2-6). Only when the form carries hl-custom: a POST without it
+        // leaves hl-list and hl-color alone. The list is the custom box plus every ticked box's code, in POST order --
+        // a ticked code is an entry like a typed one, nothing coerced -- made canonical (trimmed, empties gone, exact
+        // duplicates kept once, joined ", "), and stored only if prefixmatch::Parse accepts it: the rule the load
+        // applies, so the store never holds a list the device would refuse. A refused list is refused WHOLE; the
+        // reply, after the store-refusal answer, says why.
+        if (const auto* hlCustom = request->getParam("hl-custom", true)) {
+            String joined = hlCustom->value();
+            for (size_t i = 0; i < request->params(); ++i) {
+                const auto* p = request->getParam(i);
+                if (p != nullptr && p->isPost() && p->name() == "hl-a") {
+                    joined += ",";
+                    joined += p->value();
+                }
+            }
+            String canonical;
+            HlStringSink sink{ canonical };
+            prefixmatch::Canonical(joined.c_str(), sink);
+            prefixmatch::List hlCheck;  // 257 B of this task's stack, for the check only
+            int hlBad = -1;
+            const prefixmatch::ParseResult hlParsed = prefixmatch::Parse(canonical.c_str(), hlCheck, &hlBad);
+            if (hlParsed == prefixmatch::ParseResult::Ok) {
+                prefs.putString("hl-list", canonical);
+            } else if (hlParsed == prefixmatch::ParseResult::TooMany) {
+                hlRefused = 1;
+                Serial.println("[POST] rejected hl-list: more than 16 entries");
+            } else {
+                hlRefused = 2;
+                const char* start = nullptr;
+                size_t len = 0;
+                if (prefixmatch::NthToken(canonical.c_str(), hlBad, start, len)) hlLongEntry.concat(start, (unsigned int)len);
+                Serial.printf("[POST] rejected hl-list: entry %d is over 15 characters\n", hlBad);
+            }
+            if (const auto* hlColor = request->getParam("hl-color", true)) {
+                uint8_t hlIndex = 0;
+                if (hlcolor::ColorIndexOf(hlColor->value().c_str(), hlIndex)) {
+                    prefs.putString("hl-color", hlColor->value());
+                } else {
+                    hlBadColor = true;
+                    Serial.println("[POST] rejected hl-color: not a colour this firmware has");
+                }
+            }
+        }
         TrySaveParam("ntfy-topic");
         // Regenerate LAST, so it beats whatever was sitting in the box -- the
         // browser posts the old value alongside the tick, and a customer who
@@ -3786,8 +3989,8 @@ void ConfigurationWebServer::Initialise() {
         // ordering. On the device with esp_random(), not in the browser, so it
         // is the same generator that produced the first one (14.1).
         if (request->hasParam("ntfy-regen", true)) {
-            prefs.putString("ntfy-topic", ntfytopic::Generate());
-            Serial.println("[ntfy] topic regenerated on request -- re-subscribe your phone");
+            if (prefs.putString("ntfy-topic", ntfytopic::Generate()))
+                Serial.println("[ntfy] topic regenerated on request -- re-subscribe your phone");
         }
         TrySaveParam("follow");
         TrySaveParam("opensky-id");
@@ -3849,7 +4052,36 @@ void ConfigurationWebServer::Initialise() {
 #ifdef FEATURE_CLOUD_FEED
         TrySaveParam("wx-look");   // a shipping setting since 2026-10-29 (docs/wx-device.md K1); absent stays absent
 #endif
+#if defined(FEATURE_CLOUD_FEED) && defined(WX_LAYER_SHIPS) && !defined(BLIPSCOPE_WEB_RENDERER)
+        // Step D: only where the map's section renders (the same gate), so a build that never shows the boxes never
+        // counts them as "left unchanged" (DO4, DN4). Terrain is saved only if it is sent, as wx-look is.
+        SaveToggle("map-layer");
+        SaveToggle("map-names");
+        TrySaveParam("map-terrain");
+#endif
         TrySaveParam("airports-min");
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        // The screen-speed switch (include/DispSpeed.h): written only as one of the three, compared as the boot reads it
+        // (absent = "auto", so a never-saved board's first save writes "auto" with no restart), and a CHANGE restarts
+        // the board once after this reply -- the clock is applied only before tft.init(). A value outside the three is
+        // refused, never coerced, and the reply says so; a POST without the field leaves the key alone.
+        {
+            const auto* p = request->getParam(dispspeed::kKey, true);
+            const bool had = prefs.isKey(dispspeed::kKey);
+            const String was = had ? prefs.getString(dispspeed::kKey, "") : String();
+            const dispspeed::Save d = dispspeed::Decide(p ? p->value().c_str() : nullptr, had, was.c_str());
+            const bool stored = dispspeed::Writes(d) && prefs.putString(dispspeed::kKey, p->value());
+            if (d == dispspeed::Save::Refused) {
+                badSpeed = true;
+                Serial.println("[POST] rejected disp-speed: not auto, standard or fast");
+            }
+            if (stored && dispspeed::Reboots(d)) {
+                dispSpeedRestart = true;
+                Serial.printf("[POST] disp-speed %s -> %s: restarting once after the reply\n",
+                              dispspeed::Name(dispspeed::Classify(had, was.c_str())), p->value().c_str());
+            }
+        }
+#endif
         SaveToggle("trail");
         SaveToggle("altcolor");
         SaveToggle("highlight");
@@ -3872,6 +4104,7 @@ void ConfigurationWebServer::Initialise() {
         TrySaveParam("lb-name");
         SaveToggle("lookup");
         SaveToggle("lookup-alert");
+        SaveToggle("lookup-card");   // #427; written "false" only when this page (which declares it) sent it unticked
         SaveToggle("mqtt");
         SaveToggle("mqtt-disco");
 
@@ -3882,8 +4115,7 @@ void ConfigurationWebServer::Initialise() {
 #elif defined(FEATURE_EAM)
         // FEATURE_EAM: persist the EAM config fields.
         TrySaveParam("eam-base-url");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("abncp-source");
         TrySaveParam("opensky-id");
         TrySaveParam("abncp-watch");
@@ -3913,8 +4145,7 @@ void ConfigurationWebServer::Initialise() {
 #elif defined(FEATURE_SPACE)
         // FEATURE_SPACE: persist the Spacescope config fields.
         TrySaveParam("space-base-url");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("ntfy-topic");
         TrySaveParam("brightness");
 
@@ -3963,8 +4194,7 @@ void ConfigurationWebServer::Initialise() {
 #elif defined(FEATURE_SEISMIC)
         // FEATURE_SEISMIC: persist the Seismic edition config fields.
         TrySaveParam("se-base-url");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("se-min-mag");
         TrySaveParam("se-radius-km");
         TrySaveParam("se-big-mag");
@@ -3979,8 +4209,7 @@ void ConfigurationWebServer::Initialise() {
         SaveToggle("autodim");
 #elif defined(FEATURE_BIRDING)
         // FEATURE_BIRDING: persist the Birding edition config fields.
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("bd-radius-km");
         TrySaveParam("bd-back-days");
         TrySaveParam("bd-targets");
@@ -4000,8 +4229,7 @@ void ConfigurationWebServer::Initialise() {
 #elif defined(FEATURE_FISHING)
         // FEATURE_FISHING: persist the Reelscope config fields. All feeds are keyless (no secret).
         TrySaveParam("fi-water");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("fi-usgs");
         TrySaveParam("fi-noaa");
         TrySaveParam("fi-buoy");
@@ -4034,8 +4262,7 @@ void ConfigurationWebServer::Initialise() {
         // FEATURE_CLAUDESCOPE: persist the Claudescope config fields. All feeds are keyless -- no
         // masked secret to guard (the OAuth token lives on the sidecar host, never here).
         TrySaveParam("cl-base-url");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("cl-tz-offset");
         TrySaveParam("cl-session-pct");
         TrySaveParam("cl-week-pct");
@@ -4053,8 +4280,7 @@ void ConfigurationWebServer::Initialise() {
         TrySaveParam("sc-limit");
         TrySaveParam("sc-alert-speed");
         TrySaveParam("sc-tz-offset");
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("ntfy-topic");
         TrySaveParam("brightness");
 
@@ -4071,8 +4297,7 @@ void ConfigurationWebServer::Initialise() {
         SaveToggle("autodim");
 #elif defined(FEATURE_WEATHERSCOPE)
         // FEATURE_WEATHERSCOPE: persist the Weatherscope config fields. No secret to guard.
-        TrySaveCoord("latitude", true);
-        TrySaveCoord("longitude", false);
+        TrySaveCoordPair("latitude", "longitude");
         TrySaveParam("brightness");
 
         // checkboxes: absent in the body when unchecked, so hasParam() is the on/off signal
@@ -4102,6 +4327,21 @@ void ConfigurationWebServer::Initialise() {
         // task. NVS is already committed by the putString() calls above, so the
         // reload will see the new values.
         configChanged = true;
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        // The one exception: a CHANGED screen speed restarts the board once (loop(), after a 1 s flush). Raised here,
+        // after every write and the close above, never mid-save.
+        if (dispSpeedRestart) displayRestartRequested = true;
+#endif
+
+        // BEFORE EVERY OTHER ANSWER: a setting the store refused. Each answer below begins with "Saved", which a full
+        // store made untrue until v21. What was stored still applies (configChanged, above).
+        {
+            char why[checkedprefs::SAVE_ANSWER];
+            if (checkedprefs::Refusal(prefs.Writes(), why, sizeof why)) {
+                request->send(checkedprefs::REFUSED_STATUS, "text/plain", why);
+                return;
+            }
+        }
 
         // A coordinate we could not read is reported rather than swallowed. The
         // page's JS normally catches this first and never submits; reaching here
@@ -4112,6 +4352,35 @@ void ConfigurationWebServer::Initialise() {
         if (badTheme) {
             request->send(200, "text/html",
                           "Saved the other settings, but the theme was NOT SAVED: it must be auto, light or dark.");
+            return;
+        }
+#endif
+#ifdef BLIPSCOPE_DISP_FAST_HZ
+        if (badSpeed) {
+            request->send(200, "text/html",
+                          "Saved the other settings, but the screen speed was NOT SAVED: it must be auto, standard or "
+                          "fast.");
+            return;
+        }
+#endif
+#if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
+        // "Color these aircraft": the list's reply before the color's; as text/plain, because the page shows a reply as
+        // textContent, so the echoed entry cannot inject and needs no escaping. Words as on the owner's sheet.
+        if (hlRefused == 1) {
+            request->send(200, "text/plain",
+                          "Saved the other settings, but the color list was NOT SAVED: it can hold 16 entries, and each "
+                          "ticked airline counts as one. Remove some and save again.");
+            return;
+        }
+        if (hlRefused == 2) {
+            request->send(200, "text/plain",
+                          String("Saved the other settings, but the color list was NOT SAVED: \"") + hlLongEntry +
+                              "\" is longer than 15 characters.");
+            return;
+        }
+        if (hlBadColor) {
+            request->send(200, "text/plain",
+                          "Saved the other settings, but the color choice was NOT SAVED: this firmware has one color, teal.");
             return;
         }
 #endif
@@ -4237,16 +4506,23 @@ void ConfigurationWebServer::Initialise() {
             return;
         }
 
-        Preferences prefs;
+        checkedprefs::CheckedPrefs prefs;
         prefs.begin("config", false);
-        prefs.putString("cloud-key-fac", key);
+        const bool keyStored = prefs.putString("cloud-key-fac", key);
         // Clear any stale override so the freshly enrolled identity is what the
         // device actually uses. Without this a board carrying an old pasted key
         // in "cloud-key" would enrol successfully and keep authenticating with
         // the wrong credential -- which is the exact confusion this whole
-        // feature exists to end, reproduced one layer down.
-        prefs.putString("cloud-key", "");
+        // feature exists to end, reproduced one layer down. Only once the new key is
+        // in the store: a refused key must not take the working one with it. Removed, not
+        // written empty: a removal needs no room, and every reader takes absent as empty.
+        if (keyStored) prefs.remove("cloud-key");
         prefs.end();
+        char why[96];
+        if (checkedprefs::RefusalOf(prefs.Writes(), "key", why, sizeof why)) {
+            request->send(checkedprefs::REFUSED_STATUS, "text/plain", why);
+            return;
+        }
         // Same mechanism as /save: raise the flag and let loop() re-read on the
         // main task. No reboot -- AircraftManager re-reads the key when it
         // re-initialises, and rebooting from an async callback to pick up a
