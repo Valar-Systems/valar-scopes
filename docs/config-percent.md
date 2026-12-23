@@ -61,8 +61,8 @@ edition's page, not only the radar's. It now reads the radar page's block alone,
 
 The board's settings are kept as a byte copy of its NVS partition, read before the first write. At the end that copy is
 written back and the partition is read again and compared: a save cannot remove a setting, so posting the old values back
-would leave new keys behind. The copy holds the Wi-Fi password and keys: it stays on the bench PC, is never printed, and is
-removed once the compare passes.
+would leave new keys behind. The copy holds the Wi-Fi password and keys: it stays on the bench PC, is never printed.
+Deleting it needs the owner's word.
 
 Names are set by a partial POST to `/save` with no `cfg-form` marker, so nothing else changes. The page is fetched and read by a script that prints box names
 and yes or no only, never a value.
@@ -85,3 +85,13 @@ If C2's box reads correctly, stop: the fault is not what this page says it is.
 - **C5** posted the whole form. That writes a saved copy of every default the board had never saved, and the page looks the
   same before and after. It now posts the one box.
 - **C6** compared settings read from the page. It now compares the NVS partition itself.
+
+## Amendment 2, 2026-12-23, before its code: the "Also color" box
+
+The Highlight list's own box ("Also color") holds free text too, but it is put together where the page asks for it, so E2 does not read it.
+The code already passes it through `HtmlEscape`; nothing held that.
+
+- **E5** The "Also color" box is served through `HtmlEscape`, and in no other way. **Predicted:** True on main and on this branch.
+- **P8** It is served without `HtmlEscape`. **Predicted red:** E5 alone.
+
+Tests only: no firmware line changes.
