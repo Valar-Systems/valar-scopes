@@ -31,7 +31,7 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 85
+CHECKS = 88
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
@@ -45,11 +45,11 @@ AFTER_A_SAVE = {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F1
 
 # (label, file, old, new, the F rows that must go red)
 PLANTS = [
-    ("V1 one rejection is enough", RULE, "if (rejections >= 2 &&", "if (rejections >= 1 &&", {"F4", "F5", "F8", "F9", "F11", "F14", "F18", "F20b", "F21", "F23", "F25", "F26", "F31", "F40"}),
+    ("V1 one rejection is enough", RULE, "if (rejections >= 2 &&", "if (rejections >= 1 &&", {"F4", "F5", "F8", "F9", "F11", "F14", "F18", "F20b", "F21", "F23", "F25", "F26", "F31", "F40", "F51", "F53"}),
     ("V2 a 2 is a rejection again", RULE, "        case R_AUTH_FAIL:\n", "        case R_AUTH_FAIL:\n        case R_AUTH_EXPIRE:\n", {"F1", "F6", "F8", "F13", "F15", "F23", "F34"}),
-    ("V4 there is no time limit", RULE, LIMIT, LIMIT.replace("saved &&", "false &&"), {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37", "F33", "F47"}),
+    ("V4 there is no time limit", RULE, LIMIT, LIMIT.replace("saved &&", "false &&"), {"F3", "F5", "F6", "F7", "F10", "F11b", "F14", "F15", "F15b", "F18", "F24", "F34", "F36", "F37", "F33", "F47", "F52"}),
     ("V5 the limit is 1 s shorter", RULE, " + 10000;", " + 9000;", {"F10", "F34", "F35", "F36"}),
-    ("V6 a Save does not start again", RULE, "        *this = SaveAttempt();\n        saved = true;\n", "        saved = true;\n", {"F11", "F11b"}),
+    ("V6 a Save does not start again", RULE, "        *this = SaveAttempt();\n        saved = true;\n", "        saved = true;\n", {"F11", "F11b", "F51", "F53"}),
     ("V7 a missed network outranks everything but a rejection", RULE, "        if (weak) return R_HANDSHAKE_TIMEOUT;\n" + MISSED,
      "        if (missing) return R_NO_AP_FOUND;\n        if (weak) return R_HANDSHAKE_TIMEOUT;\n", {"F7", "F15", "F15b"}),
     ("V8 what came before the START counts", RULE, "        counting = stationOn;\n", "        counting = true; (void)stationOn;\n", {"F20b"}),
@@ -57,7 +57,7 @@ PLANTS = [
     ("V10 being let in clears the rejections at once", RULE, "        letIn = true;\n", "        letIn = true;\n        rejections = 0;\n", {"F25", "F26"}),
     ("V11 being let in and dropped clears nothing", RULE, DROPPED, DROPPED.replace("wasLetIn &&", "false && wasLetIn &&"), {"F14"}),
     ("V12 being let in is remembered past the next reason", RULE, "        letIn = false;\n        if (Classify", "        if (Classify", {"F26"}),
-    ("V14 a join does not end the attempt", RULE, "        *this = SaveAttempt();\n        saved = was;\n        over = true;\n", "        (void)was;\n", {"F31", "F32", "F35", "F37"}),
+    ("V14 a join does not end the attempt", RULE, "        *this = SaveAttempt();\n        saved = was;\n        over = true;\n", "        (void)was;\n", {"F31", "F32", "F35", "F37", "F52"}),
     ("V15 the title from before the Save stays up", TITLE, "    if (saveSeen) return { JOINING, false, false };\n", "", AFTER_A_SAVE),
     ("V26 the title is SETUP after a Save too", TITLE, "return { JOINING, false, false };", "return { SETUP, false, false };", AFTER_A_SAVE),
     ("V27 JOINING... is amber", TITLE, "return { JOINING, false, false };", "return { JOINING, true, false };", {"F42"}),
@@ -69,7 +69,7 @@ PLANTS = [
     ("V34 a phone that was not drawn is not counted as seen", GLUE, "                    shownConnected = true;   // also when not drawn: a phone that is still here must not cover the verdict\n                    if (phoneMayCover) {\n",
      "                    if (phoneMayCover) {\n                        shownConnected = true;\n", {"F45"}),
     ("V35 the watcher does not store the verdict it draws", GLUE, "                    if (s.failedSinceSave) PersistJoinFailure(v.reason);\n", "", {"F43"}),
-    ("V36 the watcher gives no clock", GLUE, "VerdictNow(millis(), saveSeen)", "VerdictNow(0, saveSeen)", {"F46"}),
+    ("V36 the watcher gives no clock", GLUE, "VerdictNow(millis(), ", "VerdictNow(0, ", {"F46", "F53"}),
     ("V37 our own disconnect counts as a router's answer", RULE, "reason != R_ASSOC_LEAVE && reason != R_STA_LEAVING) other", "reason != R_STA_LEAVING) other", {"F47"}),
     ("V38 every Save is an attempt", RULE, "{ return name || (password && networkSaved); }", "{ (void)name; (void)password; (void)networkSaved; return true; }", {"F48", "F50"}),
     ("V39 a password alone always is one", RULE, "return name || (password && networkSaved);", "(void)networkSaved; return name || password;", {"F48"}),
@@ -89,8 +89,12 @@ PLANTS = [
     ("V23 WiFiManager makes six tries", GLUE, "setConnectRetries(joinfail::TRIES)", "setConnectRetries(6)", {"F38"}),
     ("V24 WiFiManager's tries are 20 s long", GLUE, "setConnectTimeout(joinfail::TRY_SECONDS)", "setConnectTimeout(20)", {"F38"}),
     ("V25 the clock is compared unsigned", RULE, "(int32_t)(nowMs - savedMs) >= (int32_t)LIMIT_MS", "nowMs - savedMs >= LIMIT_MS", {"F39"}),
+    ("V43 the station being off says nothing", RULE, "if (rejections != 0 && !verdict.given()) verdict = Verdict{ Why::TriesOver, rejection };", "", {"F51", "F53"}),
+    ("V44 the station off is enough on its own", RULE, "if (rejections != 0 && !verdict.given()) verdict = Verdict{ Why::TriesOver, rejection };",
+     "if (saved && !over && !verdict.given()) verdict = Verdict{ Why::TriesOver, Strongest() };", {"F51", "F52"}),
+    ("V46 the watcher says the station is always on", GLUE, "VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)", "VerdictNow(millis(), true, saveSeen)", {"F53"}),
     ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([&wm]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([&wm]() {\n", {"F29"}),
-    ("V21 every caller has an attempt of its own", WATCH, "    fn(TheAttempt());\n", "    static joinfail::SaveAttempt own;\n    fn(own);\n", {"F33"}),
+    ("V21 every caller has an attempt of its own", WATCH, "    fn(TheAttempt());\n", "    static joinfail::SaveAttempt own;\n    fn(own);\n", {"F33", "F53"}),
     ("V22 the lock is not let go", WATCH, "    portEXIT_CRITICAL(&Mux());\n", "", {"F33"}),
 ]
 
