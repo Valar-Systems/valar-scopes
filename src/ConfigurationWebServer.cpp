@@ -1486,6 +1486,10 @@ R"(
                             ? '<span class="hint">Logbook is on &mdash; aircraft appear here as you spot them.</span>'
                             : '<span class="hint">Turn on the spotting logbook below to start a collection.</span>';
                     }
+                    if (d.partial) {
+                        colLoaded = false;
+                        h = '<div class="hint"><b>Part of your collection could not be read just now.</b> Reload this page to try again.</div>' + h;
+                    }
                     col.innerHTML = h;
                 }).catch(function () {
                     colLoaded = false; // let a retry happen on the next open

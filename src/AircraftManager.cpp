@@ -12248,7 +12248,7 @@ void AircraftManager::PersistLeaderboardStanding()
 
 bool AircraftManager::QueueLeaderboardSubmit()
 {
-    if (enrichInFlight || cloudUrl.isEmpty())
+    if (enrichInFlight || cloudUrl.isEmpty() || !logbook.WholeInMemory())
         return false;
 
     JsonDocument doc;
@@ -12268,7 +12268,7 @@ bool AircraftManager::QueueLeaderboardSubmit()
     JsonArray types = doc["claimedTypes"].to<JsonArray>();
     for (const auto& kv : logbook.Types())
         if (kv.second.claimDay != 0)
-            types.add(kv.first);
+            types.add(kv.first.c_str());
 
     EnrichRequest* req = new EnrichRequest{};
     req->kind = EnrichKind::Leaderboard;
