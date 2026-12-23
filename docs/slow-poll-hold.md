@@ -86,3 +86,6 @@ pair, since they may move until the sweep stops.
 
 **Read, the fix (251256e3):** 18:17:54Z to 18:18:56Z, STALE at both ends, no sweep, **0 px in 0 patches**. Control: all three planes had moved, each along its own
 track. As predicted.
+
+**V-B3r stands in for V-B3 (decided 2026-12-23).** For every source asked every 75 s or faster, Blipscope Cloud among them, `HoldsSky()` is true as soon as the sweep stops, which is
+the value main uses today. Only a slower source takes the new path. Blipscope Cloud itself stays untested on a board.
