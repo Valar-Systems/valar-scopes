@@ -4,14 +4,16 @@
 
 STRICT, on purpose: few PDFs live here, so what is not known is refused, not guessed at. Every byte outside the objects is
 the header, a table or a trailer. Every stream is of a kind listed in _roles(). Every command that draws is in OPS. Every
-font has a map to letters, or a plain Latin encoding. A file saved twice, encrypted, or without any text is refused too.
+font has its widths, and a map to letters or a plain Latin encoding. A file saved twice, encrypted, or without any text is refused too.
 It is meant for what a browser prints; other programs' PDFs are often refused. A person who has opened the file can let its
 exact bytes through: a `pdf-unread` line in scripts/binary-allow.txt.
 
-A LINE is a tuple: the same drawn line as one word per move, or with its moves as spaces, because a PDF does not say where
-words end. Every string and name in the file's objects is a line too: the title, links, bookmarks, form fields.
+A LINE is a tuple: the same drawn line read once for each of GAPS, because a PDF says where letters are, not where words end.
+The gap before a piece is measured from the end of the one before it. Every string and name in the file's objects is a line
+too: the title, links, bookmarks, form fields.
 
-NOT SEEN: words inside a picture (`pictures` counts them), letters drawn as shapes, a line whose parts are drawn out of order.
+NOT SEEN: words inside a picture (`pictures` counts them), letters drawn as shapes, a line whose parts are drawn out of
+order, letters set more than half their own size apart.
 """
 import re
 import unicodedata
@@ -30,13 +32,13 @@ WS = rb"\x00\t\n\x0c\r "
 ESC = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
 TOKEN = re.compile(rb"[%s]*(/[^%s()<>\[\]{}/%%]*|<<|>>|<[0-9A-Fa-f%s]*>|[\[\]]|\(|[^%s()<>\[\]{}/%%]+)" % (WS, WS, WS, WS))
 NUMBER = re.compile(rb"[-+]?(\d+\.?\d*|\.\d+)")
-OPS = frozenset(rb"""q Q cm w J j M d ri i gs m l c v y h re S s f F f* B B* b b* n W W* BT ET Tc Tw Tz TL Tf Tr Ts Td TD Tm T*
-    Tj TJ ' " d0 d1 CS cs SC SCN sc scn G g RG rg K k sh Do MP DP BMC BDC EMC""".split())
+OPS = frozenset(rb"""q Q cm w J j M d ri i gs m l c v y h re S s f F f* B B* b b* n W W* BT ET Tf Tr Td TD Tm Tj TJ Do
+    d0 d1 CS cs SC SCN sc scn G g RG rg K k sh MP DP BMC BDC EMC""".split())
+GAPS = (0.08, 0.2, 0.5)     # a gap wider than this many times the letters' size is a space
 MAP_WORDS = frozenset(rb"findresource begin dict def end pop defineresource currentdict begincmap endcmap CMapName".split())
 OUTSIDE = re.compile(rb"\s*(?:(?:xref[\s\dnf]*)?trailer\s*(<<.*>>)\s*)?(?:startxref\s+\d+\s+%%EOF)?\s*", re.S)
 TRAILER = {"/Size", "/Root", "/Info", "/ID", "/Prev", "/XRefStm"}
 XREF = TRAILER | {"/Type", "/W", "/Index", "/Filter", "/DecodeParms", "/Length"}
-LATIN = re.compile(r"/(Helvetica|Times|Courier)\b")
 CAP = 64 * 1024 * 1024      # inflated bytes per file
 
 
@@ -135,6 +137,14 @@ def _inflate(head, data):
     return d
 
 
+def _tail(d, allowed):
+    """A trailer that holds what it must and nothing to read: a title belongs in an object."""
+    marks = d.get("/ID", [])
+    if not set(d) <= allowed or any(len(x) != 16 for x in marks) or any(
+            isinstance(x, (bytes, dict)) for k, v in d.items() if k not in ("/ID", "/DecodeParms") for x in _walk(v)):
+        raise Unread("its trailer")
+
+
 def _objects(raw):
     """{number: (value, stream bytes or None)}: the whole file, those in object streams too."""
     m = re.compile(rb"%PDF-\d\.\d\s+(?:%[\x80-\xff]+\s+)?").match(raw)
@@ -149,8 +159,10 @@ def _objects(raw):
     while True:
         m = re.compile(rb"(?<!\d)(\d+)\s+\d+\s+obj\b").search(raw, i)
         o = OUTSIDE.fullmatch(raw, i, m.start() if m else len(raw))
-        if not o or (o.group(1) and not set(_value(o.group(1))) <= TRAILER):
+        if not o:
             raise Unread("something outside its objects")
+        if o.group(1):
+            _tail(_value(o.group(1)), TRAILER)
         if not m:
             break
         s = re.compile(rb"\bstream\r?\n|\bendobj\b").search(raw, m.end())
@@ -229,7 +241,7 @@ def _cmap(d):
 
 class _File:
     def __init__(self, raw):
-        self.objs, self.used, self.readers = _objects(raw), 0, {}
+        self.objs, self.used, self.readers, self.names = _objects(raw), 0, {}, set()
 
     def get(self, v):
         for _ in range(9):
@@ -248,36 +260,58 @@ class _File:
             raise Unread("too much of it")
         return d
 
+    def widths(self, font):
+        """code -> how wide its letter is, in ems."""
+        if font.get("/Subtype") != "/Type0":
+            first, row = font["/FirstChar"], self.get(font["/Widths"])
+            em = self.get(font["/FontMatrix"])[0] if font["/Subtype"] == "/Type3" else 0.001
+            return {first + k: w * em for k, w in enumerate(row)}.__getitem__
+        inner = self.get(self.get(font["/DescendantFonts"])[0])
+        row, table, k = self.get(inner.get("/W")) or [], {}, 0
+        while k < len(row):
+            if isinstance(self.get(row[k + 1]), list):
+                table.update((row[k] + n, w) for n, w in enumerate(self.get(row[k + 1])))
+                k += 2
+            else:
+                table.update((c, row[k + 2]) for c in range(row[k], min(row[k + 1], 0xFFFF) + 1))
+                k += 3
+        return lambda c: table.get(c, inner.get("/DW", 1000)) * 0.001
+
     def reader(self, font):
-        """bytes -> text for one font dictionary."""
-        kind, enc = font.get("/Subtype"), self.get(font.get("/Encoding"))
+        """bytes -> (text, width in ems) for one font dictionary."""
+        kind, enc, wide = font.get("/Subtype"), self.get(font.get("/Encoding")), self.widths(font)
         if "/ToUnicode" in font:
             if kind == "/Type0" and enc != "/Identity-H":
                 raise Unread("a font's encoding")
             table = _cmap(self.stream(font["/ToUnicode"]))
-            width = len(next(iter(table)))
-
-            def read(b):
-                if any(b[i:i + width] not in table for i in range(0, len(b), width)):
-                    raise Unread("a glyph its font's map leaves out")
-                return "".join(table[b[i:i + width]] for i in range(0, len(b), width))
-            return read
-        if kind not in ("/Type1", "/TrueType") or not (
-                enc == "/WinAnsiEncoding" or (enc is None and "/FontDescriptor" not in font and LATIN.match(font.get("/BaseFont", "")))):
+            step = len(next(iter(table)))
+        elif kind in ("/Type1", "/TrueType") and enc == "/WinAnsiEncoding":
+            table, step = {bytes([c]): bytes([c]).decode("cp1252", "replace") for c in range(256)}, 1
+        else:
             raise Unread("a font with no map to letters")
-        return lambda b: b.decode("cp1252", "replace")
+
+        def read(b):
+            codes = [b[i:i + step] for i in range(0, len(b), step)]
+            text = [table.get(c) for c in codes]
+            if None in text:
+                raise Unread("a glyph its font's map leaves out")
+            return "".join(text), sum(wide(int.from_bytes(c, "big")) for c in codes)
+        return read
 
     def content(self, d, resources):
         """The lines one page, form or glyph draws. See the head of this file for what a line is."""
         fonts = self.get((self.get(resources) or {}).get("/Font")) or {}
-        out, cur, args, saved, wide = [], [], [[]], [], 1.2      # `wide`: letters are narrower than this many ems
-        font, size, x, y, sx, sy, at = None, 1, 0, 0, 1, 1, None
+        out, line, args, saved, font, size = [], [], [[]], [], None, 1
+        page = text = (1, 1, 0, 0)          # each: scale along and up, then the place; `text` lies within `page`
+        pen = after = height = 0            # `pen`: how far along its text; `after`, `height`: where the last piece ended
 
         def end():
-            if cur:
-                ways = ["".join(w if isinstance(w, str) else " " * (w in gaps) for w in cur) for gaps in ((), (2,), (1, 2))]
-                out.append(tuple(dict.fromkeys(ways)))
-                cur.clear()
+            if line:
+                out.append(tuple(dict.fromkeys("".join(" " * (gap > g or gap < -0.5) + s for gap, s in line) for g in GAPS)))
+                line.clear()
+
+        def within(m, a, d, x, y):
+            return m[0] * a, m[1] * d, m[2] + m[0] * x, m[3] + m[1] * y
         for t in _tokens(d):
             if _nest(args, t):
                 continue
@@ -291,42 +325,41 @@ class _File:
                 if id(f) not in self.readers:
                     self.readers[id(f)] = self.reader(f)
                 font, size = self.readers[id(f)], abs(a[1])
-            elif op in ("Tj", "TJ", "'", '"'):
-                if op in "'\"":
-                    end()
+            elif op in ("Tj", "TJ"):
                 if font is None:
                     raise Unread("text with no font of its own")
-                if at and at[1] != round(y, 2):
+                along, _, x, y = within(page, *text)
+                if along <= 0 or not size:
+                    raise Unread("text that is mirrored, or has no size")
+                if round(y, 2) != height:
                     end()
-                elif cur and at[0] != x:
-                    cur.append(1 if 0 < x - at[0] <= wide * size * abs(sx) else 2)
-                at = (x, round(y, 2))
-                for v in a[0] if op == "TJ" else a[-1:]:
+                height = round(y, 2)
+                for v in a[0] if op == "TJ" else a:
                     if isinstance(v, bytes):
-                        cur.append(_sure(font(v)))
-                    elif v < -200:
-                        cur.append(2)
-            elif [v for v in _walk(a) if isinstance(v, bytes)]:
-                out += [(_plain(v),) for v in _walk(a) if isinstance(v, bytes)]       # replacement text, a note
+                        s, w = font(v)
+                        line.append(((x + along * pen - after) / (along * size) if line else 0, _sure(s)))
+                        pen += w * size
+                        after = x + along * pen
+                    else:
+                        pen -= v / 1000 * size
             elif op == "BT":
-                x, y, sx, sy = 0, 0, 1, 1
+                text, pen = (1, 1, 0, 0), 0
             elif op in ("Td", "TD"):
-                x, y = x + a[0] * sx, y + a[1] * sy
-            elif op == "T*":
-                end()
+                text, pen = within(text, 1, 1, a[0], a[1]), 0
             elif op in ("Tm", "cm"):
                 if a[1] or (op == "cm" and a[2]):
                     raise Unread("text that is not level")
                 if op == "cm":
-                    end()
+                    page = within(page, a[0], a[3], a[4], a[5])
                 else:
-                    sx, sy, x, y = a[0], a[3], a[4], a[5]
-            elif op in "qQ":
-                end()
-                if op == "q":
-                    saved.append((font, size))
-                else:
-                    font, size = saved.pop()
+                    text, pen = (a[0], a[3], a[4], a[5]), 0
+            elif op == "q":
+                saved.append((font, size, page))
+            elif op == "Q":
+                font, size, page = saved.pop()
+            else:                                   # a note beside the text, a replacement for it, a name
+                out += [(_plain(v),) for v in _walk(a) if isinstance(v, bytes)]
+                self.names.update(k for v in _walk(a) for k in ([v] if isinstance(v, str) else v if isinstance(v, dict) else ()))
             args[0].clear()
         end()
         if args != [[]]:
@@ -364,30 +397,33 @@ class _File:
             kind, sub = head.get("/Type"), head.get("/Subtype")
             if sub == "/Image":
                 pictures += 1
+                if b"Exif\0" in data or b"ns.adobe.com/xap" in data:
+                    raise Unread("a picture with notes of its own")
             elif sub == "/Form" or head.get("/PatternType") == 1:
                 out += self.content(self.stream(Ref(n)), head.get("/Resources"))
             elif (kind, sub) == ("/Metadata", "/XML"):
                 d = self.stream(Ref(n)).decode("utf-8")
-                if "&#" in d:
+                if "&#" in d or "\0" in d:
                     raise Unread("a note it cannot spell")
                 out += [(s,) for s in d.splitlines()]
-            elif not (kind == "/ObjStm" or head.get("/FunctionType") in (0, 4) or (kind == "/XRef" and set(head) <= XREF)):
+            elif kind == "/XRef":
+                _tail(head, XREF)
+            elif kind != "/ObjStm" and head.get("/FunctionType") not in (0, 4):
                 raise Unread("a stream of a kind it does not know")
         if not any(way.strip() for line in out for way in line):
             raise Unread("no text")
-        names = set()
         for head, _ in self.objs.values():
             for v in _walk(head) if not (isinstance(head, dict) and head.get("/Type") == "/XRef") else ():
                 out += [(s,) for s in re.split(r"[\r\n]+", _plain(v))] if isinstance(v, bytes) else []
-                names.update([v] if isinstance(v, str) else v if isinstance(v, dict) else ())
-        return out + [(s[1:],) for s in sorted(names)], pictures
+                self.names.update([v] if isinstance(v, str) else v if isinstance(v, dict) else ())
+        return out + [(s[1:],) for s in sorted(self.names)], pictures
 
 
 def read(raw):
     """([line, ..], how many pictures), or Unread."""
     try:
         return _File(raw).lines()
-    except (LookupError, ValueError, TypeError, AttributeError, OverflowError, RecursionError, zlib.error):
+    except (LookupError, ValueError, TypeError, AttributeError, ArithmeticError, RecursionError, zlib.error):
         raise Unread("something malformed") from None     # Python's own message could quote the file
 
 
@@ -408,6 +444,8 @@ def _bytes(objs, trailer=b""):
     return b"%PDF-1.4\n%\xd3\xeb\xe9\xe1\n" + body + b"trailer <</Root 1 0 R" + trailer + b">>\nstartxref\n0\n%%EOF\n"
 
 
+LATIN = b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /Widths [" + b"667 " * 224 + b"]>>"
+MAPPED = b"<</Type /Font /Subtype /Type0 /Encoding /Identity-H /DescendantFonts [<</Subtype /CIDFontType2 /DW 667>>] /ToUnicode 6 0 R>>"
 TREE = {1: b"<</Type /Catalog /Pages 2 0 R>>", 2: b"<</Type /Pages /Kids [3 0 R] /Count 1>>",
         3: b"<</Type /Page /Parent 2 0 R /Contents 4 0 R /Resources <</Font 7 0 R>>>>"}
 
@@ -427,10 +465,10 @@ def made_up(text, shape="glyphs", extra=None):
         def part(s):
             return b"(" + re.sub(rb"([()\\])", rb"\\\1", s.encode("cp1252")) + b")"
         draw = [b"[" + b" -20 ".join(part(s[i:i + 3]) for i in range(0, len(s), 3)) + b"] TJ" for s in text]
-        font = b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>"
+        font = LATIN
     else:
         draw = [b" ".join(b"<" + code[c] + b"> Tj 6 0 Td" for c in s) for s in text]
-        font = b"<</Type /Font /Subtype /Type0 /Encoding /Identity-H" + (b"" if shape == "unmapped" else b" /ToUnicode 6 0 R") + b">>"
+        font = MAPPED.replace(b" /ToUnicode 6 0 R", b"") if shape == "unmapped" else MAPPED
     page = b"".join(b"BT /F1 9 Tf 1 0 0 1 20 %d Tm %s ET\n" % (700 - 12 * i, d) for i, d in enumerate(draw))
     chars = b"\n".join(b"<" + code[c] + b"> <" + c.encode("utf-16-be").hex().encode() + b">" for c in letters)
     objs = dict(TREE)
@@ -449,14 +487,12 @@ def odd(name, code):
     n, c = name.encode(), code.encode()
     ok = b"BT /F1 9 Tf 1 0 0 1 20 700 Tm (An ordinary page) Tj ET\n"
     show = b"BT /F1 9 Tf (" + n + b") Tj ET"
-    latin = b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>"
     two = b"<</F1 5 0 R /F2 9 0 R>>"
-    mapped = b"<</Type /Font /Subtype /Type0 /Encoding /Identity-H /ToUnicode 6 0 R>>"
 
-    def pdf(page, more=None, contents=b"4 0 R", tail=b""):
-        objs = {**TREE, 4: _packed(page), 5: latin, 7: b"<</F1 5 0 R>>", **(more or {})}
+    def pdf(page, more=None, contents=b"4 0 R", tail=b"", trailer=b""):
+        objs = {**TREE, 4: _packed(page), 5: LATIN, 7: b"<</F1 5 0 R>>", **(more or {})}
         objs[3] = objs[3].replace(b"4 0 R", contents)
-        return _bytes(objs) + tail
+        return _bytes(objs, trailer) + tail
 
     def climbing(m, dy, k):
         return ok + b"BT /F1 9 Tf " + b" ".join(b"%s 20 %d Tm (%s) Tj" % (m, 90 + dy * i, n[i:i + k]) for i in range(0, len(n), k)) + b" ET"
@@ -466,19 +502,25 @@ def odd(name, code):
         "b": ("a form that uses the page's font", pdf(ok + b"/F1 9 Tf /X Do", {6: _packed(b"BT (" + n + b") Tj ET", b"/Subtype /Form ")})),
         "c": ("a filter given by reference", pdf(ok, {6: _packed(show).replace(b"/FlateDecode", b"9 0 R"), 9: b"/FlateDecode"}, both)),
         "d": ("an attached file", pdf(ok, {6: _packed(n, b"/Type /EmbeddedFile ")})),
-        "e": ("an embedded font with codes of its own", pdf(ok + b"BT /F2 9 Tf (" + bytes(x + 1 for x in n) + b") Tj ET", {7: two, 9: latin.replace(b">>", b" /FontDescriptor 10 0 R>>"), 10: b"<<>>"})),
-        "f": ("a map to no letter at all", pdf(ok + b"BT /F2 9 Tf <0001> Tj ET", {7: two, 9: mapped, 6: _packed(b"1 beginbfchar <0001> <FFFD> endbfchar")})),
+        "e": ("an embedded font with codes of its own", pdf(ok + b"BT /F2 9 Tf (" + bytes(x + 1 for x in n) + b") Tj ET", {7: two, 9: LATIN.replace(b" /Encoding /WinAnsiEncoding", b"")})),
+        "f": ("a map to no letter at all", pdf(ok + b"BT /F2 9 Tf <0001> Tj ET", {7: two, 9: MAPPED, 6: _packed(b"1 beginbfchar <0001> <FFFD> endbfchar")})),
         "g": ("a code moved along its line", pdf(b"BT /F1 9 Tf (Board) Tj 90 0 Td (" + c + b") Tj ET")),
         "h": ("a code beside a word, letter by letter", pdf(b"BT /F1 9 Tf " + b" ".join(b"(%c) Tj 6 0 Td" % ch for ch in b"Board") + b" 40 0 Td " +
                                                             b" ".join(b"(%c) Tj 6 0 Td" % ch for ch in c) + b" ET")),
-        "i": ("turned text", pdf(climbing(b"0 1 -1 0", 6, 2))),
+        "i": ("turned text", pdf(climbing(b"1 1 -1 1", 6, 2))),
         "j": ("letters one below another", pdf(climbing(b"1 0 0 1", -9, 1))),
         "k": ("replacement text", pdf(b"/Span <</ActualText (" + n + b")>> BDC " + ok + b"EMC")),
-        "l": ("a glyph its font's map leaves out", pdf(ok + b"BT /F2 9 Tf <0002> Tj ET", {7: two, 9: mapped, 6: _packed(b"1 beginbfchar <0001> <0041> endbfchar")})),
+        "l": ("a glyph its font's map leaves out", pdf(ok + b"BT /F2 9 Tf <0002> Tj ET", {7: two, 9: MAPPED, 6: _packed(b"1 beginbfchar <0001> <0041> endbfchar")})),
         "m": ("a stream nothing points to", pdf(ok, {6: _packed(show)})),
         "n": ("something after the end", pdf(ok, tail=b"% " + n + b"\n")),
-        "o": ("an object saved twice", pdf(ok).replace(b"trailer", b"5 0 obj\n" + latin + b"\nendobj\ntrailer")),
+        "o": ("an object saved twice", pdf(ok).replace(b"trailer", b"5 0 obj\n" + LATIN + b"\nendobj\ntrailer")),
         "p": ("a word where no word belongs", pdf(ok).replace(b"/Count 1>>", b"/Count 1>> stream ")),
         "q": ("a drawing command nobody knows", pdf(ok + b"/F1 9 Zz")),
         "r": ("a name in the objects", pdf(ok, {6: b"<</Dest /" + n.replace(b"-", b"#2D") + b">>"})),
+        "s": ("a code in two pieces, a word on each side", pdf(b"BT /F1 9 Tf (Board) Tj 40 0 Td (" + c[:4] + b") Tj 24 0 Td (" + c[4:] + b") Tj 22 0 Td (ok) Tj ET")),
+        "t": ("a code in two pieces, each placed by moving the page", pdf(ok + b"q 1 0 0 1 20 60 cm BT /F1 9 Tf (" + c[:3] + b") Tj ET Q q 1 0 0 1 38 60 cm BT /F1 9 Tf (" + c[3:] + b") Tj ET Q")),
+        "u": ("a title in the trailer", pdf(ok, trailer=b" /Info <</Title (" + n + b")>>")),
+        "v": ("a note with a zero after each letter", pdf(ok, {6: _packed(name.encode("utf-16-le"), b"/Type /Metadata /Subtype /XML ")})),
+        "w": ("a name in a drawing command", pdf(ok + b"/" + n + b" BMC EMC")),
+        "x": ("a photo with notes of its own", pdf(ok, {6: b"<</Subtype /Image /Filter /DCTDecode>>stream\n\xff\xd8\xff\xe1..Exif\0\0 " + n + b"\nendstream"})),
     }

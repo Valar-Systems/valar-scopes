@@ -35,6 +35,7 @@ PRINTS NO VALUE: a finding is a path, a line and a class. Paths are masked.
 Exit 0 clean; 1 refused; 2 BLIND: the OUI table or the product list is too short, or the scan saw nothing it can trust.
 """
 import collections
+import concurrent.futures
 import hashlib
 import os
 import re
@@ -439,7 +440,7 @@ def selftest():
 # ------------------------------------------------------------------------------------------------ sabotage
 
 G23 = lambda letters: {"G23" + x for x in letters}
-ODD_NAMES, ODD_CODES, ODD_REFUSED = G23("akr"), G23("gh"), G23("bcdefijlmnopq")     # how each odd PDF is caught
+ODD_NAMES, ODD_CODES, ODD_REFUSED = G23("akrw"), G23("ghst"), G23("bcdefijlmnopquvx")     # how each odd PDF is caught
 SABOTAGES = {
     # G19's and G20's PDFs hold a name and a MAC, so they lean on those rules too.
     "S-G1": ('return "colon" if sep == ":" else "dash"', 'return None if sep == ":" else "dash"', {"G1", "G19"}),
@@ -458,21 +459,28 @@ SABOTAGES = {
 }
 # The same, planted in the reader: each rule of pdf_text.py that alone stands between an odd PDF and silence.
 READER = {
-    "S-P1": ("if not o or (o.group(1) and", "if o and (o.group(1) and False and", {"G22", "G23n"}),
+    "S-P1": ("        if not o:\n            raise Unread(", "        if not o:\n            return objs\n            raise Unread(", {"G23n"}),
     "S-P2": ("        if n in objs:", "        if False:", {"G23o"}),
     "S-P3": ('            raise Unread("a word an object cannot hold")', "            pass", {"G23p"}),
     "S-P4": ("if t[0] not in OPS or len(args) != 1:", "if len(args) != 1:", {"G23q"}),
     "S-P5": ('if a[1] or (op == "cm" and a[2]):', "if False:", {"G23i"}),
     "S-P6": ('                raise Unread("letters set one below another")', "                pass", {"G23j"}),
     "S-P7": ('        raise Unread("a glyph with no letter")', "        pass", {"G23f"}),
-    "S-P8": ('                    raise Unread("a glyph its font\'s map leaves out")', '                    return "?"', {"G23l"}),
+    "S-P8": ("            if None in text:", "            text = [x or '?' for x in text]\n            if False:", {"G23l"}),
     "S-P9": ('                raise Unread("a stream of a kind it does not know")', "                pass", {"G23d", "G23m"}),
-    "S-P10": ('            raise Unread("a font with no map to letters")', "            pass", {"G23e"}),
-    "S-P11": ("for gaps in ((), (2,), (1, 2))]", "for gaps in ((), (1, 2))]", {"G23h"}),
-    "S-P12": ("            elif [v for v in _walk(a) if isinstance(v, bytes)]:", "            elif False:", {"G23k"}),
-    "S-P13": ("                names.update(", "                set().update(", {"G23r"}),
+    "S-P10": ('elif kind in ("/Type1", "/TrueType") and enc == "/WinAnsiEncoding":', "elif True:", {"G23e"}),
+    "S-P11": ("GAPS = (0.08, 0.2, 0.5)", "GAPS = (99,)", {"G23g", "G23h", "G23s"}),
+    "S-P12": ("                out += [(_plain(v),) for v in _walk(a) if isinstance(v, bytes)]", "                pass", {"G23k"}),
+    "S-P13": ("                self.names.update([v]", "                set().update([v]", {"G23r"}),
+    "S-P14": ("                self.names.update(k for", "                set().update(k for", {"G23w"}),
+    # Letters without their widths: where a piece ends is then a guess again.
+    "S-P15": ("                        pen += w * size", "                        pen += 0", {"G19", "G23h", "G23s", "G23t"}),
+    "S-P16": ("                    page = within(page, a[0], a[3], a[4], a[5])", "                    pass", {"G23t"}),
+    "S-P17": ('        raise Unread("its trailer")', "        pass", {"G22", "G23u"}),
+    "S-P18": (' or "\\0" in d:', ":", {"G23v"}),
+    "S-P19": ('                    raise Unread("a picture with notes of its own")', "                    pass", {"G23x"}),
 }
-ROWS = 41
+ROWS = 47
 
 
 def selftest_of(src, reader=None):
@@ -492,10 +500,12 @@ def selftest_of(src, reader=None):
 def sabotage():
     src = open(os.path.abspath(__file__), encoding="utf-8").read().replace("\r\n", "\n")
     ok = True
+    pool = concurrent.futures.ThreadPoolExecutor(4)
     rc, red, rows = selftest_of(src)
     good = rc == 0 and not red and len(rows) == ROWS
     print("  %s control: the unplanted copy's selftest: exit %d, %d rows, red %s" % ("ok  " if good else "FAIL", rc, len(rows), sorted(red) or "-"))
     ok &= good
+    jobs = []
     for name, (anchor, repl, want) in SABOTAGES.items():
         # Each anchor also sits in this table, so only the code above it is searched and planted.
         head = src.split("SABOTAGES = {", 1)[0]
@@ -505,17 +515,16 @@ def sabotage():
             continue
         planted_src = head.replace(anchor, repl) + src[len(head):]
         assert planted_src != src
-        rc, red, rows = selftest_of(planted_src)
-        good = rc == 1 and red == want and len(rows) == ROWS
-        ok &= good
-        print("  %s %s: exit %d, red %s (want %s)" % ("ok  " if good else "FAIL", name, rc, sorted(red), sorted(want)))
+        jobs.append((name, want, pool.submit(selftest_of, planted_src)))
     text = open(os.path.join(HERE, "pdf_text.py"), encoding="utf-8").read().replace("\r\n", "\n")
     for name, (anchor, repl, want) in READER.items():
         if text.count(anchor) != 1:
             print("  FAIL %s: its anchor occurs %d times in pdf_text.py, need exactly 1 -- refused, not planted" % (name, text.count(anchor)))
             ok = False
             continue
-        rc, red, rows = selftest_of(src, text.replace(anchor, repl))
+        jobs.append((name, want, pool.submit(selftest_of, src, text.replace(anchor, repl))))
+    for name, want, job in jobs:
+        rc, red, rows = job.result()
         good = rc == 1 and red == want and len(rows) == ROWS
         ok &= good
         print("  %s %s: exit %d, red %s (want %s)" % ("ok  " if good else "FAIL", name, rc, sorted(red), sorted(want)))
