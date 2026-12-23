@@ -45,3 +45,18 @@ In the images: `trk OFF: no PSRAM` is in the 1.28's image from main, and in no i
   `[follow]` serial line still comes.
 - **V3, main, in a browser:** the Collection tab says "under Location & Radar". **V4, the fix:** it says "below", and the switch is
   below it.
+
+### Read on 2026-12-23, one bench 1.28
+
+Main 6a38e584. The fix: fb1799d4, whose firmware change is the same as this branch's but for one word in a comment. The line is counted as pixels of
+its colour at the radar's bottom edge, in the board's own screen copy. Read **with the photo card switched off**: a card that opens by itself covers
+the radar, and the line is drawn only there. A run counts only if a picture before and one after both show the radar.
+
+| Row | Read | |
+|---|---|---|
+| V1, run 1 | 0 px while following; a photo card was over the radar | off, for that reason; not counted |
+| V1, run 2 | the radar before, a photo card after: the bench tool had switched the cards on instead of off | no reading |
+| V1, run 3 | 0 px, then 265 px while following; the two pictures failed | not counted |
+| V1, run 4 | 0 px, then 265 px while following; the radar in both pictures | as predicted, the fault |
+| V2 | 0 px, then 0 px while following; the radar in both pictures; a `[follow]` serial line came | as predicted, gone |
+| V3, V4 | the board's own page: main has "under Location & Radar"; the fix has not, and has the new sentence | the texts as predicted. Read from the page's source by a script, not seen in a browser |
