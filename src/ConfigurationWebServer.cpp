@@ -21,6 +21,7 @@
 #include <memory>             // shared_ptr: keeps the chunked logbook stream alive across fills
 #include "DeviceIdentity.h"
 #include "OtaUpdater.h"
+#include "WifiKeepEsp.h"      // the line that says the unit went back to the Wi-Fi it had
 #include "SaveLock.h"         // a save and a touch-wedge reboot never overlap; a refused save says so
 #include "BuildIdentity.h"
 #include "CheckedPrefs.h"     // /save, /location, /enroll-key: a refused write is said, never "Saved"
@@ -176,6 +177,13 @@ static const size_t SPACE_SCREEN_DEF_COUNT = sizeof(SPACE_SCREEN_DEFS) / sizeof(
 // the rest of the script.
 #define CONFIG_SHELL_JS \
     R"(<script>)" \
+    /* A Save failed and the unit kept the Wi-Fi it had (include/WifiKeepEsp.h). The words must also be true when the SAME \
+       details were typed again while the router was off: that network works. It stays until a join from the setup page or a \
+       reset. An edition whose processor doesn't know the name gets an empty text, so no line. */ \
+    R"(if('%OLD_WIFI%'==='1'){var wk=document.createElement('div'),wf=document.getElementById('cfg');wk.id='bpOldWifi';)" \
+    R"(wk.style.cssText='background:#3a2c00;color:#ffe2a8;border:1px solid #ffb000;border-radius:6px;padding:12px 14px;margin:10px 0';)" \
+    R"(wk.textContent='The last Wi-Fi details you entered did not work when they were tried, so this device kept the ones it had. To change them, use Reset WiFi.';)" \
+    R"(wf.parentNode.insertBefore(wk,wf)})" \
     /* The device's answer to a save, shown as it said it. A failure is anything the \
        device did not accept: a status that is not OK -- a save refused because the \
        scope is restarting (503, SaveLock.h; A12.120) -- or a reply naming MISSING. \
@@ -3303,6 +3311,7 @@ void ConfigurationWebServer::Initialise() {
                 if (var == "DEVICE_ID")      return deviceIdCfg;
                 if (var == "ENROLLED")       return enrolled ? "1" : "0";
                 if (var == "REFUSED")        return refused ? "1" : "0";
+                if (var == "OLD_WIFI")       return wifikeep::OldKept() ? "1" : "";
                 // cloud is the default: anything that isn't an explicit opensky/local
                 // choice (including the never-saved empty) selects it.
                 if (var == "DATASRC_CLOUD")   return (dataSource == "opensky" || dataSource == "local") ? "" : "selected";
@@ -3703,6 +3712,7 @@ void ConfigurationWebServer::Initialise() {
                 if (var == "DEVICE_ID")      return DeviceIdentity::LeaderboardId();
                 if (var == "ENROLLED")       return enrolled ? "1" : "0";
                 if (var == "REFUSED")        return refused ? "1" : "0";
+                if (var == "OLD_WIFI")       return wifikeep::OldKept() ? "1" : "";
                 if (var == "FW_VERSION")     return String(FW_VERSION);
                 // Free function, so no capture list changes -- every edition's
                 // processor answers this identically. See BuildIdentity.h.

@@ -94,7 +94,7 @@ PLANTS = [
      "if (saved && !over && !verdict.given()) verdict = Verdict{ Why::TriesOver, Strongest() };", {"F51", "F52"}),
     ("V47 main.cpp asks without the station", APP, "savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)", "savewatch::VerdictNow(millis(), saveSeen)", {"F54"}),
     ("V46 the watcher says the station is always on", GLUE, "VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)", "VerdictNow(millis(), true, saveSeen)", {"F53"}),
-    ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([&wm]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([&wm]() {\n", {"F29"}),
+    ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([&wm, saved]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([&wm, saved]() {\n", {"F29"}),
     ("V21 every caller has an attempt of its own", WATCH, "    fn(TheAttempt());\n", "    static joinfail::SaveAttempt own;\n    fn(own);\n", {"F33", "F53"}),
     ("V22 the lock is not let go", WATCH, "    portEXIT_CRITICAL(&Mux());\n", "", {"F33"}),
 ]
