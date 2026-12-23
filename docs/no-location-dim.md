@@ -82,3 +82,18 @@ nothing else on the page changes. Two settings are read first, and corrected in 
 | B6 | the board's own image | the app image written first, then the NVS copy last, read back byte for byte equal with the chip still in its loader. The app does not run after the copy is written, or it could write settings of its own |
 
 If B2 does not dim with auto-dim on, stop: the fault is not what this page says it is.
+
+### Read on 2026-12-23, one bench 1.28
+
+Main 6a38e584, and this branch's image d9cf5f7f. Auto-dim on, B = 255. The brightness is read from the serial line: nobody looked at the
+glass, so "visibly dims" in B2 was not shown.
+
+| Step | Read | |
+|---|---|---|
+| B1 | `bright=255/255`, no NIGHT | as predicted |
+| B2, first run, 17:15Z | location cleared; still `bright=255/255` 30 s later | **outside this page's window** (18:05Z to 05:50Z): the sun was still 10 degrees up at 0,0. It says nothing about main or the fix |
+| B2, second and last run, 18:10Z | location cleared 18:10:52Z; `brightness -> 51 (night)` 18:10:53Z; `bright=51/255 NIGHT` | as predicted, the fault |
+| B3 | restarted 18:11:36Z; the first health line read: `bright=51/255 NIGHT` | as predicted |
+| B4 | `brightness -> 255 (day)`, then `bright=255/255`, no NIGHT | as predicted, gone |
+| B5 | London saved 18:14:04Z; `brightness -> 51 (night)` 18:14:05Z; `bright=51/255 NIGHT` | as predicted |
+| B6 | app image first, then the NVS copy; all 86,016 bytes read back equal | as predicted |
