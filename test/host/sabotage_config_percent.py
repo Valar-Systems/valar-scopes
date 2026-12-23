@@ -34,6 +34,7 @@ PERCENT = """            case '%': out += "&#37;";  break;"""
 AMP = """            case '&': out += "&amp;";  break;"""
 INCLUDE = '#include "HtmlEscape.h"'
 ONE_BOX = 'const String loc0Name = HtmlEscape(prefs.getString("loc0-name", ""));'
+SCREENS = 'const String eamScreens = HtmlEscape(prefs.isKey("eam-screens")'
 PIN = "ESP32Async/ESPAsyncWebServer @ 3.11.1"
 
 # (label, file, old, new, the rows that must go red: H rows for the header, E rows for the page's file and the pin)
@@ -45,6 +46,7 @@ PLANTS = [
      INCLUDE + "\nstatic String HtmlEscape(const String& in) { return in; }", {"E1"}),
     ("P5 one box is read without it", SOURCE, ONE_BOX, 'const String loc0Name = prefs.getString("loc0-name", "");', {"E2"}),
     ("P6 the library moves to another version", INI, PIN, PIN.replace("3.11.1", "3.12.0"), {"E3"}),
+    ("P7 Missileer's screens box is read without it", SOURCE, SCREENS, SCREENS.replace("HtmlEscape(", "String("), {"E4"}),
 ]
 
 # The suite count lives here and nowhere else (lint_driver_counts.py): the run path and --control both read it.

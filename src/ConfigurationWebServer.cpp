@@ -3025,9 +3025,9 @@ void ConfigurationWebServer::Initialise() {
         const String autoDimEnabled = HtmlEscape(prefs.isKey("autodim") ? prefs.getString("autodim", "true") : "true");
         const String brightness = HtmlEscape(prefs.getString("brightness", "255"));
         // default the field to the full ordered set so the user can see and edit it
-        const String eamScreens = prefs.isKey("eam-screens")
+        const String eamScreens = HtmlEscape(prefs.isKey("eam-screens")
             ? prefs.getString("eam-screens", "")
-            : String("ticker,tempo,activity,codewords,abncp,milair,prop,icbm,ref,clock");
+            : String("ticker,tempo,activity,codewords,abncp,milair,prop,icbm,ref,clock"));
 #if defined(FEATURE_USB_OPEN)
         // "Open on computer" (FEATURE_USB_OPEN, src/eam/UsbOpen.h). Built here rather
         // than in the page literal so a build without the USB keyboard shows nothing.

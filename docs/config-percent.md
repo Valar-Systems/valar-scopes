@@ -37,6 +37,7 @@ once. Each value is tried in every free-text box, at 24 buffer sizes from 993 to
 | E1 | The page's file uses the one `HtmlEscape`, from the header, and defines none of its own |
 | E2 | Every free-text box the test fills is read through `HtmlEscape` in the page's file |
 | E3 | `platformio.ini` still pins the library version the routine was transcribed from |
+| E4 | Missileer's screens box is read through `HtmlEscape` too |
 
 **Red first:** with `HtmlEscape` moved but not changed, H1, H2 and H3 are red, and H0 and H4 are green. On main's source
 E1 is False.
@@ -54,11 +55,16 @@ edition's page, not only the radar's. It now reads the radar page's block alone,
 | P4 the page's file has its own `HtmlEscape` again | E1 |
 | P5 one box is read without it | E2 |
 | P6 the library moves to another version | E3 |
+| P7 Missileer's screens box is read without it | E4 |
 
 ## On the bench: a 1.28
 
-The board's settings are read out first, and written back and compared at the end. Names are set by a partial POST to
-`/save` with no `cfg-form` marker, so nothing else changes. The page is fetched and read by a script that prints box names
+The board's settings are kept as a byte copy of its NVS partition, read before the first write. At the end that copy is
+written back and the partition is read again and compared: a save cannot remove a setting, so posting the old values back
+would leave new keys behind. The copy holds the Wi-Fi password and keys: it stays on the bench PC, is never printed, and is
+removed once the compare passes.
+
+Names are set by a partial POST to `/save` with no `cfg-form` marker, so nothing else changes. The page is fetched and read by a script that prints box names
 and yes or no only, never a value.
 
 | Step | Image | Prediction |
@@ -67,7 +73,15 @@ and yes or no only, never a value.
 | C2 | main | `loc0-name` = `50% cabin`: the box does not read `50% cabin`, and at least one later box is missing. **The fault.** |
 | C3 | main | `mqtt-user` = `desk%home` alone: tried for a missing Save button. The host runs put this at most sizes, not all, so either answer is recorded |
 | C4 | the fix | app-only flash, C2's value still stored and not re-typed: the box reads `50% cabin`, every box and Save present. **Repaired.** |
-| C5 | the fix | the whole form posted back as the browser would: `loc0-name` is still `50% cabin`, and no other setting changed |
-| C6 | the board's own image | settings written back and read back equal |
+| C5 | the fix | `loc0-name` alone posted back, with the value a browser decodes from the page: it still reads `50% cabin` |
+| C6 | the board's own image | the NVS copy written back and read back byte for byte equal |
 
 If C2's box reads correctly, stop: the fault is not what this page says it is.
+
+## Amendment 1, 2026-12-23, after review and before any bench run
+
+- **E4 and P7 are new.** Missileer's screens box was the one box on its page that skipped `HtmlEscape`, so the same fault
+  was there. Red first: E4 is False before that line changes.
+- **C5** posted the whole form. That writes a saved copy of every default the board had never saved, and the page looks the
+  same before and after. It now posts the one box.
+- **C6** compared settings read from the page. It now compares the NVS partition itself.
