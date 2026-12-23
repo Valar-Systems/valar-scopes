@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Two texts an owner should not see (docs/follow-line-and-tab.md), read from the source.
+"""Two texts an owner should not see (docs/follow-line-and-tab.md) and a Save that says nothing (docs/save-other-tab.md),
+read from the source.
 
   T1  the bench's timing line stays on the bench: DrawFollowHud appears in code (AircraftManager.cpp and .h, comments
       removed) only inside #ifdef FOLLOW_BENCH.
   T2  the leaderboard's sentence says where its switch is: "Turn on the spotting leaderboard below", no string in
       ConfigurationWebServer.cpp's code says "Location &amp; Radar", and %LB_STANDING% comes before the lb-enabled switch
       with no other data-sec section between them.
+  T3  Save shows the box that stops it: the radar page's script has one 'invalid' listener on the form, in the capture
+      phase; it acts on the first refused box only, opens its tab and its folds, and never cancels the browser's message.
+      Read from the text; test/host/save_other_tab.mjs runs it in a browser.
 
 CONTROLS: DrawFollowHud is found in both files, the sentence's stem is found, and so are both ends of the page's order, so a
-check that reads nothing cannot pass by finding nothing.
+check that reads nothing cannot pass by finding nothing. For T3: the page's own showSection is found.
 
-    python -I test/host/check_follow_line_and_tab.py <repo root>   exit 0 both hold; 1 a row is off; 2 the rig
+    python -I test/host/check_follow_line_and_tab.py <repo root>   exit 0 all hold; 1 a row is off; 2 the rig
 """
 import re
 import sys
@@ -77,7 +81,18 @@ def main():
     below = (said.count(STEM + " below to compare") == 1 and "Location &amp; Radar" not in said
              and at < switch and "data-sec=" not in page[at:switch])
     print(f"T2 the leaderboard's sentence says where its switch is: {below}")
-    return 0 if cpp[1] == 0 and hdr[1] == 0 and below else 1
+
+    if page.count("function showSection(name) {") != 1:
+        print(f"RIG: CONTROL blind: showSection found {page.count('function showSection(name) {')} times")
+        return 2
+    heard = re.findall(r"getElementById\('cfg'\)\.addEventListener\('invalid', function \(e\) \{(.*?)\n            \}, (\w+)\);",
+                       page, re.S)
+    body = heard[0][0] if len(heard) == 1 else ""
+    shows = (len(heard) == 1 and page.count("addEventListener('invalid'") == 1 and heard[0][1] == "true"
+             and "if (refused) return;" in body and "showSection(sec.dataset.sec.split(' ')[0]);" in body
+             and "d.open = true;" in body and "preventDefault" not in body)
+    print(f"T3 Save shows the box that stops it: {shows}")
+    return 0 if cpp[1] == 0 and hdr[1] == 0 and below and shows else 1
 
 
 if __name__ == "__main__":

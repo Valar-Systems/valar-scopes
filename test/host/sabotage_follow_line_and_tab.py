@@ -1,4 +1,5 @@
-"""Two texts an owner should not see: the sabotages (docs/follow-line-and-tab.md). Each plants ONE break into a copy of
+"""Two texts an owner should not see (docs/follow-line-and-tab.md) and a Save that says nothing (docs/save-other-tab.md):
+the sabotages. Each plants ONE break into a copy of
 src/AircraftManager.cpp or src/ConfigurationWebServer.cpp and requires check_follow_line_and_tab.py to turn red in exactly
 the row named. The tree itself is never touched. Every plant's row was written down before the code.
 
@@ -40,6 +41,14 @@ PLANTS = [
     ("S3 the sentence names the old tab again", PAGE,
      [(SAYS, "leaderboard under Location &amp; Radar to compare")], {"T2"}),
     ("S4 the sentence moves to after its switch", PAGE, [(PLACE, ""), (SWITCH, SWITCH + PLACE)], {"T2"}),
+    # S5-S9 are planted in a browser too: test/host/save_other_tab.mjs --sabotage.
+    ("S5 the refused box is not heard in the capture phase", PAGE,
+     [("}, true);   // capture: this event does not bubble", "}, false);")], {"T3"}),
+    ("S6 the folds stay closed", PAGE, [("d.open = true;", ";")], {"T3"}),
+    ("S7 the tab is not opened", PAGE, [("showSection(sec.dataset.sec.split(' ')[0]);", ";")], {"T3"}),
+    ("S8 the browser's message is cancelled", PAGE,
+     [("if (refused) return;", "e.preventDefault(); if (refused) return;")], {"T3"}),
+    ("S9 every refused box is acted on", PAGE, [("if (refused) return;", "")], {"T3"}),
 ]
 
 
