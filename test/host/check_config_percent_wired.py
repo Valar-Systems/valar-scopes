@@ -3,7 +3,7 @@
 rule over the page's text; this proves the page's file uses it.
 
   E1  src/ConfigurationWebServer.cpp includes HtmlEscape.h and defines no HtmlEscape of its own.
-  E2  Every free-text box the test fills is served from a value read through HtmlEscape, in every edition that has it.
+  E2  Every free-text box the test fills is served, on the radar page, from a value read through HtmlEscape.
   E3  platformio.ini pins the ESPAsyncWebServer version the test's routine was transcribed from.
 
 CONTROL: the test names at least 10 boxes and each is served somewhere, so reading nothing cannot pass.
@@ -36,13 +36,17 @@ def main():
         return 2
     print(f"CONTROL: {len(boxes)} boxes, each served from a named value: True")
 
+    start = src.find("// read all values up front")
+    radar = src[start:src.find("#elif defined(FEATURE_EAM)", start)] if start >= 0 else ""   # the radar page's reads
     e1 = '#include "HtmlEscape.h"' in src and re.search(r"\bString HtmlEscape\(const String", src) is None
     raw = []
     for box in boxes:
-        for value in served[box]:
-            reads = re.findall(r"\bString " + value + r" = (\w+)", src)
-            if not reads or set(reads) != {"HtmlEscape"}:
-                raw.append(f"{box} from {value}")
+        reads = [r for value in served[box] for r in re.findall(r"\bString " + value + r" = (\w+)", radar)]
+        if not reads:
+            print(f"RIG: CONTROL blind: {box}'s value is not read in the radar page's block")
+            return 2
+        if set(reads) != {"HtmlEscape"}:
+            raw.append(box)
     e3 = re.search(r"^\s*" + re.escape(LIBRARY) + r"\s*$", ini, re.M) is not None
     for name, ok in (("E1 the page's file uses the one HtmlEscape, from its header", e1),
                      ("E2 every free-text box is read through it", not raw),

@@ -1,5 +1,6 @@
 #include "ConfigVocabulary.h"
 #include "ConfigurationWebServer.h"
+#include "HtmlEscape.h"
 #include "NtfyTopic.h" // the generated private topic (spec 14.1)
 #ifdef FEATURE_CLOUD_FEED
 #include "WxLegendHtml.h" // the Weather section's legend (docs/wx-device.md WD8)
@@ -2585,30 +2586,6 @@ static String DispSpeedSelectHtml(const String& shown)
            "The board restarts once to apply it.</span>";
 }
 #endif
-
-// Escape a user-sourced value before it is echoed into the config page. Without
-// this a stored value containing ' " < > & either shreds the form on the next
-// load (a legit apostrophe in a watchlist/URL/username terminates the attribute)
-// or plants stored XSS that runs in the owner's browser on the device origin.
-// Applied to every free-text value returned by the template callbacks. Escaping
-// the toggle/enum/number defaults ("true"/"km"/"255") is a harmless no-op.
-static String HtmlEscape(const String& in)
-{
-    String out;
-    out.reserve(in.length());
-    for (size_t i = 0; i < in.length(); ++i) {
-        const char c = in[i];
-        switch (c) {
-            case '&': out += "&amp;";  break;
-            case '<': out += "&lt;";   break;
-            case '>': out += "&gt;";   break;
-            case '"': out += "&quot;"; break;
-            case '\'': out += "&#39;"; break;
-            default:  out += c;
-        }
-    }
-    return out;
-}
 
 // Reject a state-changing request that didn't originate from the config page itself.
 // The page's own fetch() adds "X-Blipscope: 1"; a cross-origin page (CSRF) cannot set

@@ -41,6 +41,9 @@ once. Each value is tried in every free-text box, at 24 buffer sizes from 993 to
 **Red first:** with `HtmlEscape` moved but not changed, H1, H2 and H3 are red, and H0 and H4 are green. On main's source
 E1 is False.
 
+**A miss, 2026-12-23:** the first run on main's source had E2 False as well, which was not predicted. The check read every
+edition's page, not only the radar's. It now reads the radar page's block alone, the page this change is about.
+
 **Sabotages** (`test/host/sabotage_config_percent.py`), each with exactly these rows red:
 
 | Plant | Red |

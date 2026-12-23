@@ -7,6 +7,9 @@
 // or plants stored XSS that runs in the owner's browser on the device origin.
 // Applied to every free-text value returned by the template callbacks. Escaping
 // the toggle/enum/number defaults ("true"/"km"/"255") is a harmless no-op.
+//
+// '%' too: the page's template processor scans a returned value for placeholders
+// again, so a stored '%' ate the page up to the next one (docs/config-percent.md).
 inline String HtmlEscape(const String& in)
 {
     String out;
@@ -19,6 +22,7 @@ inline String HtmlEscape(const String& in)
             case '>': out += "&gt;";   break;
             case '"': out += "&quot;"; break;
             case '\'': out += "&#39;"; break;
+            case '%': out += "&#37;";  break;
             default:  out += c;
         }
     }
