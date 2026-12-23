@@ -9,6 +9,7 @@ This file is the enumeration: what each tier clears, what survives, and why.
 |---|---|---|
 | network credentials | **cleared** | **cleared** |
 | pinned AP (`wifi-fast`) | **cleared** | **cleared** |
+| last join failure + failed-boot count (`wifi-join`) | **cleared** | **cleared** |
 | location, radius, display prefs | kept | **cleared** |
 | spotting logbook | kept | **cleared** |
 | leaderboard opt-in + display name | kept | **cleared** |
@@ -28,6 +29,7 @@ customer cannot recover either.
 |---|---|
 | *(WiFiManager's own store)* | SSID + passphrase, via `wm.resetSettings()`. Not a Preferences namespace. |
 | `wifi-fast` | `ch`, `bssid` — the pinned AP hint. Cleared because it belongs to the network just forgotten; leaving it makes the next boot chase a node it has no credentials for. |
+| `wifi-join` | `lastfail`, `fails` — the last join failure, which the setup screen's title names, and the count of failed boots that stretches the portal. Cleared because both are about the network just forgotten: left behind, a buyer who mistyped the password and then reset to start over was told WRONG PASSWORD again instead of SETUP. |
 
 ### Factory Reset
 
@@ -160,8 +162,8 @@ while its old score still sits on the public board.
 Every reset prints one line naming the tier and each namespace cleared:
 
 ```
-[reset] tier=wifi cleared=wifi,wifi-fast
-[reset] tier=factory cleared=wifi,wifi-fast,config,logbook preserved=cloud-key-fac
+[reset] tier=wifi cleared=wifi,wifi-fast,wifi-join
+[reset] tier=factory cleared=wifi,wifi-fast,wifi-join,config,logbook preserved=cloud-key-fac
 ```
 
 One line, not five interleaved prints — a destructive operation reported across
