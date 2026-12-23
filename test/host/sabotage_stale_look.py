@@ -84,7 +84,7 @@ ENDS = "        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppr
 WAITS = "    if (merged || !placed || askedMs == 0) return false;\n"
 LASTS = "    return (uint32_t)(nowMs - askedMs) >= limitMs;\n"
 LADDER = "        return NoPictureYet() ? StaleStage::NoData : StaleStage::Live;"
-ASKED = "            if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;"
+ASKED = "    if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;"
 AGAIN = "    if (lastGoodDataMs == 0) pictureAskedMs = 0;"
 NOAGE = "NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf)"
 
@@ -202,7 +202,7 @@ PLANTS = [
      [(WAITS, "    (void)merged;\n    if (!placed || askedMs == 0) return false;\n")], "test", {"U1"}),
     ("S-EMPTYSKY the ladder answers starting up again", SOURCE, [(LADDER, "        return StaleStage::Live;")], "wired",
      {"W17"}),
-    ("S-RESTAMP every request starts the time again", SOURCE, [(ASKED, "            pictureAskedMs = now ? now : 1;")],
+    ("S-RESTAMP every request starts the time again", SOURCE, [(ASKED, "    pictureAskedMs = now ? now : 1;")],
      "wired", {"W17"}),
     ("S-NOSECOND a settings save keeps the old time", SOURCE, [(AGAIN, "")], "wired", {"W17"}),
     ("S-ZEROAGE the line gives an age", SOURCE, [(NOAGE, "stalelook::Wording(rung, ageS, buf)")], "wired", {"W17"}),

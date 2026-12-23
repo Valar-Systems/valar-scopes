@@ -49,8 +49,8 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
       it->second.lastSeen, graceMs), with endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed(), read after this
       merge's age is set.
   W17 no picture since the start (rule 7, docs/no-first-picture.md): CurrentStaleStage and IsDataStale, with nothing
-      merged, answer from NoPictureYet(), which asks stalelook::NoPictureYet once with STALE_AGING_MS; Update stamps
-      pictureAskedMs once, at the first request; Initialise clears it only while nothing has been merged; and
+      merged, answer from NoPictureYet(), which asks stalelook::NoPictureYet once with STALE_AGING_MS; RequestFetch stamps
+      pictureAskedMs once, before anything else; Initialise clears it only while nothing has been merged; and
       StaleBanner takes the line with no age from stalelook::NoPictureLine.
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
@@ -286,7 +286,7 @@ def main():
            and 0 <= cfr.find("lastGoodDataMs = now;") < cfr.find(ends) < cfr.find(drop)
            < cfr.find("trackedAircraft.erase(it)"))
 
-    stale, asks = body(am, "IsDataStale"), body(am, "NoPictureYet") or ""
+    stale, asks, fetch = body(am, "IsDataStale"), body(am, "NoPictureYet") or "", body(am, "RequestFetch") or ""
     if stale is None or "lastGoodDataMs == 0" not in stale or "lastGoodDataMs == 0" not in stage:
         print("RIG: CONTROL blind: IsDataStale or CurrentStaleStage has no nothing-merged case")
         return 2
@@ -297,7 +297,7 @@ def main():
                      stage) is not None
            and re.search(r"if \(lastGoodDataMs == 0\)\s*return NoPictureYet\(\);", stale) is not None
            and am.count("stalelook::NoPictureYet(") == 1 and rule in asks
-           and upd is not None and re.search(re.escape(first) + r"\s*RequestFetch\(\);", upd) is not None
+           and re.match(r"\{?\s*const unsigned long now = millis\(\);\s*" + re.escape(first), fetch) is not None
            and len(re.findall(r"\bpictureAskedMs = ", am)) == 2
            and init.count("if (lastGoodDataMs == 0) pictureAskedMs = 0;") == 1 and banner.count(line) == 1)
 

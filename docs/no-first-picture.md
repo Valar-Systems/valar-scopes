@@ -44,6 +44,10 @@ W17 is False. After the fix every row passes: 55 checks, where there were 48.
 | S-NOSECOND | a settings save keeps the old time | W17 |
 | S-ZEROAGE | the line gives an age of 0 minutes | W17 |
 
+**Amendment 1 (after the first run).** The stamp was first put in `Update()`, beside the call to `RequestFetch()`. That turned
+`check_poll_share_wired.py` W1 red, which pins that line (docs/poll-share.md). W1 stays as it is: the stamp is now the first
+thing `RequestFetch()` does, and W17 reads it there. The rule, the rows and the plants' red sets are unchanged.
+
 ## On a bench board (1.28)
 
 Set My own ADS-B receiver to an address where nothing answers, then restart. Nothing else is touched.

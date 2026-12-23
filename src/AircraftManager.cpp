@@ -2044,7 +2044,6 @@ void AircraftManager::Update()
         // comes after the board's own share of it, so boards that restarted together part (docs/poll-share.md).
         if (pollcadence::RequestDue(pollPace, now - lastFetch, CurrentPollIntervalMs(), pollOwn)) {
             lastFetch = now;
-            if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;
             RequestFetch();
         }
 #ifdef FEATURE_CLOUD_FEED
@@ -2107,12 +2106,6 @@ unsigned long AircraftManager::CurrentPollIntervalMs() const
 // clears that and is EXACTLY today's idle-tier threshold (3 x 15 s) -- so the floor
 // introduces no new number anywhere: idle (45 s) and night (180 s) are unchanged,
 // and only the fast tiers stop being stricter than the data can possibly be.
-// Rule 7 of StaleLook.h (docs/no-first-picture.md): "starting up" has an end.
-bool AircraftManager::NoPictureYet() const
-{
-    return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);
-}
-
 bool AircraftManager::IsDataStale() const
 {
     if (lastGoodDataMs == 0)
@@ -2136,6 +2129,12 @@ unsigned long AircraftManager::DataAgeMs() const
     if (lastGoodDataMs == 0)
         return 0; // nothing merged yet
     return (millis() - lastGoodDataMs) + dataLagAtMergeMs;
+}
+
+// Rule 7 of StaleLook.h (docs/no-first-picture.md): "starting up" has an end.
+bool AircraftManager::NoPictureYet() const
+{
+    return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);
 }
 
 AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
@@ -3541,6 +3540,9 @@ void AircraftManager::RunFetchTask()
 
 void AircraftManager::RequestFetch()
 {
+    const unsigned long now = millis();
+    if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;   // rule 7's clock (docs/no-first-picture.md)
+
     FetchRequest* req = new FetchRequest();
     req->lat = lat; req->lon = lon; req->radLat = radLat; req->radLon = radLon;
     req->local = useLocalSource;
