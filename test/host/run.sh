@@ -2297,6 +2297,42 @@ fi
 )
 note_block $? "the board's own share of a slower pace"
 
+# The night the panel dims for (docs/no-location-dim.md): the rule; that the dim and the auto card ask it with the saved
+# location (check_dim_night_wired.py); and the plants (test/host/sabotage_dim_night.py), each with its own red rows.
+echo
+echo "== The night the panel dims for (DimNight.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_dim_night.cpp" -o "$OUT/test_dim_night.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: test_dim_night did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_dim_night.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: test_dim_night did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the dim's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_dim_night_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_dim_night.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the night the panel dims for"
+
 # WD5o, the dot marker's black outline (docs/wx-device.md, WD5 addendum 3): the construction is read from
 # src/AircraftManager.cpp and rasterised with LovyanGFX's fillCircle, ported. The bench cannot grade it, since
 # markers are triangles by default. Its sabotages: test/host/sabotage_wx_outline.py, run below.

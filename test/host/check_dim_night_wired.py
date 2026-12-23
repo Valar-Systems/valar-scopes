@@ -23,7 +23,7 @@ CARD = "g.night = nightoverride::Resolve(dimnight::IsNight(g.clockSynced, hasLoc
 
 
 def flat(s):
-    return re.sub(r"\s+", " ", strip_comments(s))
+    return re.sub(r"\s+", " ", strip_comments(s)).replace("( ", "(")   # a call broken after its "(" reads the same
 
 
 def main():
