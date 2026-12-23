@@ -147,6 +147,11 @@ constexpr uint32_t LIMIT_MS = 2000 + TRIES * (TRY_SECONDS * 1000 + 2100) + 10000
 
 enum class Why : uint8_t { None, RejectedTwice, TimeLimit, TriesOver };
 
+/// Will WiFiManager try a join for this form? It calls our pre-save callback on EVERY Save (WiFiManager.cpp:1872), then skips the
+/// join when it has no name (:883). A password alone is a real attempt when a network is saved: it puts that name in (:1818).
+/// `networkSaved` is asked AT THE SAVE, as it does: an earlier failed Save has already put its name there (:1113).
+inline bool WillTry(bool name, bool password, bool networkSaved) { return name || (password && networkSaved); }
+
 struct Verdict {
     Why why;         ///< None: nothing to say yet
     uint8_t reason;  ///< what to store; Classify() turns it into the same words after a restart

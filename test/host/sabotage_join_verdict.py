@@ -31,7 +31,7 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 77
+CHECKS = 80
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
@@ -66,11 +66,16 @@ PLANTS = [
     ("V23 WiFiManager makes six tries", GLUE, "setConnectRetries(joinfail::TRIES)", "setConnectRetries(6)", {"F38"}),
     ("V24 WiFiManager's tries are 20 s long", GLUE, "setConnectTimeout(joinfail::TRY_SECONDS)", "setConnectTimeout(20)", {"F38"}),
     ("V25 the clock is compared unsigned", RULE, "(int32_t)(nowMs - savedMs) >= (int32_t)LIMIT_MS", "nowMs - savedMs >= LIMIT_MS", {"F39"}),
+    ("V38 every Save is an attempt", RULE, "{ return name || (password && networkSaved); }", "{ (void)name; (void)password; (void)networkSaved; return true; }", {"F48", "F50"}),
+    ("V39 a password alone always is one", RULE, "return name || (password && networkSaved);", "(void)networkSaved; return name || password;", {"F48"}),
+    ("V40 a password for the saved network is none", RULE, "return name || (password && networkSaved);", "(void)password; (void)networkSaved; return name;", {"F48"}),
+    ("V41 the callback does not ask", GLUE, "if (tries) savewatch::With(", "savewatch::With(", {"F49"}),
+    ("V42 the callback passes what was saved at boot", GLUE, "wm.getWiFiSSID(true).length() != 0);", "saved);", {"F49"}),
     ("V43 the station being off says nothing", RULE, "if (rejections != 0 && !verdict.given()) verdict = Verdict{ Why::TriesOver, rejection };", "", {"F51", "F53"}),
     ("V44 the station off is enough on its own", RULE, "if (rejections != 0 && !verdict.given()) verdict = Verdict{ Why::TriesOver, rejection };",
      "if (saved && !over && !verdict.given()) verdict = Verdict{ Why::TriesOver, Strongest() };", {"F51", "F52"}),
     ("V46 the watcher says the station is always on", GLUE, "VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)", "VerdictNow(millis(), true, saveSeen)", {"F53"}),
-    ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([]() {\n", {"F29"}),
+    ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([&wm]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([&wm]() {\n", {"F29"}),
     ("V21 every caller has an attempt of its own", WATCH, "    fn(TheAttempt());\n", "    static joinfail::SaveAttempt own;\n    fn(own);\n", {"F33", "F53"}),
     ("V22 the lock is not let go", WATCH, "    portEXIT_CRITICAL(&Mux());\n", "", {"F33"}),
 ]
