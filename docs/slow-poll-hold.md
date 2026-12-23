@@ -59,3 +59,18 @@ S-STUCK in H3 and V7; every other plant as before.
 - **V-B1, before the fix:** from 75 s after a picture, no plane moves until the next one.
 - **V-B2, the fix:** the planes keep moving from one picture to the next, with the STALE line up and the sweep stopped from 75 s.
 - **V-B3, the fix, Blipscope Cloud with its internet cut:** the planes stop when the sweep stops, as before.
+
+### Read on 2026-12-23, one bench 1.28 over a busy airport
+
+Before the fix: main 6a38e584. The fix: 251256e3, whose source files for this change are the same as this branch's.
+
+| Row | Predicted, in numbers | Read | |
+|---|---|---|---|
+| V-B1 | STALE at both ends of 60 s; 0 px of the sky changed | 17:25:01Z to 17:26:06Z: STALE, STALE; 0 px in 0 patches | as predicted, the fault |
+| V-B2 | STALE at both ends of 60 s; at least 24 px changed, in at least 2 separate patches | 17:31:04Z to 17:32:06Z: STALE, STALE; 2,653 px in 1 patch | the fault is gone; **the patch count is not as predicted: 1, not 2** |
+| V-B3 | the planes stop when the sweep stops | - | **not run on a board** |
+
+- **Why one patch:** at that range every plane stood close to the airport in the middle of the glass, so what moved joined into one patch.
+- **What the patch count was for:** to rule out that only one thing moved. The reviewer did that instead, on two pictures of the fix (17:29:54Z
+  and 17:32:07Z): three planes stand in different places. The first picture is from before STALE, so the pictures don't prove
+  the fix by themselves; the pair of copies does.

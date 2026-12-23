@@ -45,3 +45,16 @@ The bench waits for the serial line `[autocard] open`, then posts one harmless s
 - **V3, the fix:** a finger on the next auto card gives the `touched` line, and the card stays past 30 s.
 
 V1 not showing the fault stops the run: the reading above would be wrong.
+
+### Read on 2026-12-23, one bench 1.28
+
+V1 on main 6a38e584; V2 on 251256e3, whose source files for this change are the same as this branch's.
+
+| Row | Read | |
+|---|---|---|
+| V1 | opened 17:18:43Z; a setting saved 17:18:48Z; `touched` 5.3 s after it opened; the card still up at 17:19:34Z | as predicted, the fault |
+| V2 | opened 17:32:43Z; a setting saved 17:32:48Z; no `touched`; `close: dwell` 14.9 s after it opened | the fault is gone; **the time is not as predicted: 14.9 s, not 15 to 16 s** |
+| V3 | - | **not run on a board** |
+
+- **Why 14.9 s:** the bench tool reads the serial port in batches of up to 0.5 s, so each time stamp can be that late. The board's own limit is
+  15,000 ms. This reason was found after the run; the prediction did not allow for it.
