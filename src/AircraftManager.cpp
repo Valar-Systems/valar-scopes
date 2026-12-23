@@ -4,11 +4,13 @@
 #include "DrawHelpers.h"       // DrawRadarSweepBeam: today's beam over the weather sweep (WD6)
 #include "BrightnessCarry.h"
 #include "NightOverride.h"
+#include "DimNight.h"          // is it night, for the panel: never without a saved location
 #include "BrightnessLog.h"
 #include "LocalOffset.h"
 #include "FollowLabel.h"
 #include "DiscGeometry.h"
 #include "BadgePlace.h"        // a radar badge near the edge goes to its aircraft's inner side (REG-BADGE-128)
+#include "PsramAllocator.h"    // the radar's per-frame lists live in PSRAM
 #include "NewFlags.h"          // the gold NEW: only the three nearest that qualify
 #include "ChromeBox.h"         // the clock's and the page dots' rects: drawn from here, kept out of by the badges
 #include "DisplayUnits.h"
@@ -4833,12 +4835,15 @@ struct RadarContact {
     bool hasLabel;
     int lbx, lby, lbw, lbh;   // AircraftLabelBox's
 };
-static std::vector<RadarContact> gRadarContacts;
-static std::vector<badgeplace::Contact> gBadgeContacts;
-static std::vector<badgeplace::Avoided> gBadgeAt;
-static std::vector<int> gBadgeOrder;                  // ResolveAll's scratch
-static std::vector<badgeplace::Box> gBadgeObstacles;  // ResolveAll's scratch
-static std::vector<badgeplace::Box> gBadgeLabels;     // ResolveAll's scratch
+// IN PSRAM, NEVER IN FAST MEMORY: held for good, and as plain vectors six of the eight were under ALWAYSINTERNAL's
+// 4,096 B, about 12.8 KB of fast memory (PsramAllocator.h).
+template <typename T> using RadarList = std::vector<T, PsramAllocator<T>>;
+static RadarList<RadarContact> gRadarContacts;
+static RadarList<badgeplace::Contact> gBadgeContacts;
+static RadarList<badgeplace::Avoided> gBadgeAt;
+static RadarList<int> gBadgeOrder;                  // ResolveAll's scratch
+static RadarList<badgeplace::Box> gBadgeObstacles;  // ResolveAll's scratch
+static RadarList<badgeplace::Box> gBadgeLabels;     // ResolveAll's scratch
 
 // THE HOLD (REG_BADGES I5): for each contact the radar placed last frame, its hex and whether its badges were AWAY
 // from PlaceAll's answer -- the one bit the two-answer hold reads. Rebuilt from every radar frame's contacts, so a
@@ -4848,7 +4853,7 @@ struct BadgeHold {
     char hex[16];
     bool away;
 };
-static std::vector<BadgeHold> gBadgeHold, gBadgeHoldNext;
+static RadarList<BadgeHold> gBadgeHold, gBadgeHoldNext;
 
 static bool BadgeWasHome(const String& hex)
 {
@@ -6178,7 +6183,8 @@ void AircraftManager::UpdateBrightness()
     // below is untouched production logic, so a board with auto-dim off still
     // does not dim and the bench run is invalid for the same reason a real
     // night would be. See include/NightOverride.h.
-    const bool night = nightoverride::Resolve(synced && isNightNow(lat, lon, utc));
+    const bool night = nightoverride::Resolve(
+        dimnight::IsNight(synced, hasLocation, [&] { return isNightNow(lat, lon, utc); }));
     nightNow = night; // cached for NightClockActive (same 20 s cadence)
     if (autoDim && night) {
         target = configuredBrightness / 5; // ~20% of day level at night
@@ -12022,7 +12028,8 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
     g.enabled = autoCardEnabled;
     g.clockSynced = utc > 1600000000;   // the same "NTP has set the clock" test the dimming uses
     // The dimming's own night: solar night at the radar centre, the bench override applied the same way.
-    g.night = nightoverride::Resolve(g.clockSynced && isNightNow(lat, lon, utc));
+    g.night = nightoverride::Resolve(
+        dimnight::IsNight(g.clockSynced, hasLocation, [&] { return isNightNow(lat, lon, utc); }));
     g.cardOpen = inDetail;
     g.menuOpen = resetMenu != ResetMenu::Closed;
     g.followOnScreen = screen == Screen::Follow;

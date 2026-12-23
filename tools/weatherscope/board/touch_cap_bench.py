@@ -32,7 +32,14 @@ one theme's uiWarn in RGB565 and the box's inside corner (33, 43) is that same t
 theme itself, from the pixels, and needs no serial line or time. The frame is RGB565BE, 240 x 240.
 
 Writes trace.txt (host-timestamped lines) and the frames to <out dir>. Prints no address and no network name.
-Exit 0 every row AS PREDICTED, 1 a row OFF-PREDICTION, 2 the rig (the instrument could not run).
+
+RETIRED (2026-12-17, REG-REPO-TOOLS-GUARD): W-CR is closed (#571, #594), and this runner reached a shared bench board
+with no reservation or serial check: read_mac ran the platform esptool on a port by number, and Trace opened a port by
+number. Every board phase now refuses before anything is created or opened. strip_theme, the graders and --selftest
+stay. Putting a run back is a registered PR through scripts/app-only-write.py's guarded esptool() or
+scripts/bench-flash.ps1, with the reservation and the serial checked.
+Exit 0 every row AS PREDICTED, 1 a row OFF-PREDICTION, 2 the rig (the instrument could not run), 6 refused: the board
+run is retired, nothing opened.
 """
 import os, re, subprocess, sys, threading, time, urllib.request
 
@@ -40,7 +47,6 @@ N = 240
 BOX = (32, 42, 174, 36)   # x, y, w, h (A12.119; test_touch_wedge_cap CR20)
 # WxTheme.h's roles, RGB888: uiWarn and bg of each theme.
 THEMES = {"dark": ((255, 176, 40), (0, 0, 0)), "light": ((143, 94, 0), (234, 231, 223))}
-ESPTOOL = os.path.expanduser("~/.platformio/packages/tool-esptoolpy/esptool.py")
 
 
 def c565(rgb):
@@ -73,6 +79,8 @@ def strip_theme(frame):
 
 class Trace:
     def __init__(self, port, out, name):
+        print("REFUSED: touch_cap_bench.Trace is retired (a serial open by port number, unguarded); nothing opened")
+        raise SystemExit(6)
         self.lines, self.lock, self.stop = [], threading.Lock(), False
         self.f = open(os.path.join(out, f"trace-{name}.txt"), "w", encoding="utf-8", newline="\n")
         import serial   # here, so --selftest runs where pyserial is absent
@@ -277,10 +285,8 @@ def chain(port, ip, out):
 
 
 def read_mac(port, out, name):
-    py = sys.executable
-    r = subprocess.run([py, ESPTOOL, "--port", port, "read_mac"], capture_output=True, text=True)
-    open(os.path.join(out, f"read-mac-{name}.log"), "w").write(r.stdout + r.stderr)
-    return r.returncode
+    print("REFUSED: touch_cap_bench.read_mac is retired (it ran the platform esptool unguarded); nothing run")
+    raise SystemExit(6)
 
 
 def clear(port, ip, out):
@@ -387,6 +393,69 @@ def selftest():
     bad = ["", "weatherscope-6e64.local", "256.1.1.1", "1.2.3", "1.2.3.4.5"]
     check("ST6", not any(valid_address(a) for a in bad) and valid_address("192.0.2.1"),
           "a name, a part over 255, three or five parts are refused; CONTROL: 192.0.2.1 is accepted")
+
+    # ST7-ST9 (REG-REPO-TOOLS-GUARD): the board run is retired. Nothing here opens a port or runs esptool: the port is
+    # COM_NONE and the address TEST-NET-1, and ST8/ST9 put recorders that raise in place of subprocess.run and serial.
+    with tempfile.TemporaryDirectory() as td:
+        bad7 = []
+        for ph in ("chain", "clear", "bootread"):
+            d = os.path.join(td, ph)
+            r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), ph, "COM_NONE", "192.0.2.1", d],
+                               capture_output=True, text=True)
+            if r.returncode != 6 or "board phases are retired" not in r.stdout or os.path.exists(d):
+                bad7.append(f"{ph} exit {r.returncode}, out dir {'made' if os.path.exists(d) else 'absent'}")
+    check("ST7", not bad7, "chain, clear and bootread each refuse (exit 6) before the out dir is made"
+          + (f" -- {'; '.join(bad7)}" if bad7 else ""))
+
+    calls, real_run = [], subprocess.run
+
+    def run_recorder(*a, **k):
+        calls.append(a)
+        raise RuntimeError("ST8: subprocess.run reached")
+
+    with tempfile.TemporaryDirectory() as td:
+        buf, code = io.StringIO(), None
+        subprocess.run = run_recorder
+        try:
+            with contextlib.redirect_stdout(buf):
+                read_mac("COM_NONE", td, "st8")
+        except SystemExit as e:
+            code = e.code
+        except Exception as e:
+            code = type(e).__name__
+        finally:
+            subprocess.run = real_run
+        empty = os.listdir(td) == []
+    check("ST8", code == 6 and "read_mac is retired" in buf.getvalue() and not calls and empty,
+          f"read_mac refuses (exit {code}): subprocess calls {len(calls)}, files written {not empty}")
+
+    import types
+    opened, fake = [], types.ModuleType("serial")
+
+    def serial_recorder(*a, **k):
+        opened.append(a)
+        raise RuntimeError("ST9: serial.Serial reached")
+
+    fake.Serial = serial_recorder
+    had, prior = "serial" in sys.modules, sys.modules.get("serial")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        buf, code = io.StringIO(), None
+        sys.modules["serial"] = fake
+        try:
+            with contextlib.redirect_stdout(buf):
+                Trace("COM_NONE", td, "st9")
+        except SystemExit as e:
+            code = e.code
+        except Exception as e:
+            code = type(e).__name__
+        finally:
+            if had:
+                sys.modules["serial"] = prior
+            else:
+                sys.modules.pop("serial", None)
+        empty = os.listdir(td) == []
+    check("ST9", code == 6 and "Trace is retired" in buf.getvalue() and not opened and empty,
+          f"Trace refuses (exit {code}): serial opens {len(opened)}, files written {not empty}")
     failures = results.count(False)
     print(f"{len(results)} checks, {failures} failures")
     return 1 if failures else 0
@@ -403,6 +472,8 @@ if __name__ == "__main__":
     if phase != "bootread" and not valid_address(ip):
         print("REFUSED: the board address is not an IPv4 address (resolve the name first): the RIG")
         sys.exit(2)
+    print("REFUSED: touch_cap_bench's board phases are retired (no reservation or serial check); nothing opened")
+    sys.exit(6)
     os.makedirs(out, exist_ok=True)
     rc = {"chain": chain, "clear": clear, "bootread": bootread}[phase](port, ip, out)
     if RIGS and rc == 0:
