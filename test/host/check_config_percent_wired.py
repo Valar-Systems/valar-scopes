@@ -6,6 +6,7 @@ rule over the page's text; this proves the page's file uses it.
   E2  Every free-text box the test fills is served, on the radar page, from a value read through HtmlEscape.
   E3  platformio.ini pins the ESPAsyncWebServer version the test's routine was transcribed from.
   E4  Missileer's screens box is read through HtmlEscape too.
+  E5  The Highlight list's "Also color" box (HL_CUSTOM), put together where the page asks for it, is served through HtmlEscape.
 
 CONTROL: the test names at least 10 boxes and each is served somewhere, so reading nothing cannot pass.
 
@@ -51,14 +52,20 @@ def main():
     e3 = re.search(r"^\s*" + re.escape(LIBRARY) + r"\s*$", ini, re.M) is not None
     screens = re.findall(r"\bString eamScreens = (\w+)", src)
     e4 = screens == ["HtmlEscape"]
+    own = re.findall(r'if \(var == "HL_CUSTOM"\) \{(.*?)\n {16}\}', src, re.S)
+    if len(own) != 1:
+        print(f"RIG: CONTROL blind: HL_CUSTOM is served in {len(own)} places")
+        return 2
+    e5 = re.findall(r"\breturn\s+([^;]+);", own[0]) == ["HtmlEscape(custom)"]
     for name, ok in (("E1 the page's file uses the one HtmlEscape, from its header", e1),
                      ("E2 every free-text box is read through it", not raw),
                      ("E3 the library is the version the test's routine came from", e3),
-                     ("E4 Missileer's screens box is read through it too", e4)):
+                     ("E4 Missileer's screens box is read through it too", e4),
+                     ("E5 the Also color box is served through it", e5)):
         print(f"{name}: {ok}")
     if raw:
         print("   not escaped: " + ", ".join(raw))
-    return 0 if (e1 and not raw and e3 and e4) else 1
+    return 0 if (e1 and not raw and e3 and e4 and e5) else 1
 
 
 if __name__ == "__main__":
