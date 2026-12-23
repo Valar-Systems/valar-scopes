@@ -9,8 +9,8 @@
 
 namespace mqttwait {
 
-/// Seconds PubSubClient waits for each part of a reply. A half-sent reply starts a second wait, so TWICE this stays under the
-/// watchdog's time (check_mqtt_wait_wired.py reads both). The second line of defence: the pause below is the first.
+/// Seconds PubSubClient waits for each byte of a reply. TWICE this stays under the watchdog's time (check_mqtt_wait_wired.py
+/// reads both). A reply sent byte by byte can take longer, and only the pause below covers that: it is the first defence.
 constexpr uint16_t REPLY_WAIT_S = 4;
 
 constexpr uint32_t GAP_FIRST_MS = 5000;    // after the first failed try, and at least this long after a connection was made
