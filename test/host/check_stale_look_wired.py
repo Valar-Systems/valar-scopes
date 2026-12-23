@@ -20,9 +20,10 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
   W8  the hold reaches the position: TrackedAircraft declares one static stalelook::Hold skyHold, and PredictPosition
       takes its elapsed time from stalelook::ProjectMs(skyHold, millis(), lastSeen), with no millis() - lastSeen of
       its own.
-  W9  the hold is stepped once a frame, by the sweep's own test: AircraftManager.cpp calls stalelook::StepHold exactly
-      once, inside Update, as StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now), before Update's
-      AdvanceSweep() and before its ConsumeFetchResult().
+  W9  the hold is stepped once a frame, by rule 3's one test: AircraftManager.cpp calls stalelook::StepHold exactly
+      once, inside Update, as StepHold(TrackedAircraft::skyHold, HoldsSky(), now), before Update's AdvanceSweep() and
+      before its ConsumeFetchResult(). HoldsSky() is AircraftManager.h's one line, stalelook::HoldsSky of the sweep's
+      own test, the picture's age, the CURRENT poll interval and STALE_AGING_MS (docs/slow-poll-hold.md).
   W10 the wording is rule 4's (StaleLook.h, "STALE box: d"): StaleBanner takes it from stalelook::Wording(rung, ageS,
       buf), and formats nothing itself but NEEDS VERIFY (one snprintf).
   W11 the box holds its place: BannerBox is fed the canvas width of stalelook::Widest(family, buf), and
@@ -46,7 +47,7 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
       for another place than the merged one finds none (pictureage::MarkFor, once, before the ask), so the first
       snapshot after a settings save is always merged.
   W16 the freeze's end removes the absent (rule 6b): the prune's one test is stalelook::DropAbsent(endsHold, now -
-      it->second.lastSeen, graceMs), with endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed(), read after this
+      it->second.lastSeen, graceMs), with endsHold = TrackedAircraft::skyHold.on && !HoldsSky(), read after this
       merge's age is set.
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
@@ -220,12 +221,14 @@ def main():
           and re.search(r"millis\(\)\s*-\s*lastSeen", pp) is None)
 
     upd = body(am, "Update")
-    step = "stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);"
+    step = "stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);"
+    holds = ("bool HoldsSky() const { return stalelook::HoldsSky(SweepSuppressed(), DataAgeMs(), "
+             "CurrentPollIntervalMs(), STALE_AGING_MS); }")
     w9 = False
     if upd is not None:
         s_at, a_at, c_at = upd.find(step), upd.find("AdvanceSweep();"), upd.find("ConsumeFetchResult();")
         w9 = (am.count("stalelook::StepHold(") == 1 and upd.count(step) == 1
-              and 0 <= s_at < a_at and s_at < c_at)
+              and re.sub(r"\s+", " ", amh).count(holds) == 1 and 0 <= s_at < a_at and s_at < c_at)
 
     before = "const stalelook::Hold holdBefore = TrackedAircraft::skyHold;"
     jump = "if (stalelook::JumpOnRelease(holdBefore, TrackedAircraft::skyHold, t.lastSeen)) t.blendAlpha = 1.0f;"
@@ -276,7 +279,7 @@ def main():
            and cfr.count(place) == 1 and cfr.find(place) < cfr.find(ask)
            and init.count("mergedEpoch = 0;") == 1)
 
-    ends = "const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();"
+    ends = "const bool endsHold = TrackedAircraft::skyHold.on && !HoldsSky();"
     drop = "if (!present && stalelook::DropAbsent(endsHold, now - it->second.lastSeen, graceMs))"
     w16 = (cfr.count(ends) == 1 and cfr.count(drop) == 1 and am.count("stalelook::DropAbsent(") == 1
            and 0 <= cfr.find("lastGoodDataMs = now;") < cfr.find(ends) < cfr.find(drop)
@@ -290,7 +293,7 @@ def main():
             ("W6 the banner measures at text size 2", w6),
             ("W7 the banner sits below the touch strip", w7),
             ("W8 the hold reaches every drawn position", w8),
-            ("W9 the hold is stepped once a frame by the sweep's own test", w9),
+            ("W9 the hold is stepped once a frame by rule 3's own test", w9),
             ("W10 the wording is rule 4's", w10),
             ("W11 the box holds its place: the family's width, the line centred", w11),
             ("W12 the ladder's thresholds are the ones N1 enumerates", w12),

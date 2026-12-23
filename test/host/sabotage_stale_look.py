@@ -46,7 +46,12 @@ BELOW = "            belowY = strip.y + strip.h + STALE_STRIP_GAP;\n"
 PROJECT = "    if (!h.on) return nowMs - fixMs;\n"
 LATCH = "    if (!h.on) { h.on = true; h.atMs = nowMs; }\n"
 RELEASE = "    if (!sweepHidden) { h.on = false; return; }\n"
-STEP = "    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);\n"
+STEP = "    stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);\n"
+# rule 3 on a slow source (docs/slow-poll-hold.md)
+HIDDEN_ONLY = "    if (!sweepHidden) return false;\n    if (pollMs <= agingMs) return true;\n"
+FAST = "    if (pollMs <= agingMs) return true;\n"
+LATE = "    return ageMs >= pollMs + pollMs / 2;\n"
+ASKS = "DataAgeMs(), CurrentPollIntervalMs(), STALE_AGING_MS); }"
 CLOCK = "        float localElapsed = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;\n"
 NODATA_WIDEST = '        case Family::NoData: return "NO DATA - 00m";\n'
 STALE_WIDEST = '        case Family::Stale:  return "STALE DATA";\n'
@@ -79,7 +84,7 @@ RUNS_ON = "        if (nothingNew) dataLagAtMergeMs = ageMs;\n        else      
 SKIPS = "        if (nothingNew) {\n            delete res;\n            return;\n        }\n"
 FORGETS = "    mergedEpoch = 0;\n"
 OTHER_PLACE = "    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);\n"
-ENDS = "        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();\n"
+ENDS = "        const bool endsHold = TrackedAircraft::skyHold.on && !HoldsSky();\n"
 
 # (label, file, [(old, new)], the instrument that must turn red, its cases that must go red: G ids for the C++ test,
 # W ids for the wiring check)
@@ -182,11 +187,23 @@ PLANTS = [
     ("S-OLDPLACE an answer from the old place keeps the mark", SOURCE, [(OTHER_PLACE, "")], "wired", {"W15"}),
     ("S-NOEND the prune never sees the hold end", SOURCE, [(ENDS, "        const bool endsHold = false;\n")], "wired",
      {"W16"}),
+    # RULE 3 ON A SLOW SOURCE (docs/slow-poll-hold.md; V rows, W9, W13, W16).
+    ("S-SWEEPONLY the hold follows the sweep on every source", HEADER, [(LATE, "    (void)ageMs; return true;\n")], "test",
+     {"V3", "V4", "V6", "V7"}),
+    ("S-ONEPOLL late means one poll", HEADER, [(LATE, "    return ageMs >= pollMs;\n")], "test", {"V4", "V6", "V7"}),
+    ("S-ALLWAIT the fast sources wait too", HEADER, [(FAST, "    (void)agingMs;\n")], "test", {"V2"}),
+    ("S-NOSWEEP the hold ignores the sweep", HEADER, [(HIDDEN_ONLY, "    (void)sweepHidden;\n" + FAST)], "test", {"V1"}),
+    ("S-STEPSWEEP Update steps the hold by the sweep", SOURCE, [(STEP, STEP.replace("HoldsSky()", "SweepSuppressed()"))],
+     "wired", {"W9", "W13"}),
+    ("S-ENDSWEEP the prune ends the hold by the sweep", SOURCE,
+     [(ENDS, ENDS.replace("HoldsSky()", "SweepSuppressed()"))], "wired", {"W16"}),
+    ("S-SEEDPOLL the rule is given the seed interval", MANAGER,
+     [(ASKS, ASKS.replace("CurrentPollIntervalMs()", "fetchInterval"))], "wired", {"W9"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 48
+TEST_COUNT = 55
 WIRED_READS = (SOURCE, MANAGER, TRACKED, HEADER)
 
 
@@ -205,7 +222,7 @@ def deps(rel, seen=None):
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNPQR]\d+[a-z]?)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNPQRV]\d+[a-z]?)\s", output, re.M)}
 
 
 def wired_red(output):
