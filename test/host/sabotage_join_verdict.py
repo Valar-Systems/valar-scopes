@@ -31,7 +31,7 @@ GLUE = os.path.join("include", "WiFiManagerHelpers.h")
 APP = os.path.join("src", "main.cpp")
 TESTDIR = os.path.join("test", "host")
 TEST = "test_join_failure"
-CHECKS = 88
+CHECKS = 89
 
 DROPPED = "        if (wasLetIn && reason != R_HANDSHAKE_TIMEOUT) rejections = 0;"
 MISSED = "        if (missing && !sawRouter) return R_NO_AP_FOUND;\n"
@@ -92,6 +92,7 @@ PLANTS = [
     ("V43 the station being off says nothing", RULE, "if (rejections != 0 && !verdict.given()) verdict = Verdict{ Why::TriesOver, rejection };", "", {"F51", "F53"}),
     ("V44 the station off is enough on its own", RULE, "if (rejections != 0 && !verdict.given()) verdict = Verdict{ Why::TriesOver, rejection };",
      "if (saved && !over && !verdict.given()) verdict = Verdict{ Why::TriesOver, Strongest() };", {"F51", "F52"}),
+    ("V47 main.cpp asks without the station", APP, "savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)", "savewatch::VerdictNow(millis(), saveSeen)", {"F54"}),
     ("V46 the watcher says the station is always on", GLUE, "VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)", "VerdictNow(millis(), true, saveSeen)", {"F53"}),
     ("V20 the asynchronous scan is on", GLUE, "        wm.setPreSaveConfigCallback([&wm]() {\n", "        wm._asyncScan = true;\n        wm.setPreSaveConfigCallback([&wm]() {\n", {"F29"}),
     ("V21 every caller has an attempt of its own", WATCH, "    fn(TheAttempt());\n", "    static joinfail::SaveAttempt own;\n    fn(own);\n", {"F33", "F53"}),

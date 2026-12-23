@@ -818,7 +818,7 @@ void setup()
       // asked.
       if (WiFiManagerHelpers::PortalProvisioned()) {
         bool saveSeen = false;
-        const joinfail::Verdict v = savewatch::VerdictNow(millis(), saveSeen);
+        const joinfail::Verdict v = savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen);
         const uint8_t why = v.given() ? v.reason : joinfail::R_NOT_SAID;
         const joinfail::Advice a = joinfail::AdviceFor(joinfail::Classify(why));
         Serial.printf("[WiFi] portal provisioning FAILED: reason=%u -> \"%s\"\n",

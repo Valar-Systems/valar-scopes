@@ -308,6 +308,8 @@ int main(int argc, char** argv)
     wired("F53", !early && late && count(wmh, "savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)") == 1 &&
                      count(wmh, "\"the time limit\", \"the tries are over\" };") == 1,
           "the watcher asks whether the station is on every time, and says which of the three it was");
+    wired("F54", count(app, "savewatch::VerdictNow(millis(), (WiFi.getMode() & WIFI_MODE_STA) != 0, saveSeen)") == 1 && count(wmh + app, "VerdictNow(") == 2,
+          "main.cpp's own question after the portal carries the station too, and nobody else asks");
     wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
           "WiFiManager's asynchronous scans stay off: 'the station is on, so nothing old is waiting' rests on it");
 
