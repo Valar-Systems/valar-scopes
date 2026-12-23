@@ -14,12 +14,14 @@ REFUSED, in tracked text and tracked file names:
   name          a product name, then 6 hex. The product names are read from include/DeviceIdentity.h, so a new edition
                 is covered the day it is added. a1b2c3 and 00e000 are the examples, allowed by value
   code          in a PDF only: six hex standing alone, with a digit among them. That is the end of a device's name without
-                the name. Elsewhere six hex is mostly aircraft ids and colours, so it is refused only there
-  pdf-unread    a PDF some of whose text cannot be read (scripts/pdf_text.py says when)
+                the name. A six-digit number counts too. Elsewhere six hex is mostly aircraft ids and colours, so it is
+                refused only there
+  pdf-unread    a PDF that scripts/pdf_text.py does not understand in full. A person opens it, and then its exact bytes
+                are let through by a `pdf-unread` line in scripts/binary-allow.txt
   store         a 12-hex or longer token in the OUI table or the allowlist: neither may hold a MAC or a plain hash of one
 
 A PDF's text is read by scripts/pdf_text.py, more of it than a viewer shows; its "line" is a line of that text. Words inside
-a picture are not seen, in a PDF or anywhere else.
+a picture, or drawn as shapes, are not seen, in a PDF or anywhere else.
 
 ALLOWED by rule, because none can be a factory MAC: other locally administered values, multicast, broadcast, all-zero.
 
@@ -27,11 +29,13 @@ NEEDS NO REGISTRY, so CI can run it: every rule is a shape, and the board list i
 PRINTS NO VALUE: a finding is a path, a line and a class. Paths are masked.
 
     python scripts/check_macs.py              the tree
-    python scripts/check_macs.py --selftest   rows G1-G22, on planted values built at run time
+    python scripts/check_macs.py --selftest   rows G1-G24, on planted values built at run time
     python scripts/check_macs.py --sabotage   each plant, in a copy of this file, must turn exactly its rows red
 
 Exit 0 clean; 1 refused; 2 BLIND: the OUI table or the product list is too short, or the scan saw nothing it can trust.
 """
+import collections
+import hashlib
 import os
 import re
 import shutil
@@ -43,6 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OUIS = os.path.join(HERE, "espressif-ouis.txt")
 ALLOW = os.path.join(HERE, "mac-allow.txt")
+OPENED = os.path.join(HERE, "binary-allow.txt")      # check_binary_strings.py's list; only its pdf-unread lines count here
 IDENTITY = os.path.join("include", "DeviceIdentity.h")
 
 sys.path.insert(0, HERE)
@@ -136,10 +141,23 @@ def line_findings(line, ouis, names):
     return seen, out
 
 
-def pdf_findings(line, ouis, names):
-    """line_findings(), and any code left standing alone once the names are taken out."""
-    seen, out = line_findings(line, ouis, names)
-    return seen, out + ["code" for m in CODE.finditer(names.sub(" ", line)) if m.group(1).lower() not in EXAMPLES]
+def pdf_findings(ways, ouis, names):
+    """line_findings() on one drawn line, and any code left standing alone once the names are taken out. The line comes in
+    more than one way (pdf_text.py); each finding counts once."""
+    most = collections.Counter()
+    for line in ways:
+        most |= collections.Counter(line_findings(line, ouis, names)[1] + [
+            "code" for m in CODE.finditer(names.sub(" ", line)) if m.group(1).lower() not in EXAMPLES])
+    return sorted(most.elements())
+
+
+def read_opened(path):
+    """{(path, SHA-256)} of the PDFs a person opened because the reader could not, or None if the list cannot be read."""
+    try:
+        rows = [x.split("\t") for x in open(path, encoding="utf-8").read().splitlines()]
+    except OSError:
+        return None
+    return {(r[1], r[2]) for r in rows if r[0] == "pdf-unread" and len(r) == 4 and r[3].strip()}
 
 
 def store_findings(rel, text):
@@ -147,9 +165,9 @@ def store_findings(rel, text):
     return [(rel, n, "store") for n, line in enumerate(text.split("\n"), 1) if LONG_HEX.search(line)]
 
 
-def judge(root, files, ouis, names, allow):
+def judge(root, files, ouis, names, allow, opened):
     """Everything the verdict needs. Findings are (path, line, class); no value leaves this function."""
-    findings, unreadable, scanned, binary, pdfs, seen = [], [], 0, 0, 0, 0
+    findings, unreadable, scanned, binary, pdfs, seen, pictures, why = [], [], 0, 0, 0, 0, 0, {}
     for rel in files:
         rel = rel.replace(os.sep, "/")
         findings += [(rel, 0, c) for c in line_findings(rel, ouis, names)[1]]   # the file's NAME too
@@ -159,14 +177,16 @@ def judge(root, files, ouis, names, allow):
             unreadable.append(rel)
             continue
         if pdf_text.is_pdf(rel, raw):
-            pdfs += 1
             try:
-                read = pdf_text.lines(raw)
-            except pdf_text.Unread:
-                findings.append((rel, 0, "pdf-unread"))
+                read, inside = pdf_text.read(raw)
+            except pdf_text.Unread as e:
+                why[rel] = str(e)
+                if (rel, hashlib.sha256(raw).hexdigest()) not in opened:
+                    findings.append((rel, 0, "pdf-unread"))
                 continue
-            for n, line in enumerate(read, 1):
-                findings += [(rel, n, c) for c in pdf_findings(line, ouis, names)[1]]
+            pdfs, pictures = pdfs + 1, pictures + inside
+            for n, ways in enumerate(read, 1):
+                findings += [(rel, n, c) for c in pdf_findings(ways, ouis, names)]
             continue
         if cw.excused(rel, raw):
             binary += 1
@@ -185,29 +205,32 @@ def judge(root, files, ouis, names, allow):
     stale = sorted(e for e in entries if not any((f[0], f[1]) == e for f in findings))
     kept = [f for f in findings if (f[0], f[1]) not in entries]
     return {"findings": kept, "stale": stale, "unreadable": unreadable, "scanned": scanned, "binary": binary, "pdfs": pdfs,
-            "seen": seen, "allowed": len(findings) - len(kept)}
+            "pictures": pictures, "why": why, "seen": seen, "allowed": len(findings) - len(kept)}
 
 
 def masked(rel):
     return HEX_RUN.sub("<hex>", rel)
 
 
-def run(root, oui_path, allow_path, quiet=False):
+def run(root, oui_path, allow_path, quiet=False, opened_path=OPENED):
     """(exit code, findings, stale)."""
     say = (lambda *_: None) if quiet else print
-    ouis, allow, products = read_ouis(oui_path), read_allow(allow_path), read_products(root)
+    ouis, allow, products, opened = read_ouis(oui_path), read_allow(allow_path), read_products(root), read_opened(opened_path)
     files = cw.tracked(root)
-    if files is None or ouis is None or allow is None:
-        say("RIG: git ls-files failed, or the OUI table or the allowlist cannot be read or is malformed")
+    if files is None or ouis is None or allow is None or opened is None:
+        say("RIG: git ls-files failed, or the OUI table or an allowlist cannot be read or is malformed")
         return 2, [], []
     if len(ouis) < MIN_OUIS or len(products) < MIN_PRODUCTS:
         say("BLIND: %d OUIs (need %d), %d product names (need %d)" % (len(ouis), MIN_OUIS, len(products), MIN_PRODUCTS))
         return 2, [], []
-    v = judge(root, files, ouis, name_pattern(products), allow)
+    v = judge(root, files, ouis, name_pattern(products), allow, opened)
     store = []
     for rel, path in (("scripts/espressif-ouis.txt", oui_path), ("scripts/mac-allow.txt", allow_path)):
         store += store_findings(rel, open(path, encoding="utf-8").read())
     v["findings"] += store
+    for rel in sorted(v["why"]):
+        say("%s: can't read this PDF in full (%s). A person must open it; then its hash may go in scripts/binary-allow.txt as pdf-unread"
+            % (masked(rel), v["why"][rel]))
     for rel, n, cls in v["findings"]:
         say("FAIL %s:%d: %s. Replace it with the board's label; see the head of scripts/check_macs.py" % (masked(rel), n, cls))
     for rel, n in v["stale"]:
@@ -216,6 +239,8 @@ def run(root, oui_path, allow_path, quiet=False):
         say("FAIL %s: cannot be read as text, and not a known binary type" % masked(rel))
     blind = v["scanned"] == 0 or v["seen"] == 0
     code = 2 if blind else (1 if v["findings"] or v["stale"] or v["unreadable"] else 0)
+    say("mac check: %d PDF(s) read, %d not; words inside their %d picture(s), or drawn as shapes, are NOT read"
+        % (v["pdfs"], len(v["why"]), v["pictures"]))
     say("mac check: %d tracked, %d scanned, %d PDF(s) read, %d binary; %d OUIs, %d products; %d documentation-range MAC(s) seen; "
         "%d allowed by entry; findings %d, stale %d, unreadable %d; %s"
         % (len(files), v["scanned"], v["pdfs"], v["binary"], len(ouis), len(products), v["seen"], v["allowed"], len(v["findings"]),
@@ -225,7 +250,7 @@ def run(root, oui_path, allow_path, quiet=False):
 
 # ------------------------------------------------------------------------------------------------ selftest
 
-ROW = re.compile(r"^\s*(ok|FAIL)\s+(G\d+)\b")
+ROW = re.compile(r"^\s*(ok|FAIL)\s+(G\d+[a-z]?)\b")
 IDENTITY_TEXT = "".join('#    define DEVICE_PRODUCT_NAME "%s"\n' % n for n in (
     "Missileer", "Orbitscope", "Quakescope", "Quillscope", "Reelscope", "Speedscope", "Claudescope", "Weatherscope",
     "Blipscope"))
@@ -373,13 +398,38 @@ def selftest():
     six = v["suffix"].upper()
     held = ["Board Blipscope-" + six, "and " + six + " on its own", "with " + ":".join(v["uni"]) + " too"]
     expect("G19", "a PDF as a browser prints one: a name, a code alone, a MAC", {"docs/x.pdf": pdf_text.made_up(held)}, 1, ["code", "colon", "name"])
-    older = b"8 0 obj\n<</Title (Blipscope-" + six.encode() + b")>>\nendobj\n"
+    older = {9: b"<</Title (Blipscope-" + six.encode() + b")>>"}
     expect("G20", "a PDF of plain letters, its fonts in an object stream, and a name in its title", {"docs/x.pdf": pdf_text.made_up(held[:1], "letters", older)}, 1,
            ["name", "name"])
     expect("G21", "CONTROL: a PDF with a colour, a decimal, a word, a label and the examples",
            {"docs/x.pdf": pdf_text.made_up(["#" + six + " 0." + "1" * 6 + " facade 6E:64", "Blipscope-" + EXAMPLES[0].upper() + " " + EXAMPLES[1]])}, 0, [])
     expect("G22", "PDFs that cannot be read: encrypted, no map to letters, no text",
            {"docs/%s.pdf" % k: pdf_text.made_up(held, k) for k in ("encrypted", "unmapped", "empty")}, 1, ["pdf-unread"] * 3)
+
+    # G23: the reader itself. Every odd way of keeping a name or a code is found or refused, never silent.
+    for k, (what, raw) in pdf_text.odd("Blipscope-" + six, six).items():
+        with tempfile.TemporaryDirectory() as td:
+            root = tree(td, dict(base, **{"docs/x.pdf": raw}))
+            a = os.path.join(td, "a.txt")
+            open(a, "w").close()
+            c, f, _ = run(root, OUIS, a, quiet=True)
+        ok = c == 1 and len(f) >= 1
+        print("  %s G23%s %s: exit %d, classes %s" % ("ok  " if ok else "FAIL", k, what, c, sorted({x[2] for x in f}) or "-"))
+        good, fails = good + (1 if ok else 0), fails + (0 if ok else 1)
+
+    # G24: a PDF the reader refuses passes by its own hash, under its own path, and by nothing else.
+    with tempfile.TemporaryDirectory() as td:
+        raw = pdf_text.made_up(["nothing to see"], "unmapped")
+        root = tree(td, dict(base, **{"docs/x.pdf": raw}))
+        a, o, got = os.path.join(td, "a.txt"), os.path.join(td, "o.txt"), []
+        open(a, "w").close()
+        sha = hashlib.sha256(raw).hexdigest()
+        for kind, rel, h in (("pdf-unread", "docs/x.pdf", sha), ("pdf", "docs/x.pdf", sha), ("pdf-unread", "docs/y.pdf", sha), ("pdf-unread", "docs/x.pdf", "0" * 64)):
+            open(o, "w", encoding="utf-8", newline="\n").write("\t".join((kind, rel, h, "opened, made up")) + "\n")
+            got.append(run(root, OUIS, a, quiet=True, opened_path=o)[0])
+    ok = got == [0, 1, 1, 1]
+    print("  %s G24 an opened PDF's hash, then as another kind, another path, another hash: exits %s (want 0, 1, 1, 1)" % ("ok  " if ok else "FAIL", got))
+    good, fails = good + (1 if ok else 0), fails + (0 if ok else 1)
 
     print("%d checks, %d failures" % (good + fails, fails))
     print("SELFTEST " + ("PASSED" if fails == 0 else "FAILED"))
@@ -388,6 +438,8 @@ def selftest():
 
 # ------------------------------------------------------------------------------------------------ sabotage
 
+G23 = lambda letters: {"G23" + x for x in letters}
+ODD_NAMES, ODD_CODES, ODD_REFUSED = G23("akr"), G23("gh"), G23("bcdefijlmnopq")     # how each odd PDF is caught
 SABOTAGES = {
     # G19's and G20's PDFs hold a name and a MAC, so they lean on those rules too.
     "S-G1": ('return "colon" if sep == ":" else "dash"', 'return None if sep == ":" else "dash"', {"G1", "G19"}),
@@ -397,21 +449,40 @@ SABOTAGES = {
     # G11's and G14's plants are serial-form, so they lean on this rule too (Q108).
     "S-G5": ("if m.group(1)[:6].upper() in ouis:", "if False:", {"G8", "G11", "G14"}),
     "S-G6": ('return [(rel, n, "store") for n, line in enumerate(text.split("\\n"), 1) if LONG_HEX.search(line)]', "return []", {"G13"}),
-    "S-G7": ("if m.group(1).lower() not in EXAMPLES:", "if False:", {"G15", "G19", "G20"}),
-    "S-G8": ('EXAMPLES = ("a1b2c3", "00e000")', 'EXAMPLES = type("Any", (), {"__contains__": lambda s, x: True, "__getitem__": lambda s, i: ("a1b2c3", "00e000")[i]})()', {"G15", "G19", "G20"}),
-    "S-G9": ("if pdf_text.is_pdf(rel, raw):", "if False:", {"G19", "G20", "G22"}),
-    "S-G10": ('return seen, out + ["code" for m', 'return seen, out + ["other" for m', {"G19"}),
-    "S-G11": ('findings.append((rel, 0, "pdf-unread"))', "pass", {"G22"}),
+    "S-G7": ("if m.group(1).lower() not in EXAMPLES:", "if False:", {"G15", "G19", "G20"} | ODD_NAMES),
+    "S-G8": ('EXAMPLES = ("a1b2c3", "00e000")', 'EXAMPLES = type("Any", (), {"__contains__": lambda s, x: True, "__getitem__": lambda s, i: ("a1b2c3", "00e000")[i]})()', {"G15", "G19", "G20"} | ODD_NAMES | ODD_CODES),
+    "S-G9": ("if pdf_text.is_pdf(rel, raw):", "if False:", {"G19", "G20", "G22", "G24"} | ODD_NAMES | ODD_CODES | ODD_REFUSED),
+    "S-G10": ('"code" for m in CODE', '"other" for m in CODE', {"G19"}),
+    "S-G11": ('findings.append((rel, 0, "pdf-unread"))', "pass", {"G22", "G24"} | ODD_REFUSED),
+    "S-G12": ("not in opened:", "not in opened and rel not in {p for p, _ in opened}:", {"G24"}),
 }
-ROWS = 22
+# The same, planted in the reader: each rule of pdf_text.py that alone stands between an odd PDF and silence.
+READER = {
+    "S-P1": ("if not o or (o.group(1) and", "if o and (o.group(1) and False and", {"G22", "G23n"}),
+    "S-P2": ("        if n in objs:", "        if False:", {"G23o"}),
+    "S-P3": ('            raise Unread("a word an object cannot hold")', "            pass", {"G23p"}),
+    "S-P4": ("if t[0] not in OPS or len(args) != 1:", "if len(args) != 1:", {"G23q"}),
+    "S-P5": ('if a[1] or (op == "cm" and a[2]):', "if False:", {"G23i"}),
+    "S-P6": ('                raise Unread("letters set one below another")', "                pass", {"G23j"}),
+    "S-P7": ('        raise Unread("a glyph with no letter")', "        pass", {"G23f"}),
+    "S-P8": ('                    raise Unread("a glyph its font\'s map leaves out")', '                    return "?"', {"G23l"}),
+    "S-P9": ('                raise Unread("a stream of a kind it does not know")', "                pass", {"G23d", "G23m"}),
+    "S-P10": ('            raise Unread("a font with no map to letters")', "            pass", {"G23e"}),
+    "S-P11": ("for gaps in ((), (2,), (1, 2))]", "for gaps in ((), (1, 2))]", {"G23h"}),
+    "S-P12": ("            elif [v for v in _walk(a) if isinstance(v, bytes)]:", "            elif False:", {"G23k"}),
+    "S-P13": ("                names.update(", "                set().update(", {"G23r"}),
+}
+ROWS = 41
 
 
-def selftest_of(src):
+def selftest_of(src, reader=None):
     with tempfile.TemporaryDirectory() as td:
         os.makedirs(os.path.join(td, "scripts"))
         open(os.path.join(td, "scripts", "check_macs.py"), "w", encoding="utf-8", newline="\n").write(src)
-        for f in ("check_wifi.py", "pdf_text.py", "espressif-ouis.txt", "mac-allow.txt"):
+        for f in ("check_wifi.py", "pdf_text.py", "espressif-ouis.txt", "mac-allow.txt", "binary-allow.txt"):
             shutil.copy(os.path.join(HERE, f), os.path.join(td, "scripts", f))
+        if reader:
+            open(os.path.join(td, "scripts", "pdf_text.py"), "w", encoding="utf-8", newline="\n").write(reader)
         r = subprocess.run([sys.executable, "-I", os.path.join(td, "scripts", "check_macs.py"), "--selftest"],
                            capture_output=True, text=True)
     rows = [m for m in (ROW.match(line) for line in r.stdout.splitlines()) if m]
@@ -435,6 +506,16 @@ def sabotage():
         planted_src = head.replace(anchor, repl) + src[len(head):]
         assert planted_src != src
         rc, red, rows = selftest_of(planted_src)
+        good = rc == 1 and red == want and len(rows) == ROWS
+        ok &= good
+        print("  %s %s: exit %d, red %s (want %s)" % ("ok  " if good else "FAIL", name, rc, sorted(red), sorted(want)))
+    text = open(os.path.join(HERE, "pdf_text.py"), encoding="utf-8").read().replace("\r\n", "\n")
+    for name, (anchor, repl, want) in READER.items():
+        if text.count(anchor) != 1:
+            print("  FAIL %s: its anchor occurs %d times in pdf_text.py, need exactly 1 -- refused, not planted" % (name, text.count(anchor)))
+            ok = False
+            continue
+        rc, red, rows = selftest_of(src, text.replace(anchor, repl))
         good = rc == 1 and red == want and len(rows) == ROWS
         ok &= good
         print("  %s %s: exit %d, red %s (want %s)" % ("ok  " if good else "FAIL", name, rc, sorted(red), sorted(want)))

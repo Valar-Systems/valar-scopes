@@ -25,7 +25,8 @@ BINARY_EXT -- images, firmware heads, packages, fonts, archives. Their bytes are
     itself a container is not opened; a container that cannot be opened (7z, encrypted, corrupt, past the cap, nested)
     fails as `container` until it is reviewed;
   - PDFs: their text (scripts/pdf_text.py), under the same patterns, plus a device id's shape (check_device_ids.py's).
-    One that cannot be read fails as `pdf-unread`. Names and MACs in a PDF are check_macs.py's. Words in a picture are not
+    One that is not understood in full fails as `pdf-unread`, until a person has opened it and its hash is
+    allowed under that kind too. Names and MACs in a PDF are check_macs.py's. Words in a picture are not
     seen, so a PDF is also settled by its exact hash in the allowlist: a new or changed one fails until it is reviewed;
   - fonts are not read: each is settled by its hash, in the same way.
 
@@ -398,7 +399,7 @@ def kinds_of_bytes(ext, raw):
 def kinds_of_pdf(raw):
     """The kinds of finding in a PDF's text."""
     try:
-        text = pdf_text.lines(raw)
+        text = [way for line in pdf_text.read(raw)[0] for way in line]
     except pdf_text.Unread:
         return {"pdf-unread"}
     allow = ids.allowed(os.path.join(HERE, "device-id-allowlist.txt"))
@@ -416,14 +417,16 @@ def kinds_in(ext, raw, cap):
     """([(where, kind)], members read): where is "" for the file itself, "!<member>" inside a container."""
     if ext in FONT_EXT:
         return [("", "font")], 0
-    if ext in PDF_EXT:
+    if pdf_text.is_pdf("." + ext, raw):
         return [("", "pdf")] + sorted(("", k) for k in kinds_of_pdf(raw)), 0
     if ext in CONTAINER_EXT:
         try:
             ms = members(ext, raw, cap)
         except Unopenable:
             return [("", "container")], 0
-        return sorted(("!" + name, k) for name, data in ms for k in kinds_of_bytes(ext_of(name), data)), len(ms)
+        # A PDF in here has no hash of its own to be settled by, so the container is not one this can pass.
+        return sorted(("!" + name, k) for name, data in ms for k in (
+            {"container"} if pdf_text.is_pdf(name, data) else kinds_of_bytes(ext_of(name), data))), len(ms)
     return sorted(("", k) for k in kinds_of_bytes(ext, raw)), 0
 
 
@@ -603,6 +606,7 @@ def selftest(root):
 
     # (number, name, planted {rel: bytes}, extra files, allowlist, cap, want) -- want: [(path, kind)], or
     # ("stale+", [(path, kind)]) for a stale allowance plus those findings, or "stale" / "idle" alone.
+    unread = pdf_text.made_up(["nothing to see"], "encrypted")
     rows = [(1, "control: the unplanted copies", {}, [], base_allow, CAP, [])]
     n = 2
     for kind, s in strings.items():
@@ -629,7 +633,7 @@ def selftest(root):
          base_allow, CAP, [(tmf + "!plant/notes.txt", "name"), (tmf + "!plant/notes.txt", "path")]),
         (18, "(c) a changed PDF fails",
          {pdf: pdfr + b"\n9 0 obj<</Filter/FlateDecode>>stream\n" + zlib.compress(name) + b"\nendstream endobj\n"}, [],
-         base_allow, CAP, ("stale+", [(pdf, "pdf")])),
+         base_allow, CAP, ("stale+", [(pdf, "pdf"), (pdf, "pdf-unread")])),
         (19, "(c) an unopenable .3mf", {tmf: tmfr[:len(tmfr) // 2]}, [], base_allow, CAP, [(tmf, "container")]),
         (20, "(c1) a .3mf past a small cap", {}, [], base_allow, 1024, [(tmf, "container")]),
         (21, "(c2) a zip stored inside a .3mf", {tmf: _zip_with(tmfr, "plant/inner.zip",
@@ -697,6 +701,10 @@ def selftest(root):
         (42, "(p) control: a clean PDF still needs its hash",
          {"plant/a.pdf": pdf_text.made_up(["id " + "0" * 16, "nothing to see"], "letters")}, ["plant/a.pdf"], base_allow,
          CAP, [("plant/a.pdf", "pdf")]),
+        (43, "(p) a PDF inside a real .3mf", {tmf: _zip_with(tmfr, "plant/a.pdf", unread, zipfile.ZIP_DEFLATED)}, [], base_allow, CAP,
+         [(tmf + "!plant/a.pdf", "container")]),
+        (44, "(p) control: an opened PDF, both its hashes", {"plant/a.pdf": unread}, ["plant/a.pdf"],
+         base_allow + [(k, "plant/a.pdf", hashlib.sha256(unread).hexdigest(), "selftest") for k in ("pdf", "pdf-unread")], CAP, []),
     ]
 
     ok = True
@@ -736,10 +744,11 @@ SABOTAGES = {
                "        try:  # SABOTAGE S-Q82a: excused decided by check_wifi.decode() again\n"
                "            cw.decode(raw)\n            continue\n        except UnicodeDecodeError:\n            pass\n"
                "        if not cw.is_binary_ext(rel):\n            continue\n", {15}),
-    "S-Q82c": ("    if ext in PDF_" + "EXT:\n        return [(\"\", \"pdf\")] + sorted((\"\", k) for k in kinds_of_pdf(raw)), 0\n    if ext in CONTAINER_" + "EXT:\n",
+    "S-Q82c": ("    if pdf_text.is_pdf(\".\" + ext, " + "raw):\n        return [(\"\", \"pdf\")] + sorted((\"\", k) for k in kinds_of_pdf(raw)), 0\n    if ext in CONTAINER_" + "EXT:\n",
                "    if False:  # SABOTAGE S-Q82c: no PDF hash rule, no container reading\n",
-               {17, 18, 19, 20, 21, 22, 28, 29, 30, 40, 41, 42}),
-    "S-PDFTEXT": ("        return {\"pdf-un" + "read\"}\n", "        return set()  # SABOTAGE S-PDFTEXT\n", {41}),
+               {17, 18, 19, 20, 21, 22, 28, 29, 30, 40, 41, 42, 43, 44}),
+    "S-PDFTEXT": ("        return {\"pdf-un" + "read\"}\n", "        return set()  # SABOTAGE S-PDFTEXT\n", {18, 41, 44}),
+    "S-PDFIN": ("            {\"container\"} if pdf_text.is_pdf(na" + "me, data) else kinds", "            kinds", {43}),
     "S-PDFID": ("            found.add(\"device-" + "id\")\n", "            pass  # SABOTAGE S-PDFID\n", {40}),
     "S-Q82d": ("WIFI_STORE = (b\"nvs.\" + b\"net80211\"", "WIFI_STORE = () and (b\"nvs.\" + b\"net80211\"", {23, 25}),
     "S-Q82e": ("    return raw[:1] == b\"\\xe9\" and raw[0x20:0x24] == APP_" + "MAGIC\n",
@@ -780,7 +789,7 @@ def sabotage(root):
     src = open(os.path.abspath(__file__), encoding="utf-8").read().replace("\r\n", "\n")
     ok = True
     rc, red, rows = _selftest_of(src, root)
-    good = rc == 0 and not red and len(rows) == 42
+    good = rc == 0 and not red and len(rows) == 44
     print("  %s control: the unplanted copy's selftest: exit %d, %d rows, red %s" % ("ok  " if good else "FAIL", rc,
                                                                                   len(rows), sorted(red) or "-"))
     ok &= good
@@ -793,7 +802,7 @@ def sabotage(root):
         planted = src.replace(anchor, repl)
         assert planted != src
         rc, red, rows = _selftest_of(planted, root)
-        good = rc == 1 and red == want and len(rows) == 42
+        good = rc == 1 and red == want and len(rows) == 44
         ok &= good
         print("  %s %s: exit %d, red %s (want %s)" % ("ok  " if good else "FAIL", name, rc, sorted(red), sorted(want)))
     print("SABOTAGE " + ("PASSED" if ok else "FAILED"))
