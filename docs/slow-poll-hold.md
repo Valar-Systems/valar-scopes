@@ -40,6 +40,20 @@ there were 48.
 | S-ENDSWEEP | the prune ends the hold by the sweep | W16 |
 | S-SEEDPOLL | the rule is given the seed interval, not the current one | W9 |
 
+### The first run, and amendment 1 (written before the test was changed)
+
+All 55 checks passed. 54 of the 56 plants read as predicted. Two did not:
+
+- **S-STUCK** (an older plant: fresh data does not release the hold) was red in V7 as well as H3. V7 also checks that the next
+  answer releases the hold, so it should be. The prediction had left it out. Its red set becomes H3 and V7.
+- **S-ONEPOLL** was red in V4 and V7, but not in V6. V6 could not see it: every simulated answer came exactly 5 s after its ask, so
+  the gap between two pictures was never longer than one poll. Real answers vary, and a slower one after a faster one makes a
+  longer gap, which is the case the half poll is there for.
+
+**The change:** in V6 and V7 the answers come 5, 2, 9 and 4 s after their asks, so the longest gap over the good polls is 224.6 s.
+**Predicted:** all 55 checks pass; the hold still begins at 326.4 s; S-ONEPOLL is red in V4, V6 and V7, as first registered;
+S-STUCK in H3 and V7; every other plant as before.
+
 ## On a bench board (1.28), OpenSky with no account
 
 - **V-B1, before the fix:** from 75 s after a picture, no plane moves until the next one.
