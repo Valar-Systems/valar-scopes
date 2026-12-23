@@ -14,25 +14,104 @@
 // So every case asserts which CAUSE it maps to, and the 15-vs-204 pair gets its
 // own named assertions, because merging them is the single most likely future
 // "simplification".
+//
+// WHEN a failure may be named (v21, JoinFailure.h SaveAttempt) is graded below it as sequences of what the radio reports,
+// F1-F26, each compared with the whole list of titles the setup screen would have shown. The wiring is read from the
+// firmware's own source, F27-F30. Every plant is in sabotage_join_verdict.py.
+//
+// Usage: test_join_failure <repo root>     Exit: 0 ok, 1 a check failed, 2 the source could not be read.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include "../../include/JoinFailure.h"
+#include "../../include/SetupTitle.h"
 
-static int failures = 0;
+static int checks = 0, failures = 0;
 static void check(bool ok, const char* what)
 {
+    ++checks;
     if (!ok) { std::printf("  FAIL: %s\n", what); ++failures; }
 }
 
 using namespace joinfail;
 
-int main()
+// Plays one sequence and returns every title the setup screen showed, in order, each with the step that brought it and its number.
+//   on / off  a Save with the station already on / off     start stop in ip   STA_START, STA_STOP, associated, an address
+//   <number>  that disconnect reason                        +<seconds>         time passes
+// The title before the first step is the one from `stored`, the failure an earlier boot kept (0: none).
+static std::string titles(const char* sequence, uint8_t stored = 0)
 {
+    SaveAttempt a;
+    uint32_t now = 5000;
+    std::string shown = setuptitle::Current(false, stored, false, Verdict{ Why::None, 0 }).title, all = shown;
+    std::istringstream in(sequence);
+    int n = 0;
+    for (std::string step; in >> step;) {
+        ++n;
+        if (step == "on" || step == "off") a.Save(step == "on", now);
+        else if (step == "start") a.Started();
+        else if (step == "stop") a.Stopped();
+        else if (step == "in") a.Associated();
+        else if (step == "ip") a.GotAddress();
+        else if (step[0] == '+') now += (uint32_t)std::atoi(step.c_str() + 1) * 1000;
+        else a.Failed((uint8_t)std::atoi(step.c_str()));
+        const Verdict v = a.Now(now);
+        const setuptitle::Shown s = setuptitle::Current(false, stored, a.SaveSeen(), v);
+        // What is stored must say the same words after a restart.
+        if (s.failedSinceSave && std::strcmp(setuptitle::Text(setuptitle::Choose(false, v.reason), v.reason), s.title) != 0)
+            all += " (stored as something else)";
+        if (shown != s.title) { shown = s.title; all += " | " + std::to_string(n) + ". " + step + ": " + shown; }
+    }
+    return all;
+}
+static void plays(const char* row, const char* sequence, const char* want, const char* what, uint8_t stored = 0)
+{
+    const std::string got = titles(sequence, stored);
+    ++checks;
+    if (got != want) { std::printf("  FAIL %s %s\n       got  %s\n       want %s\n", row, what, got.c_str(), want); ++failures; }
+}
+
+// The firmware's source without its comments, so a line that has been commented out does not count.
+static std::string code(const std::string& path)
+{
+    std::ifstream f(path.c_str(), std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string raw = ss.str();
+    std::string out;
+    for (size_t i = 0; i < raw.size();) {
+        if (raw.compare(i, 2, "/*") == 0) { const size_t e = raw.find("*/", i + 2); i = e == std::string::npos ? raw.size() : e + 2; }
+        else if (raw.compare(i, 2, "//") == 0) { const size_t e = raw.find('\n', i); i = e == std::string::npos ? raw.size() : e; }
+        else if (raw[i] == '\r') ++i;
+        else out += raw[i++];
+    }
+    return out;
+}
+static int count(const std::string& in, const char* needle)
+{
+    int c = 0;
+    for (size_t at = in.find(needle); at != std::string::npos; at = in.find(needle, at + 1)) ++c;
+    return c;
+}
+static void wired(const char* row, bool ok, const char* what)
+{
+    ++checks;
+    if (!ok) { std::printf("  FAIL %s %s\n", row, what); ++failures; }
+}
+
+int main(int argc, char** argv)
+{
+    if (argc < 2) { std::printf("usage: test_join_failure <repo root>\n"); return 2; }
+    const std::string root = argv[1];
     std::printf("join failure classification\n");
 
     // ---- key rejected -------------------------------------------------------
     check(Classify(R_AUTH_FAIL)   == Cause::WrongPassword, "AUTH_FAIL is a wrong password");
-    check(Classify(R_AUTH_EXPIRE) == Cause::WrongPassword, "AUTH_EXPIRE is a wrong password");
+    // It was called one until v21. A busy router sends it to a unit whose password is right.
+    check(Classify(R_AUTH_EXPIRE) == Cause::Unknown, "AUTH_EXPIRE is not a wrong password");
     // THE ONE THAT ACTUALLY HAPPENS. A wrong WPA2 passphrase fails during the
     // 4-way exchange, not at auth -- so if this row is ever dropped, the real
     // world case stops being recognised while the tidy-looking ones still pass.
@@ -83,15 +162,63 @@ int main()
                       AdviceFor(Cause::Unknown).l0) != 0,
           "CONTROL: ...and not-found differs from unknown too");
 
-    // ---- the cross-task store ----------------------------------------------
-    check(LastCause() == Cause::Unknown, "nothing recorded yet reads as Unknown");
-    RecordReason(R_4WAY_HANDSHAKE_TIMEOUT);
-    check(LastCause() == Cause::WrongPassword, "a recorded reason is classified");
-    check(LastReason() == R_4WAY_HANDSHAKE_TIMEOUT, "and the raw code is retained");
-    RecordReason(R_NO_AP_FOUND);
-    check(LastCause() == Cause::NetworkNotFound, "a later reason replaces it");
+    // ---- when it may be said -----------------------------------------------------------------------------------------
+    const char* const QUIET = "SETUP";
+    plays("F1", "off start 2 2 in ip", QUIET, "a busy router, then a join: nothing is named");
+    plays("F2", "off start 201 36 201 36 in ip", QUIET, "a network that appears late, then a join: nothing is named");
+    plays("F3", "off start 201 36 201 36 201 stop", "SETUP | 8. stop: NETWORK NOT FOUND", "never there: named when the tries are over");
+    plays("F4", "off start 15 15", "SETUP | 4. 15: WRONG PASSWORD", "rejected twice: named at once");
+    plays("F5", "off start 15 stop", "SETUP | 4. stop: WRONG PASSWORD", "rejected once, and the tries are over");
+    plays("F6", "off start 2 2 2 stop", "SETUP | 6. stop: COULD NOT CONNECT", "a router that never finishes: not called a wrong password");
+    plays("F7", "off start 201 204 stop", "SETUP | 5. stop: WEAK SIGNAL", "a lost handshake outranks a missed network");
+    plays("F8", "off start 2 15 15", "SETUP | 5. 15: WRONG PASSWORD", "busy first, then rejected twice");
+    plays("F9", "off start 15 15 8 36", "SETUP | 4. 15: WRONG PASSWORD", "our own disconnects do not change it");
+    plays("F10", "off start 201 +99 201 +1", "SETUP | 6. +1: NETWORK NOT FOUND", "no STA_STOP: named at 100 s and not before");
+    plays("F11", "off start 15 off start 15", QUIET, "a new Save starts the count again");
+    plays("F11b", "off start 201 stop off start 2", "SETUP | 4. stop: NETWORK NOT FOUND | 5. off: SETUP", "a new Save takes the last verdict down");
+    plays("F12", "start 15 15 stop", QUIET, "with no Save, nothing is named");
+    plays("F13", "", "COULD NOT CONNECT", "a 2 stored by an older version is no longer called a wrong password", R_AUTH_EXPIRE);
+    plays("F14", "off start 15 in 8 stop", "SETUP | 6. stop: COULD NOT CONNECT", "let in and then dropped: the password was right");
+    plays("F15", "off start 2 201 stop", "SETUP | 5. stop: COULD NOT CONNECT", "a router that answered once: its name is right");
+    plays("F15b", "off start in 201 stop", "SETUP | 5. stop: COULD NOT CONNECT", "so is that of one that let the unit in");
+    plays("F16", "off stop start 2 2 in ip", QUIET, "the last Save's late STA_STOP is not this one's");
+    plays("F17", "off start stop", QUIET, "a STA_STOP with no reason says nothing");
+    plays("F18", "off start 15 204 204 stop", "SETUP | 6. stop: WRONG PASSWORD", "one rejection outranks lost handshakes");
+    plays("F19", "off start 2 in ip", "WRONG PASSWORD | 1. off: SETUP", "a stored failure comes down at the Save, not after the join", R_4WAY_HANDSHAKE_TIMEOUT);
+    plays("F20", "off 8 stop start 2 2 in ip", QUIET, "nor is its late disconnect");
+    plays("F20b", "off 15 start 15", QUIET, "a reason from before the START does not count");
+    plays("F21", "on 15 15", "SETUP | 3. 15: WRONG PASSWORD", "the station was on (the setup page scanned): no START comes, and it still counts");
+    plays("F23", "off start 15 2 15", "SETUP | 5. 15: WRONG PASSWORD", "rejections count in total, not in a row");
+    plays("F24", "off +100", "SETUP | 2. +100: COULD NOT CONNECT", "no reason at all: said at 100 s");
+    plays("F25", "off start in 15 in 15", "SETUP | 6. 15: WRONG PASSWORD", "let in BEFORE the key is checked: still rejected twice");
+    plays("F26", "off start in 15 36 in 15 36", "SETUP | 7. 15: WRONG PASSWORD", "the same, with the core's own disconnects between");
+    plays("F31", "off start 15 15 in ip +200", "SETUP | 4. 15: WRONG PASSWORD | 6. ip: SETUP", "a join after the verdict takes it down for good");
 
-    if (failures == 0) std::printf("  ok\n");
-    else               std::printf("  %d failure(s)\n", failures);
+    plays("F32", "off start 2 in ip +200", QUIET, "and after a join the time limit says nothing");
+
+    // ---- the wiring, from the firmware's own source ------------------------------------------------------------------
+    const std::string wmh = code(root + "/include/WiFiManagerHelpers.h"), app = code(root + "/src/main.cpp");
+    if (wmh.empty() || app.empty()) { std::printf("  cannot read the source under %s\n", root.c_str()); return 2; }
+    const size_t restart = app.find("provisioned via the portal");
+    const size_t portal = app.rfind("if (WiFiManagerHelpers::PortalProvisioned()) {", restart);
+    const size_t recorded = app.find("if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);");
+    wired("F22", restart != std::string::npos && portal < recorded && recorded < restart && app.find("StopSetupWatcher()") < portal,
+          "a join through the setup page clears the stored failure before the restart, after the watcher has stopped");
+    wired("F27", count(wmh, "wm.setPreSaveConfigCallback(") == 1 && count(wmh, "a.Save(stationOn, now)") == 1 &&
+                     count(wmh, "stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0") == 1 && count(wmh, "setuptitle::Current(") == 1,
+          "the Save is marked with whether the station is on, and the watcher asks for the title once");
+    const char* const EVENTS[][2] = { { "STA_START", "a.Started();" }, { "STA_STOP", "a.Stopped();" }, { "STA_CONNECTED", "a.Associated();" },
+                                      { "STA_GOT_IP", "a.GotAddress();" }, { "STA_DISCONNECTED", "a.Failed((uint8_t)reason);" } };
+    bool fed = true;
+    for (const auto& e : EVENTS) {
+        const size_t at = app.find(std::string("case ARDUINO_EVENT_WIFI_") + e[0] + ":");
+        const size_t end = at == std::string::npos ? at : app.find("break;", at);
+        fed = fed && at != std::string::npos && count(app, e[1]) == 1 && app.find(e[1]) > at && app.find(e[1]) < end;
+    }
+    wired("F28", fed, "each of the five radio events reaches the attempt, once, from its own case");
+    wired("F29", count(wmh + app, "_asyncScan") == 0 && count(wmh + app, "_preloadwifiscan") == 0,
+          "WiFiManager's asynchronous scans stay off: 'the station is on, so nothing old is waiting' rests on it");
+
+    std::printf("  %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

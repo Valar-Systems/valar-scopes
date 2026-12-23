@@ -413,11 +413,24 @@ namespace WiFiManagerHelpers
         SemaphoreHandle_t done = nullptr;
     };
     inline SetupWatch& Watch() { static SetupWatch w; return w; }
-    // THE SAVE, MARKED (v21, the owner's fix 2 of 2026-12-22). Written by WiFiManager's pre-save callback on the loop task
-    // at the moment the setup page's form arrives (before the join is tried); read by the watcher. The reason sequence
-    // taken here is what makes "a failure AFTER this Save" a comparison rather than a guess (SetupTitle.h Current).
-    inline volatile bool& SaveSeenRef() { static volatile bool v = false; return v; }
-    inline volatile uint32_t& SeqAtSaveRef() { static volatile uint32_t v = 0; return v; }
+    // THE LATEST SAVE AT THE SETUP PAGE (JoinFailure.h SaveAttempt), and the one lock around it: three tasks touch it. Every
+    // use is a few plain assignments, so a spinlock is right and nothing under it may print or allocate.
+    inline portMUX_TYPE& AttemptMux() { static portMUX_TYPE m = portMUX_INITIALIZER_UNLOCKED; return m; }
+    template <typename Fn>
+    inline void WithAttempt(Fn fn)
+    {
+        static joinfail::SaveAttempt attempt;
+        portENTER_CRITICAL(&AttemptMux());
+        fn(attempt);
+        portEXIT_CRITICAL(&AttemptMux());
+    }
+    inline joinfail::Verdict SaveVerdict(bool& saveSeen)
+    {
+        joinfail::Verdict v = { joinfail::Why::None, 0 };
+        const uint32_t now = millis();
+        WithAttempt([&](joinfail::SaveAttempt& a) { v = a.Now(now); saveSeen = a.SaveSeen(); });
+        return v;
+    }
     inline volatile uint32_t& AssocMs() { static volatile uint32_t v = 0; return v; }
     inline volatile uint32_t& ReqSinceAssoc() { static volatile uint32_t v = 0; return v; }
 
@@ -432,30 +445,22 @@ namespace WiFiManagerHelpers
         uint32_t zeroSince = 0;
         while (!w.stop) {
             // A SAVE THAT FAILED SAYS WHY, AND THE PORTAL STAYS OPEN (the owner's fix 2). WiFiManager calls nothing on a
-            // failed join, so this poll is the only place that can see it: a join failure recorded after a Save replaces
-            // the title, on the QR screen, at once -- whether or not a phone is still connected, because the QR and the
-            // line are what the buyer needs next. The reason named is the one JoinFailure.h HOLDS for this Save (the first
-            // classified one), never the latest: our own disconnects record ASSOC_LEAVE after a rejected password. It is
-            // persisted too, so a later reboot still says it (cleared by the next successful join, RecordJoinOutcome).
-            // The sequence is read before the hold: the event task writes it last, so a moved sequence comes with its
-            // reason; a torn read corrects itself next poll.
+            // failed join, so this poll is the only place that can see it. The title changes on the QR screen whether or not a
+            // phone is still connected, because the QR and the line are what the buyer needs next. A verdict is persisted
+            // when it is drawn, so a later reboot still says it, and cleared by the next successful join (RecordJoinOutcome).
             {
-                // Read in the reverse of the write order, into locals (argument order is unspecified): the Save marker
-                // writes the mark, the sequence, then the flag; the event task the hold, then the sequence.
-                const bool saveSeen = SaveSeenRef();
-                const uint32_t seqAtSave = SeqAtSaveRef();
-                const uint32_t seqNow = joinfail::ReasonSeq();
-                const uint8_t reason = joinfail::HeldReason();
-                const setuptitle::Shown s = setuptitle::Current(w.saved, w.persistedReason, saveSeen, seqAtSave,
-                                                                seqNow, reason);
+                bool saveSeen = false;
+                const joinfail::Verdict v = SaveVerdict(saveSeen);
+                const setuptitle::Shown s = setuptitle::Current(w.saved, w.persistedReason, saveSeen, v);
                 if (strcmp(s.title, w.title) != 0) {
                     w.title = s.title;
                     w.fg = s.amber ? lgfx::color888(255, 176, 0) : lgfx::color888(0, 255, 0);
-                    if (s.failedSinceSave) PersistJoinFailure(reason);
+                    if (s.failedSinceSave) PersistJoinFailure(v.reason);
                     DrawSetupQrScreen(*w.tft, *w.fb, w.fg, w.title, WiFiManagerName().c_str());
+                    static const char* const WHY[] = { "a new Save, still trying", "the key was rejected twice",
+                                                       "the tries are over", "the time limit" };
                     Serial.printf("[setup] t=%lu screen -> QR titled \"%s\" (%s; reason %u)\n", (unsigned long)millis(),
-                                  w.title, s.failedSinceSave ? "a join failed after a Save" : "a new Save, no failure yet",
-                                  (unsigned)reason);
+                                  w.title, WHY[(int)v.why], (unsigned)v.reason);
                 }
             }
             const int n = SetupStationCount();
@@ -820,13 +825,14 @@ namespace WiFiManagerHelpers
         // this is the only reliable way to know the portal actually ran. See
         // PortalProvisioned() for why the restart is not optional.
         // MARK THE SAVE (the owner's fix 2). The pre-save callback runs when the setup page's form arrives, before the
-        // join is tried (WiFiManager.cpp:1872, then connect=true at :1899), so every reason recorded after this moment
-        // belongs to that attempt. The setup watcher turns the one JoinFailure.h holds for it into the title. (The save
-        // callback below runs only after a SUCCESSFUL join, which is why it could never carry a failure.)
+        // join is tried (WiFiManager.cpp:1872, then connect=true at :1899). Whether the station is already on decides where
+        // this Save's events begin (SaveAttempt::Save). (The save callback below runs only after a SUCCESSFUL join, which is
+        // why it could never carry a failure.)
         wm.setPreSaveConfigCallback([]() {
-            joinfail::MarkSave();   // first: a reason recorded from here on is held for this Save
-            SeqAtSaveRef() = joinfail::ReasonSeq();
-            SaveSeenRef() = true;
+            const bool stationOn = (WiFi.getMode() & WIFI_MODE_STA) != 0;
+            const uint32_t now = millis();
+            WithAttempt([&](joinfail::SaveAttempt& a) { a.Save(stationOn, now); });
+            Serial.printf("[setup] t=%lu Save (station %s)\n", (unsigned long)now, stationOn ? "on" : "off");
         });
 
         wm.setSaveConfigCallback([]() {
