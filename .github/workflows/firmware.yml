@@ -333,6 +333,11 @@ jobs:
         with:
           path: ~/.platformio
           key: pio-${{ matrix.os }}-${{ steps.fam.outputs.fam }}-${{ hashFiles('platformio.ini') }}
+      # node: the highlight live count runs the settings page's own script (run.sh's "highlight live count" block and
+      # sabotage_highlight_count.py's control and full runs); with none on PATH that block is the RIG, never a pass.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       - name: Host tests
         run: bash test/host/run.sh
 
