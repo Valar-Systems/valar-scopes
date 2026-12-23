@@ -124,8 +124,8 @@ inline Advice AdviceFor(Cause c)
  *     happen to a right password on a poor link;
  *   - or LIMIT_MS has passed, which is longer than all the tries can take.
  *
- * A CLOCK, NOT THE STATION'S STOP. WiFiManager switches the station off after the last try, but that event can be missing: on the
- * bench (2026-12-23) one failed join of four never delivered it. A clock this board owns cannot be lost.
+ * A CLOCK, NOT THE STATION'S STOP. WiFiManager switches the station off after the last try, but on the bench (2026-12-23) that
+ * event was not seen in every recording of a failed join. The clock is this board's own.
  *
  * Pure: the caller holds the lock and passes the clock (WiFiManagerHelpers.h). Events come from the WiFi event task, the
  * Save from the loop task, and the setup watcher asks.

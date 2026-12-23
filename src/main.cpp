@@ -665,7 +665,7 @@ void setup()
         Serial.printf("[WiFi] STA started; TX 19.5dBm\n");
         break;
       case ARDUINO_EVENT_WIFI_STA_STOP:
-        // For the log only: this event can be missing (JoinFailure.h), so nothing may rest on it.
+        // For the log only: it was not seen after every failed join (JoinFailure.h), so nothing may rest on it.
         Serial.println("[WiFi] STA stopped");
         break;
       case ARDUINO_EVENT_WIFI_STA_CONNECTED:
