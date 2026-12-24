@@ -98,7 +98,7 @@ String BasemapUrl(const String& base) { return base + BLIPSCOPE_API "/basemap"; 
 #endif
 String LeaderboardUrl(const String& base) { return base + BLIPSCOPE_API "/leaderboard"; }
 
-bool ParseBlips(JsonDocument& doc, std::vector<Aircraft>& out, long& dataEpoch)
+bool ParseBlips(JsonDocument& doc, std::vector<Aircraft>& out, long& dataEpoch, long nowEpoch)
 {
     if (doc["v"].as<int>() != SCHEMA_V)
         return false; // wrong or missing schema version (or an error body)
@@ -109,8 +109,9 @@ bool ParseBlips(JsonDocument& doc, std::vector<Aircraft>& out, long& dataEpoch)
     // `t` is the UPSTREAM SNAPSHOT time, not the serve time: the proxy serves
     // cached/stale tiles with their original t, so (now - t) is the honest
     // data age that feeds the stale indicator and the dead-reckoner below.
+    // `now` is the CALLER's (pictureage::NowFor, the reply's own time): this
+    // board's clock may be wrong, and its error would fly every contact on.
     dataEpoch = doc["t"].as<long>();
-    const time_t nowEpoch = time(nullptr);
 
     for (JsonVariantConst row : rows) {
         // Frozen field order: [hex, cs, lat*1e4, lon*1e4, altFt, gsKt, trackDeg,
@@ -158,7 +159,7 @@ bool ParseBlips(JsonDocument& doc, std::vector<Aircraft>& out, long& dataEpoch)
         const int ageS = row[9].as<int>();
         if (ageS >= 0 && dataEpoch > 0 && ClockSynced(nowEpoch)) {
             a.timePosition = dataEpoch - ageS;
-            a.lastContact = (long)nowEpoch >= dataEpoch ? (long)nowEpoch : dataEpoch;
+            a.lastContact = nowEpoch >= dataEpoch ? nowEpoch : dataEpoch;
         } else {
             a.timePosition = 0; // no usable clock: predictor uses local elapsed only
             a.lastContact = 0;

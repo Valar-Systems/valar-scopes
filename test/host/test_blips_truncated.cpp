@@ -124,7 +124,7 @@ static Tally Sweep(bool viaString)
         t.reached++;
         std::vector<Aircraft> out;
         long epoch = 0;
-        if (CloudFeed::ParseBlips(doc, out, epoch)) t.parsedTrue++;
+        if (CloudFeed::ParseBlips(doc, out, epoch, T + 10)) t.parsedTrue++;
     }
     return t;
 }
@@ -153,7 +153,7 @@ static bool WholeBody(bool viaString, std::vector<Aircraft>& out, long& epoch, s
     const DeserializationError err = ParseCut(doc, BODY_LEN, viaString);
     if (err) { why = std::string("the parse said ") + err.c_str(); return false; }
     if (!Gate(err, 200)) { why = "the gate refused an Ok parse"; return false; }
-    if (!CloudFeed::ParseBlips(doc, out, epoch)) { why = "ParseBlips returned false"; return false; }
+    if (!CloudFeed::ParseBlips(doc, out, epoch, T + 10)) { why = "ParseBlips returned false"; return false; }
     if (out.size() != ROWS) { why = std::to_string(out.size()) + " aircraft"; return false; }
     why = "Ok, success, ParseBlips true, 5 aircraft";
     return true;
@@ -216,7 +216,7 @@ int main(int argc, char** argv)
             ok = a.icao24 == w.icao && a.callsign == w.cs && Near(a.latitude, w.lat) && Near(a.longitude, w.lon) &&
                  Near(a.baroAltitude, w.altM) && Near(a.geoAltitude, w.altM) && Near(a.velocity, w.velMs) &&
                  Near(a.trueTrack, w.track) && Near(a.verticalRate, w.vrateMs) && a.category == w.category &&
-                 a.timePosition == w.timePosition && (w.timePosition == 0 ? a.lastContact == 0 : a.lastContact >= T) &&
+                 a.timePosition == w.timePosition && (w.timePosition == 0 ? a.lastContact == 0 : a.lastContact == T + 10) &&
                  !a.onGround && a.squawk.isEmpty() && a.originCountry.isEmpty();
         }
         Check(ok, ids[i], std::string("row ") + std::to_string(i + 1) + " as ParseBlips must give it (" + w.icao + ")");
@@ -232,12 +232,24 @@ int main(int argc, char** argv)
         JsonDocument doc;
         std::vector<Aircraft> q;
         long epoch = 0;
-        const bool parsed = !deserializeJson(doc, CODES) && CloudFeed::ParseBlips(doc, q, epoch) && q.size() == 7;
+        const bool parsed = !deserializeJson(doc, CODES) && CloudFeed::ParseBlips(doc, q, epoch, T + 10) && q.size() == 7;
         for (size_t i = 0; i < 7; i++) {
             const bool ok = parsed && q[i].squawk == code[i] && q[i].callsign == ("SQ" + std::to_string(i + 1)).c_str() &&
                             Near(q[i].trueTrack, 10) && q[i].category == 3 && q[i].timePosition == T - 1;
             Check(ok, ("Q" + std::to_string(i + 1)).c_str(), std::string("the code field: ") + what[i] + ", the other fields unchanged");
         }
+    }
+    // H74: a contact is flown on by (lastContact - timePosition), so its receipt time must be the now ParseBlips is GIVEN
+    // (pictureage::NowFor), never this computer's clock, which here is years away from the fixture's t.
+    Check(!s.empty() && s[0].lastContact - s[0].timePosition == 11, "V1",
+          "a 1 s old fix in a picture 10 s old is flown on 11 s");
+    {
+        JsonDocument doc;
+        std::vector<Aircraft> out;
+        long epoch = 0;
+        const bool ok = !ParseCut(doc, BODY_LEN, false) && CloudFeed::ParseBlips(doc, out, epoch, 0);
+        Check(ok && out.size() == ROWS && out[0].timePosition == 0 && out[0].lastContact == 0, "V2",
+              "no time at all: no stamps, as before");
     }
 
     std::printf("%d checks, %d failures\n", checks, failures);
