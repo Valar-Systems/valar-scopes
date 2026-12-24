@@ -5,6 +5,9 @@ Each plant must turn EXACTLY its frozen checks red, and the unplanted copy must 
 
   S-TB1  W-CR's first defect restored: a failed fetch counted as a frame showing the strip -> ST1, ST2, ST4
   S-TB2  the address check removed: any address accepted                                  -> ST5, ST6
+  S-TB3  the run's refusal removed: a phase goes on and makes its out dir                  -> ST7
+  S-TB4  read_mac's refusal replaced by `return 0` (no esptool text is added back)         -> ST8
+  S-TB5  Trace's refusal removed: it reaches the (recorded, raising) serial open           -> ST9
 The real runner is never edited: each copy goes in its own scratch directory, each anchor must occur once, and the
 copy must differ. Prints the real runner's sha256 (12 hex), so the proof names the file it proves.
 """
@@ -20,6 +23,18 @@ SABOTAGES = {
                 '    return bool(m) and all(int(p) <= 255 for p in m.groups())\n',
                 '    return True  # SABOTAGE S-TB2: the address check removed\n')],
               ["ST5", "ST6"]),
+    "S-TB3": ([('    print("REFUSED: touch_cap_bench\'s board phases are retired (no reservation or serial check); '
+                'nothing opened")\n    sys.exit(6)\n',
+                '    # SABOTAGE S-TB3: the run\'s refusal removed\n')],
+              ["ST7"]),
+    "S-TB4": ([('    print("REFUSED: touch_cap_bench.read_mac is retired (it ran the platform esptool unguarded); '
+                'nothing run")\n    raise SystemExit(6)\n',
+                '    return 0  # SABOTAGE S-TB4: read_mac\'s refusal removed\n')],
+              ["ST8"]),
+    "S-TB5": ([('        print("REFUSED: touch_cap_bench.Trace is retired (a serial open by port number, unguarded); '
+                'nothing opened")\n        raise SystemExit(6)\n',
+                '        # SABOTAGE S-TB5: Trace\'s refusal removed\n')],
+              ["ST9"]),
 }
 FAIL = re.compile(r"^\s*FAIL\s+(ST\d+):")
 COUNT = re.compile(r"(\d+) checks, (\d+) failures")
