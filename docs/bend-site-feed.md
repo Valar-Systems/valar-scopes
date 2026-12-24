@@ -805,7 +805,7 @@ someone is looking.
 
 **The switch:** `SITE_FEED_BEND_ASK = "on"`. Anything else, or no line, never asks. It also needs `SITE_FEED_BEND`,
 adsb.fi switched on, and adsb.fi's Data API with its key (`UPSTREAM_ADSB_FI_DATA_BASE`, `ADSBFI_API_KEY`). Without any one
-of them the feed does exactly what it did before. The test server has it first; production has no line until its own change.
+of them the feed does exactly what it did before. The test server had it first, then production.
 
 **How it works.**
 1. **A reader triggers it, nothing else.** There is no timer. `snapshot()` asks the Durable Object with `?ask=1`; nobody
@@ -854,7 +854,7 @@ normal when nobody is looking; `ask` tells that apart from a request that fails.
 | T13 | `/healthz` never asks, and never fills the visitors' cache |
 | T14, T15 | the key is in its one header and nowhere else: no log, count or stored row |
 | T16 | a device's write goes in while a request is running |
-| T17 | the settings: on for the test server, no line for production |
+| T17 | the settings: on for the test server and for production |
 
 Each check was seen red once, against a mistake planted for it.
 

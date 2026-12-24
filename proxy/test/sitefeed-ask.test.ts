@@ -487,10 +487,10 @@ describe("T17 the settings", () => {
   };
   const values = (name: string, key: string) =>
     block(name).map((l) => l.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`))?.[1]).filter((v) => v !== undefined);
-  it("the test server asks; production doesn't, until its own one-line change", () => {
+  it("the test server and production both ask; the default settings don't", () => {
     expect(values("env.production.vars", "SITE_FEED_BEND")).toEqual(["on"]); // control: the block is really read
     expect(values("env.staging.vars", "SITE_FEED_BEND_ASK")).toEqual(["on"]);
-    expect(values("env.production.vars", "SITE_FEED_BEND_ASK")).toEqual([]);
+    expect(values("env.production.vars", "SITE_FEED_BEND_ASK")).toEqual(["on"]);
     expect(values("vars", "SITE_FEED_BEND_ASK")).toEqual([]);
   });
 });
