@@ -1,5 +1,6 @@
 #include "ConfigVocabulary.h"
 #include "ConfigurationWebServer.h"
+#include "HtmlEscape.h"
 #include "NtfyTopic.h" // the generated private topic (spec 14.1)
 #ifdef FEATURE_CLOUD_FEED
 #include "WxLegendHtml.h" // the Weather section's legend (docs/wx-device.md WD8)
@@ -2630,30 +2631,6 @@ struct HlStringSink {
     void append(const char* p, size_t n) { s.concat(p, (unsigned int)n); }
 };
 
-// Escape a user-sourced value before it is echoed into the config page. Without
-// this a stored value containing ' " < > & either shreds the form on the next
-// load (a legit apostrophe in a watchlist/URL/username terminates the attribute)
-// or plants stored XSS that runs in the owner's browser on the device origin.
-// Applied to every free-text value returned by the template callbacks. Escaping
-// the toggle/enum/number defaults ("true"/"km"/"255") is a harmless no-op.
-static String HtmlEscape(const String& in)
-{
-    String out;
-    out.reserve(in.length());
-    for (size_t i = 0; i < in.length(); ++i) {
-        const char c = in[i];
-        switch (c) {
-            case '&': out += "&amp;";  break;
-            case '<': out += "&lt;";   break;
-            case '>': out += "&gt;";   break;
-            case '"': out += "&quot;"; break;
-            case '\'': out += "&#39;"; break;
-            default:  out += c;
-        }
-    }
-    return out;
-}
-
 // Reject a state-changing request that didn't originate from the config page itself.
 // The page's own fetch() adds "X-Blipscope: 1"; a cross-origin page (CSRF) cannot set
 // a custom header on a POST without a CORS preflight the server never answers, so a
@@ -3095,9 +3072,9 @@ void ConfigurationWebServer::Initialise() {
         const String autoDimEnabled = HtmlEscape(prefs.isKey("autodim") ? prefs.getString("autodim", "true") : "true");
         const String brightness = HtmlEscape(prefs.getString("brightness", "255"));
         // default the field to the full ordered set so the user can see and edit it
-        const String eamScreens = prefs.isKey("eam-screens")
+        const String eamScreens = HtmlEscape(prefs.isKey("eam-screens")
             ? prefs.getString("eam-screens", "")
-            : String("ticker,tempo,activity,codewords,abncp,milair,prop,icbm,ref,clock");
+            : String("ticker,tempo,activity,codewords,abncp,milair,prop,icbm,ref,clock"));
 #if defined(FEATURE_USB_OPEN)
         // "Open on computer" (FEATURE_USB_OPEN, src/eam/UsbOpen.h). Built here rather
         // than in the page literal so a build without the USB keyboard shows nothing.
