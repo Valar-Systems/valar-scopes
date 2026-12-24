@@ -8,6 +8,7 @@
 #include "variants/Variant.h" // variant::SLUG for the X-Blip-Model header
 #include "DeviceIdentity.h"  // LeaderboardId() for the X-Blip-Device header
 #include "DeviceHeaders.h"   // devheaders::Build, the one header builder
+#include "EmergencyCode.h"   // WellFormed: what may stand as a transponder code
 
 // X-Blip-Model is the OTA identity, scope followed by board (docs/weatherscope-stage4.md S4.5, Q123 (a)). Every env
 // that compiles this file is the radar, which has no scope, so variant::SLUG below IS that identity, and the radar's
@@ -114,7 +115,7 @@ bool ParseBlips(JsonDocument& doc, std::vector<Aircraft>& out, long& dataEpoch, 
 
     for (JsonVariantConst row : rows) {
         // Frozen field order: [hex, cs, lat*1e4, lon*1e4, altFt, gsKt, trackDeg,
-        // vrateFpm, category, ageS]. Extra trailing fields (schema evolution)
+        // vrateFpm, category, ageS, squawk]. Extra trailing fields (schema evolution)
         // are ignored; short rows are skipped rather than misread.
         if (row.size() < 10)
             continue;
@@ -165,7 +166,10 @@ bool ParseBlips(JsonDocument& doc, std::vector<Aircraft>& out, long& dataEpoch, 
         }
 
         a.onGround = false; // /api/v1/blipscope/blips is airborne-only (schema contract)
-        a.squawk = "";
+        // Field 10, appended 2026-12-23. "" when the server has none to give, and a row without it (a picture the
+        // server stored earlier, or Santa's) reads the same.
+        const char* code = row[10].as<const char*>();
+        a.squawk = emergencycode::WellFormed(code) ? code : "";
         a.spi = false;
         a.positionSource = 0;
         // Not on the wire, and deliberately not added to it: the ICAO address in
