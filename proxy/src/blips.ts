@@ -57,6 +57,10 @@ const DEFAULT_STALE_SERVE_MS = 12000;
 // popular tile must not fan out into a poll storm on the upstream.
 const inflightRevalidations = new Set<string>();
 
+// The sources whose transponder codes go out to boards. An allow-list on purpose: adsb.lol's codes are never sent, and a
+// source added later sends none until its id is written here. Every other source's planes go out with a blank code.
+const SQUAWK_SOURCES: ReadonlySet<string> = new Set(["adsb_fi", "adsb_fi_b"]);
+
 interface BuiltTile {
   body: string;
   stored: Response; // the cacheable copy (internal headers; never sent to a device)
@@ -96,7 +100,7 @@ async function buildFresh(
     .map((a) => ({ a, d2: sq((a.lon - lonC) * cosLat) + sq(a.lat - latC) }))
     .sort((x, y) => x.d2 - y.d2)
     .slice(0, limit)
-    .map((x) => x.a);
+    .map((x) => (SQUAWK_SOURCES.has(result.upstream) ? x.a : { ...x.a, squawk: "" }));
 
   const t = Math.floor(result.nowMs / 1000);
   const body = blipsBody(t, list);

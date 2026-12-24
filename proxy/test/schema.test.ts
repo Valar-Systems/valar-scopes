@@ -105,6 +105,7 @@ describe("blipsBody", () => {
       SENTINEL.VRATE_FPM,
       SENTINEL.CATEGORY,
       SENTINEL.AGE_S,
+      "", // squawk: none known
     ]);
     expect(JSON.stringify(body)).not.toContain("null");
   });
