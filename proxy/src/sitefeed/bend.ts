@@ -226,10 +226,10 @@ export function extractRaw(raw: unknown[]): SiteAircraft[] {
   return out;
 }
 
-function count(env: Env, event: string): void {
+function count(env: Env, event: string, numbers: number[] = []): void {
   try {
     // Counts only: no tile, no device, no location.
-    env.METRICS?.writeDataPoint({ blobs: ["sitefeed", event], doubles: [1], indexes: ["sitefeed"] });
+    env.METRICS?.writeDataPoint({ blobs: ["sitefeed", event], doubles: [1, ...numbers], indexes: ["sitefeed"] });
   } catch {
     /* a metrics failure must not reach the device path either */
   }
@@ -359,7 +359,10 @@ async function askOnce(env: Env, now: () => number): Promise<{ outcome: string; 
       signal: ctl.signal,
       redirect: "manual", // the key goes to the configured address and nowhere else
     });
-    if (res.status !== 200) return { outcome: `http_${res.status}` };
+    if (res.status !== 200) {
+      res.body?.cancel().catch(() => {}); // its text is not wanted
+      return { outcome: `http_${res.status}` };
+    }
     const j = (await res.json()) as { ac?: unknown; now?: unknown } | null;
     // An answer without its list or its clock (epoch ms) is a failure, never an empty sky.
     if (!Array.isArray(j?.ac) || typeof j.now !== "number" || !(j.now > 1e12) || j.now > now() + CLOCK_AHEAD_MS) return { outcome: "shape" };
@@ -371,11 +374,12 @@ async function askOnce(env: Env, now: () => number): Promise<{ outcome: string; 
   }
 }
 
-/** Counts only, in rows and a log line of their own: "upstream" stays the devices' path alone. */
+/** Counts only, in rows and a log line of their own: "upstream" stays the devices' path alone. The row's numbers are
+ *  [1, ms, age_s, n, mil, pia, ladd, bad], and [1, ms] for a failed try. Readers go by position: append, never reorder. */
 function recordAsk(env: Env, outcome: string, ms: number, snap: Snapshot | undefined, now: number): void {
-  count(env, `ask_${outcome}`);
   const flag = (bit: number) => snap?.aircraft.filter((a) => ((a.dbFlags ?? 0) & bit) !== 0).length ?? 0;
   const c = snap && { age_s: Math.floor(now / 1000) - snap.t, n: snap.aircraft.length, marked: snap.aircraft.filter((a) => a.dbFlags !== null).length, mil: flag(1), pia: flag(4), ladd: flag(8), bad: countDbFlagsBad(snap.aircraft) };
+  count(env, `ask_${outcome}`, c ? [ms, c.age_s, c.n, c.mil, c.pia, c.ladd, c.bad] : [ms]);
   console.log(JSON.stringify({ evt: "sitefeed_ask", outcome, ms, ...c }));
 }
 

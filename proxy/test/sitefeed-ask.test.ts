@@ -451,6 +451,31 @@ describe("T14/T15 the key, the address, the counts", () => {
       ["sitefeed", "dbflags_bad"], ["sitefeed", "ask_ok"], ["sitefeed", "ask_http_401"], ["sitefeed", "ask_error"], ["sitefeed", "ask_error"],
     ]);
   });
+  it("T14b each try's row carries its numbers, so nobody needs a live log: [1, ms, age_s, n, mil, pia, ladd, bad]; a failed one [1, ms]", async () => {
+    const points: { blobs: string[]; doubles: number[]; indexes: string[] }[] = [];
+    const e = on({ METRICS: { writeDataPoint: (p: (typeof points)[0]) => points.push(p) } });
+    const sky = [1, 4, 8, 8, 12, "8", undefined].map((dbFlags, i) => plane({ hex: `b2a20${i}`, ...(dbFlags === undefined ? {} : { dbFlags }) }));
+    upstream((n) => {
+      clock.t += 700;
+      return n === 1 ? body(clock.t - 3_000, sky) : new Response("no", { status: 503 });
+    });
+    const s = mapStorage();
+    await asker(s, e).ask();
+    clock.t += 20_000;
+    await asker(s, e).ask();
+    expect(points.filter((p) => p.blobs[1].startsWith("ask_"))).toEqual([
+      { blobs: ["sitefeed", "ask_ok"], doubles: [1, 700, 3, 7, 1, 2, 3, 1], indexes: ["sitefeed"] },
+      { blobs: ["sitefeed", "ask_http_503"], doubles: [1, 700], indexes: ["sitefeed"] },
+    ]);
+  });
+  it("T14c a refusal's text is not read: its body is ended", async () => {
+    let ended = false;
+    upstream(() => new Response(new ReadableStream({ cancel: () => void (ended = true) }), { status: 500 }));
+    const s = mapStorage();
+    await asker(s).ask();
+    expect(ended).toBe(true);
+    expect(await s.get<AskRow>("ask")).toMatchObject({ outcome: "http_500" });
+  });
 });
 
 describe("T17 the settings", () => {

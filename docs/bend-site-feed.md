@@ -831,7 +831,7 @@ of them the feed does exactly what it did before. The test server has it first; 
 9. **On failure nothing new appears to a visitor:** the last picture with its age, and no aircraft past 120 s.
 
 **Counts and logs.** Index `sitefeed`, one point per try: `ask_ok`, `ask_http_<status>`, `ask_shape` (no list or no usable
-clock), `ask_timeout`, `ask_error`. One log line per try, `evt: "sitefeed_ask"`: outcome, duration, age, and how many aircraft
+clock), `ask_timeout`, `ask_error`. Its numbers: `[1, ms, age_s, n, mil, pia, ladd, bad]`, or `[1, ms]` for a failed try. One log line per try, `evt: "sitefeed_ask"`: outcome, duration, age, and how many aircraft
 carry which mark. No address, no key, no aircraft. A stored picture still writes its `dbflags_bad` point.
 
 **The reader of those counts:** `/healthz`'s `sitefeed` block gains `ask` (how the last try ended) and `ask_s` (how long
