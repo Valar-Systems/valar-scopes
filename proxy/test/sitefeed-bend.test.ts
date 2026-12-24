@@ -105,8 +105,8 @@ describe("B1 geometry", () => {
     const near = northOf(RADIUS_KM - 0.01);
     const far = northOf(RADIUS_KM + 0.01);
     const kept = extract([
-      { hex: "aaaaaa", cs: "", lat: near.lat, lon: near.lon, altFt: 1000, gsKt: 100, trackDeg: 0, vrateFpm: 0, category: 1, ageS: 1 },
-      { hex: "bbbbbb", cs: "", lat: far.lat, lon: far.lon, altFt: 1000, gsKt: 100, trackDeg: 0, vrateFpm: 0, category: 1, ageS: 1 },
+      { hex: "aaaaaa", cs: "", lat: near.lat, lon: near.lon, altFt: 1000, gsKt: 100, trackDeg: 0, vrateFpm: 0, category: 1, ageS: 1, squawk: "" },
+      { hex: "bbbbbb", cs: "", lat: far.lat, lon: far.lon, altFt: 1000, gsKt: 100, trackDeg: 0, vrateFpm: 0, category: 1, ageS: 1, squawk: "" },
     ]);
     expect(kept.map((a) => a.hex)).toEqual(["aaaaaa"]);
     expect(haversineKm(BEND.lat, BEND.lon, near.lat, near.lon)).toBeLessThan(RADIUS_KM);

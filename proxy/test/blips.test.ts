@@ -45,7 +45,7 @@ describe("/v1/blips", () => {
     expect(body.t).toBe(Math.floor(FIXTURE_NOW_MS / 1000));
     expect(body.n).toBe(2);
     // Nearest-first: the full entry sits on the tile centre.
-    expect(body.a[0]).toEqual(["4b1817", "SWR123", 474000, 85500, 37000, 451, 231, -704, 4, 2]);
+    expect(body.a[0]).toEqual(["4b1817", "SWR123", 474000, 85500, 37000, 451, 231, -704, 4, 2, ""]);
     expect(body.a[1][0]).toBe("aaaaaa");
 
     // Jittered coordinates in the same 0.05 deg tile + same bucket: served from
