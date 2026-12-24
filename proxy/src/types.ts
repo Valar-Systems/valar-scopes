@@ -77,5 +77,6 @@ export interface Env {
 
   // The Bend site feed (src/sitefeed/bend.ts, docs/bend-site-feed.md) -- removable; see README "Bend site feed".
   SITE_FEED_BEND?: string;                  // "on" enables it; anything else = off (no DO call from the device path)
+  SITE_FEED_BEND_ASK?: string;              // "on": a reader makes the feed ask adsb.fi's Data API itself (sitefeed/bend.ts); else never
   BEND_SNAPSHOT?: DurableObjectNamespace;   // the one BendSnapshotDO instance
 }
