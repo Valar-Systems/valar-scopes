@@ -4,11 +4,13 @@
 #include "DrawHelpers.h"       // DrawRadarSweepBeam: today's beam over the weather sweep (WD6)
 #include "BrightnessCarry.h"
 #include "NightOverride.h"
+#include "DimNight.h"          // is it night, for the panel: never without a saved location
 #include "BrightnessLog.h"
 #include "LocalOffset.h"
 #include "FollowLabel.h"
 #include "DiscGeometry.h"
 #include "BadgePlace.h"        // a radar badge near the edge goes to its aircraft's inner side (REG-BADGE-128)
+#include "PsramAllocator.h"    // the radar's per-frame lists live in PSRAM
 #include "NewFlags.h"          // the gold NEW: only the three nearest that qualify
 #include "ChromeBox.h"         // the clock's and the page dots' rects: drawn from here, kept out of by the badges
 #include "DisplayUnits.h"
@@ -557,6 +559,8 @@ struct FetchResult {
     bool cloudAuthRejected = false;  // the PROXY said 401/403: this board's key is refused
     long dataEpoch = 0;              // cloud blips snapshot time t (0 = not cloud)
     uint32_t place = 0;              // the request's place, brought back (0 = not cloud)
+    long servedEpoch = 0;            // the reply's Date, 0 = none: what the picture's age is judged by (PictureAge.h)
+    unsigned long servedAtMs = 0;    // millis() when it arrived
     CloudFeed::Config config;        // CloudConfig kind only
     std::vector<CloudFeed::CloudAirport> airports; // Airports kind only
     int wxStatus = 0;                // Weather: HTTP status (<= 0 = network failure)
@@ -3383,7 +3387,8 @@ void AircraftManager::RunFetchTask()
                   { "lon", wireloc::Center(req->lon) },
                   { "r", String((int)lround(req->rangeKm)) },
                   { "limit", String(BLIPS_LIMIT) } },
-                CloudFeed::Headers(req->cloudKey, req->otaMem, req->usage, req->bootReason));
+                CloudFeed::Headers(req->cloudKey, req->otaMem, req->usage, req->bootReason),
+                /*wantServedTime=*/true);   // the picture's age is judged by the server's time (PictureAge.h)
         }
 #endif
         else {
@@ -3447,7 +3452,11 @@ void AircraftManager::RunFetchTask()
         }
 #ifdef FEATURE_CLOUD_FEED
         else if (req->cloud) {
-            if (CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch))
+            res->servedEpoch = result.servedEpoch;
+            res->servedAtMs = result.servedAtMs;
+            const long pictureNow = pictureage::NowFor(result.servedEpoch, millis() - result.servedAtMs,
+                                                       (long)time(nullptr));
+            if (CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch, pictureNow))
                 res->ok = true;
             else // schema-version mismatch or malformed body: never wipe the picture over it
                 Serial.println("[WARN] Blipscope Cloud: blips schema mismatch; keeping current picture");
@@ -4436,11 +4445,20 @@ void AircraftManager::ConsumeFetchResult()
         res->ok = false;
     }
     // Rule 2: a picture older than the merge limit on arrival (120 s, the Worker's own limit) is refused the same way.
-    // It matters most for the first picture after a boot, which has no newer one to lose to. No clock: the lag is 0,
-    // and it merges as it always did.
-    if (res->ok && pictureage::RefuseTooOld(pictureage::LagMs((long)time(nullptr), res->dataEpoch))) {
+    // It matters most for the first picture after a boot, which has no newer one to lose to. Its age is measured by the
+    // time in its own reply, not by this board's clock (H74). Neither known: the lag is 0, and it merges.
+    const long pictureNow = pictureage::NowFor(res->servedEpoch, millis() - res->servedAtMs, (long)time(nullptr));
+#ifdef CLOCK_BENCH
+    if (res->ok)
+        Serial.printf("[clock-bench] reply: Date %s, server minus board %ld s, picture %lu s old, %s\n",
+                      res->servedEpoch != 0 ? "present" : "MISSING",
+                      res->servedEpoch != 0 ? pictureNow - (long)time(nullptr) : 0L,
+                      (unsigned long)(pictureage::LagMs(pictureNow, res->dataEpoch) / 1000UL),
+                      pictureage::RefuseTooOld(pictureage::LagMs(pictureNow, res->dataEpoch)) ? "refused" : "merges");
+#endif
+    if (res->ok && pictureage::RefuseTooOld(pictureage::LagMs(pictureNow, res->dataEpoch))) {
         Serial.printf("[feed] refused a picture %lu s old (limit %lu s); keeping current picture\n",
-                      (unsigned long)(pictureage::LagMs((long)time(nullptr), res->dataEpoch) / 1000UL),
+                      (unsigned long)(pictureage::LagMs(pictureNow, res->dataEpoch) / 1000UL),
                       (unsigned long)pictureage::MAX_PICTURE_AGE_S);
         res->ok = false;
     }
@@ -4469,9 +4487,8 @@ void AircraftManager::ConsumeFetchResult()
             // LagMs keeps the old test (a set clock, a t in the past) but SATURATES where the old
             // (unsigned long)(now - t) * 1000UL wrapped on a 32-bit long -- a wrapped lag can read as fresh. Then the
             // newest-merged mark moves, only for a t the clock can vouch for (pictureage::Advance).
-            const long nowEpoch = (long)time(nullptr);
-            dataLagAtMergeMs = pictureage::LagMs(nowEpoch, res->dataEpoch);
-            newestPictureT = pictureage::Advance(newestPictureT, res->dataEpoch, nowEpoch);
+            dataLagAtMergeMs = pictureage::LagMs(pictureNow, res->dataEpoch);
+            newestPictureT = pictureage::Advance(newestPictureT, res->dataEpoch, pictureNow);
         }
         // A REPEATED TILE IS NOT A REPORT (StaleLook.h, rule 6a). The fetch worked, so the poll clock above is stamped;
         // the picture is the one already drawn, so its age runs on.
@@ -4833,12 +4850,15 @@ struct RadarContact {
     bool hasLabel;
     int lbx, lby, lbw, lbh;   // AircraftLabelBox's
 };
-static std::vector<RadarContact> gRadarContacts;
-static std::vector<badgeplace::Contact> gBadgeContacts;
-static std::vector<badgeplace::Avoided> gBadgeAt;
-static std::vector<int> gBadgeOrder;                  // ResolveAll's scratch
-static std::vector<badgeplace::Box> gBadgeObstacles;  // ResolveAll's scratch
-static std::vector<badgeplace::Box> gBadgeLabels;     // ResolveAll's scratch
+// IN PSRAM, NEVER IN FAST MEMORY: held for good, and as plain vectors six of the eight were under ALWAYSINTERNAL's
+// 4,096 B, about 12.8 KB of fast memory (PsramAllocator.h).
+template <typename T> using RadarList = std::vector<T, PsramAllocator<T>>;
+static RadarList<RadarContact> gRadarContacts;
+static RadarList<badgeplace::Contact> gBadgeContacts;
+static RadarList<badgeplace::Avoided> gBadgeAt;
+static RadarList<int> gBadgeOrder;                  // ResolveAll's scratch
+static RadarList<badgeplace::Box> gBadgeObstacles;  // ResolveAll's scratch
+static RadarList<badgeplace::Box> gBadgeLabels;     // ResolveAll's scratch
 
 // THE HOLD (REG_BADGES I5): for each contact the radar placed last frame, its hex and whether its badges were AWAY
 // from PlaceAll's answer -- the one bit the two-answer hold reads. Rebuilt from every radar frame's contacts, so a
@@ -4848,7 +4868,7 @@ struct BadgeHold {
     char hex[16];
     bool away;
 };
-static std::vector<BadgeHold> gBadgeHold, gBadgeHoldNext;
+static RadarList<BadgeHold> gBadgeHold, gBadgeHoldNext;
 
 static bool BadgeWasHome(const String& hex)
 {
@@ -6178,7 +6198,8 @@ void AircraftManager::UpdateBrightness()
     // below is untouched production logic, so a board with auto-dim off still
     // does not dim and the bench run is invalid for the same reason a real
     // night would be. See include/NightOverride.h.
-    const bool night = nightoverride::Resolve(synced && isNightNow(lat, lon, utc));
+    const bool night = nightoverride::Resolve(
+        dimnight::IsNight(synced, hasLocation, [&] { return isNightNow(lat, lon, utc); }));
     nightNow = night; // cached for NightClockActive (same 20 s cadence)
     if (autoDim && night) {
         target = configuredBrightness / 5; // ~20% of day level at night
@@ -12022,7 +12043,8 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
     g.enabled = autoCardEnabled;
     g.clockSynced = utc > 1600000000;   // the same "NTP has set the clock" test the dimming uses
     // The dimming's own night: solar night at the radar centre, the bench override applied the same way.
-    g.night = nightoverride::Resolve(g.clockSynced && isNightNow(lat, lon, utc));
+    g.night = nightoverride::Resolve(
+        dimnight::IsNight(g.clockSynced, hasLocation, [&] { return isNightNow(lat, lon, utc); }));
     g.cardOpen = inDetail;
     g.menuOpen = resetMenu != ResetMenu::Closed;
     g.followOnScreen = screen == Screen::Follow;

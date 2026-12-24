@@ -44,7 +44,7 @@ SOURCES = (MANAGER, HTTP, FEED)
 
 SUCCESS_ARM = ('        if (!result.success) {\n'
                '            Serial.printf("[WARN] %s request failed: %s\\n", sourceName, result.errorMessage.c_str());')
-CLOUD_ARM = ('            if (CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch))\n'
+CLOUD_ARM = ('            if (CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch, pictureNow))\n'
              '                res->ok = true;\n'
              '            else // schema-version mismatch or malformed body: never wipe the picture over it\n'
              '                Serial.println("[WARN] Blipscope Cloud: blips schema mismatch; keeping current picture");\n')
@@ -56,7 +56,7 @@ ROW = '        if (row.size() < 10)'
 PLANTS = [
     ("S1 ParseBlips above the success test", MANAGER,
      [(SUCCESS_ARM, '#ifdef FEATURE_CLOUD_FEED\n'
-                    '        if (req->cloud && CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch)) res->ok = true;\n'
+                    '        if (req->cloud && CloudFeed::ParseBlips(doc, res->aircraft, res->dataEpoch, 0)) res->ok = true;\n'
                     '#endif\n' + SUCCESS_ARM),
       (CLOUD_ARM, '            ;\n')],
      {"T1"}),
@@ -68,7 +68,7 @@ PLANTS = [
              '            result.errorMessage = err.c_str();')],
      {"P1s", "P2s", "P1t", "P2t"}),
     ("S4 a whole body loses its rows", FEED, [(ROW, '        if (row.size() < 11)')],
-     {"C1s", "C1t", "R1", "R2", "R3", "R4", "R5"}),
+     {"C1s", "C1t", "R1", "R2", "R3", "R4", "R5", "V1", "V2"}),
 ]
 
 TEST = os.path.join("test", "host", "test_blips_truncated.cpp")
@@ -76,7 +76,7 @@ SHIM = os.path.join("test", "host", "arduino_shim")
 EXTRACT = os.path.join("test", "host", "extract_blips_parse.py")
 WIRED = os.path.join("test", "host", "check_truncated_body_wired.py")
 INC = "blips_parse_real.inc"
-TEST_COUNT = 15
+TEST_COUNT = 17
 
 
 def ajson():

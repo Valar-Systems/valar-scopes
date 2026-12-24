@@ -176,88 +176,24 @@ int main(int argc, char** argv)
         check(setuptitle::CANT_REACH[0] != '\0', "CONTROL: the can't-reach line is not empty");
     }
 
-    // ---- the title while the portal is up (SetupTitle.h Current; the owner's fix 2, 2026-12-22) ----
-    // A password typed at the setup page that fails used to change nothing on the screen: WiFiManager
-    // keeps the portal open and calls nothing on a failed join. Now the first join-failure reason
-    // recorded AFTER a Save replaces the title; a reason from before the Save never does.
+    // ---- the title while the portal is up (SetupTitle.h Current) -------------------------------------
+    // WHEN a failure may be named after a Save, and the wiring, are test_join_failure.cpp's rows.
     {
         using setuptitle::Current;
+        using joinfail::Verdict;
+        using joinfail::Why;
+        const Verdict none = { Why::None, 0 };
         const uint8_t pw = joinfail::R_4WAY_HANDSHAKE_TIMEOUT;   // 15: what a wrong WPA2 password produces
-        const uint8_t gone = joinfail::R_NO_AP_FOUND;            // 201
-        const uint8_t weak = joinfail::R_HANDSHAKE_TIMEOUT;      // 204
         auto is = [](const setuptitle::Shown& s, const char* t, bool amber, bool failed) {
             return std::string(s.title) == t && s.amber == amber && s.failedSinceSave == failed;
         };
-        check(is(Current(true, 0, false, 3, 4, gone), setuptitle::CANT_REACH, true, false),
-              "W1 saved Wi-Fi, a background reason with no Save: CAN'T REACH WI-FI stays");
-        check(is(Current(false, 0, false, 0, 1, pw), "SETUP", false, false),
-              "W2 first setup, a reason with no Save: SETUP stays");
-        check(is(Current(false, 0, true, 5, 5, pw), "SETUP", false, false),
-              "W3 a Save, and the last reason came BEFORE it: SETUP stays");
-        check(is(Current(false, 0, true, 5, 6, pw), "WRONG PASSWORD", true, true),
-              "W4 first setup, Save, then reason 15: WRONG PASSWORD, amber");
-        check(is(Current(false, 0, true, 5, 6, gone), "NETWORK NOT FOUND", true, true),
-              "W5 Save, then reason 201: NETWORK NOT FOUND");
-        check(is(Current(false, 0, true, 5, 6, weak), "WEAK SIGNAL", true, true),
-              "W6 Save, then reason 204: WEAK SIGNAL");
-        check(is(Current(true, 0, true, 5, 9, pw), "WRONG PASSWORD", true, true),
-              "W7 saved Wi-Fi, Save, then 15: WRONG PASSWORD replaces CAN'T REACH WI-FI");
-        check(is(Current(false, 0, true, 0xFFFFFFFFu, 0, pw), "WRONG PASSWORD", true, true),
-              "W8 the sequence wrapping past 0 still counts as a new reason");
-        check(is(Current(false, 0, false, 0, 0, 0), "SETUP", false, false),
-              "W9 CONTROL: nothing happened -> SETUP, green");
-        const uint32_t s0 = joinfail::ReasonSeq();
-        joinfail::RecordReason(pw);
-        check(joinfail::ReasonSeq() == s0 + 1 && joinfail::LastReason() == pw,
-              "W10 every recorded reason moves the sequence by exactly one");
-        // The wiring, read from the firmware: the Save is marked, and the watcher asks Current(). Comments are
-        // stripped first, so a call that has been commented out does not count.
-        const std::string raw = slurp(root + "/include/WiFiManagerHelpers.h");
-        std::string wmh;
-        for (size_t i = 0; i < raw.size();) {
-            if (raw.compare(i, 2, "/*") == 0) { const size_t e = raw.find("*/", i + 2); i = e == std::string::npos ? raw.size() : e + 2; }
-            else if (raw.compare(i, 2, "//") == 0) { const size_t e = raw.find('\n', i); i = e == std::string::npos ? raw.size() : e; }
-            else wmh += raw[i++];
-        }
-        auto count = [&](const std::string& needle) {
-            int c = 0;
-            for (size_t at = wmh.find(needle); at != std::string::npos; at = wmh.find(needle, at + 1)) ++c;
-            return c;
-        };
-        check(!wmh.empty() && count("wm.setPreSaveConfigCallback(") == 1 && count("setuptitle::Current(") == 1,
-              "W11 the wiring: the Save is marked once and the setup watcher asks setuptitle::Current once (" +
-                  std::to_string(count("wm.setPreSaveConfigCallback(")) + ", " +
-                  std::to_string(count("setuptitle::Current(")) + ")");
-
-        // THE LATCH (screen's review of bb503802). A rejected password is followed by our own disconnects --
-        // arduino-esp32's one retry and WiFiManager's failure path both call WiFi.disconnect() -- and each records
-        // ASSOC_LEAVE (8), which classifies as nothing. Naming the LATEST reason ended a mistyped password on
-        // COULD NOT CONNECT and persisted it. The first CLASSIFIED reason since the Save now holds, and it is held where
-        // every reason is recorded, because a 15 and an 8 can land inside one 100 ms watcher poll.
-        const uint8_t leave = 8;   // WIFI_REASON_ASSOC_LEAVE: classifies as Unknown
-        auto afterSave = [&](std::initializer_list<uint8_t> reasons) {
-            joinfail::MarkSave();
-            const uint32_t at = joinfail::ReasonSeq();
-            for (uint8_t r : reasons) joinfail::RecordReason(r);
-            return Current(false, 0, true, at, joinfail::ReasonSeq(), joinfail::HeldReason());
-        };
-        check(is(afterSave({ pw, leave }), "WRONG PASSWORD", true, true),
-              "W12 Save, 15, then our own disconnect's 8: WRONG PASSWORD stays");
-        check(is(afterSave({ leave, pw }), "WRONG PASSWORD", true, true),
-              "W13 Save, 8, then 15: an unclassified first reason does not latch");
-        check(is(afterSave({ pw, weak }), "WRONG PASSWORD", true, true),
-              "W14 Save, 15, then 204: the FIRST classified cause holds");
-        afterSave({ pw });
-        check(is(afterSave({ gone }), "NETWORK NOT FOUND", true, true),
-              "W15 a second Save releases the latch: Save, 15; Save, 201 -> NETWORK NOT FOUND");
-        check(is(Current(false, 0, true, 5, 6, 0), "SETUP", false, false),
-              "W16 a reason counted since the Save but none held for it: the pre-save title stays");
-        check(count("joinfail::MarkSave(") == 1 && count("joinfail::HeldReason(") == 1 &&
-                  count("joinfail::LastReason(") == 0,
-              "W17 the latch's wiring: the Save calls joinfail::MarkSave once, the watcher names joinfail::HeldReason "
-              "once and LastReason never (" + std::to_string(count("joinfail::MarkSave(")) + ", " +
-                  std::to_string(count("joinfail::HeldReason(")) + ", " +
-                  std::to_string(count("joinfail::LastReason(")) + ")");
+        check(is(Current(false, 0, false, none), "SETUP", false, false), "W1 CONTROL: nothing happened -> SETUP, green");
+        check(is(Current(true, 0, false, none), setuptitle::CANT_REACH, true, false), "W2 saved Wi-Fi, no Save: CAN'T REACH WI-FI");
+        check(is(Current(true, pw, false, none), "WRONG PASSWORD", true, false), "W3 a failure kept by an earlier boot is shown until a Save");
+        check(is(Current(true, pw, true, none), "JOINING...", false, false), "W4 after a Save, before its verdict: JOINING..., green, whatever was up before");
+        check(is(Current(true, 0, true, Verdict{ Why::RejectedTwice, pw }), "WRONG PASSWORD", true, true), "W5 a verdict: its words, amber");
+        check(is(Current(false, 0, true, Verdict{ Why::TimeLimit, joinfail::R_NOT_SAID }), "COULD NOT CONNECT", true, true),
+              "W6 a verdict with no reason still says something");
     }
 
     // ---- inputs from the other side ---------------------------------------------
@@ -288,19 +224,21 @@ int main(int argc, char** argv)
     std::printf("  swept %zu editions x %zu panels\n", products.size(), sizes.size());
 
     // ---- the titles, from the chooser itself ---------------------------------------------
-    // Every string SetupTitle.h can put on the line, collected by asking it for every
-    // (saved, reason) pair -- not a list typed here, which is how a new wording would
+    // Every string SetupTitle.h can put on the line, collected by asking the function the
+    // screen uses, for every (saved, reason, Save, verdict) -- not a list typed here, which is how a new wording would
     // escape the sweep. The 5x7 font is fixed-pitch, 6 px a character at scale 1.
     std::set<std::string> titles;
     for (int s = 0; s <= 1; ++s)
         for (int r = 0; r <= 255; ++r)
-            titles.insert(setuptitle::Text(setuptitle::Choose(s != 0, (uint8_t)r), (uint8_t)r));
+            for (const joinfail::Why why : { joinfail::Why::None, joinfail::Why::TimeLimit })
+                for (const bool saveSeen : { false, true })
+                    titles.insert(setuptitle::Current(s != 0, (uint8_t)r, saveSeen, joinfail::Verdict{ why, (uint8_t)r }).title);
     size_t widest = 0;
     for (const std::string& t : titles) widest = std::max(widest, t.size());
     // CONTROL: the collection saw the lines it exists for.
-    check(titles.size() >= 6 && titles.count("SETUP") && titles.count(setuptitle::CANT_REACH) &&
+    check(titles.size() >= 7 && titles.count("SETUP") && titles.count(setuptitle::JOINING) && titles.count(setuptitle::CANT_REACH) &&
               titles.count("WRONG PASSWORD"),
-          "CONTROL: the chooser yields SETUP, the can't-reach line and every failure line (" +
+          "CONTROL: the chooser yields SETUP, JOINING..., the can't-reach line and every failure line (" +
               std::to_string(titles.size()) + " titles)");
     const int TITLE_H = 8;
     const int TITLE_W = (int)widest * 6;   // the widest real title; the bench and shipping checks below use it
