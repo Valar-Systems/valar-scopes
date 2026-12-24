@@ -1093,7 +1093,10 @@ export const supportHtml = `<!DOCTYPE html>
        never name an aircraft, never say which one you follow, and never carry your
        location. Serving you does reveal some of it: the radar asks for the aircraft
        around your location, rounded to about 1 km, and opening a detail card fetches
-       a representative photo of its type, when there is one. Those requests are logged like any other (below).</p>
+       a representative photo of its type, when there is one. Your Blipscope also looks up
+       details such as type and airline for the aircraft in view, without you opening a card.
+       From firmware 21, it fetches the photo by itself too when an aircraft passes close to
+       you, unless you turn off <b>Open the card by itself</b>. Those requests are logged like any other (below).</p>
     <p><b>It does report usage counts for each device</b> — how often features are
        used, so we know what to improve. How many times a detail card was opened,
        how many times each screen was switched to, how many logbook claims, whether
@@ -1117,7 +1120,7 @@ export const supportHtml = `<!DOCTYPE html>
        it or a short label derived from it, its model and firmware version, which
        Cloudflare data centre answered, and the request itself, including exactly
        what it asked for: for the radar, the area it asked about, rounded to about 1 km;
-       for a detail card, the aircraft's code, its callsign, its position at the time
+       for an aircraft's details, the aircraft's code, its callsign, its position at the time
        (rounded the same way) and the direction it was heading; for a photo, which photo.
        It does not include the network address it came from. Activating a Blipscope
        no longer records the country or network Cloudflare reports. A Blipscope last
