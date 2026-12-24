@@ -15,11 +15,17 @@ BODY_B='{"ok":true,"commit":"x","sitefeed":{"available":true,"stale":false,"age_
 BODY_C='{"ok":true,"commit":"x","sitefeed":{"available":false,"reason":"read_error"}}'
 BODY_D='{"ok":true,"commit":"x","routes":{"stale":false}}'
 BODY_E=''
+BODY_F='{"ok":true,"commit":"x","sitefeed":{"available":true,"stale":false,"age_s":3,"n":4,"dbFlagsBad":0,"ask":"ok","ask_s":2}}'
+BODY_G='{"ok":true,"commit":"x","sitefeed":{"available":true,"stale":true,"age_s":400,"n":0,"dbFlagsBad":0,"ask":"http_429","ask_s":31}}'
+BODY_H='{"ok":true,"commit":"x","sitefeed":{"available":false,"reason":"empty","ask":"timeout","ask_s":9}}'
 EXPECT_A='     sitefeed dbFlagsBad=0/4 age=3s stale=false'
 EXPECT_B='WARN sitefeed dbFlagsBad=1/4 age=3s stale=false'
 EXPECT_C='WARN sitefeed unavailable (read_error)'
 EXPECT_D='WARN sitefeed: /healthz has no sitefeed field'
 EXPECT_E="$EXPECT_D"
+EXPECT_F='     sitefeed dbFlagsBad=0/4 age=3s stale=false ask=ok/2s'
+EXPECT_G='     sitefeed dbFlagsBad=0/0 age=400s stale=true ask=http_429/31s'
+EXPECT_H='WARN sitefeed unavailable (empty) ask=timeout/9s'
 # What (b) must print once the WARN condition is planted out: the same line, unmarked.
 PLANTED_B='     sitefeed dbFlagsBad=1/4 age=3s stale=false'
 
@@ -36,7 +42,7 @@ status() { # <source file> <case> <body>: the return status, which must be 0
   [ "$s" -eq 0 ] || fail "($2) returned $s, not 0"
 }
 
-for c in A B C D E; do
+for c in A B C D E F G H; do
   b="BODY_$c"; e="EXPECT_$c"
   check "$SRC" "$c" "${!b}" "${!e}"
   status "$SRC" "$c" "${!b}"
@@ -56,12 +62,12 @@ else
   else
     printf '%s\n' "$planted" > "$TMP/sitefeed-line.sh"
     check "$TMP/sitefeed-line.sh" "B, planted" "$BODY_B" "$PLANTED_B"
-    for c in A C D E; do
+    for c in A C D E F G H; do
       b="BODY_$c"; e="EXPECT_$c"
       check "$TMP/sitefeed-line.sh" "$c, planted" "${!b}" "${!e}"
     done
   fi
 fi
 
-[ "$rc" -eq 0 ] && printf 'SELFTEST PASSED (5 cases + the plant)\n'
+[ "$rc" -eq 0 ] && printf 'SELFTEST PASSED (8 cases + the plant)\n'
 exit "$rc"
