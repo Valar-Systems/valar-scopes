@@ -29,6 +29,10 @@ std::map<std::string, std::string>& settings()
         {"lb-enabled", "false"},
         {"mqtt", "false"},
         {"ntfy-topic", ""},
+        {"lookup-card", "false"},    // in writing: the firmware reads ABSENT as ON. The owner, 2026-12-23: "web card:
+                                     // website only. It opens by itself there, the same way as on the board. Not on
+                                     // the screens yet." The website's page turns it on; a page that says nothing
+                                     // gets no card that opens by itself. check_autocard_off.mjs holds this line.
         {"wx-layer", "false"},       // in writing: the firmware reads ABSENT as ON, and this renderer has no pixels
                                      // for the layer (docs/wx-device.md, (A)). check_wx_off.mjs refuses its removal.
         {"map-layer", "false"},      // step D, the same in writing (DO1, ruled 2026-11-07): the map is never compiled

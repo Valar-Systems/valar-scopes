@@ -7,8 +7,8 @@
 // including what it sends: every call's init object is kept and checked for headers.
 //   R3  the data path: /blips with the device's query, no header, ~12 a minute; labels default to the type only, so
 //       contacts are drawn with a TYPE label, no aircraft with both its type and its callsign, and the callsign in
-//       the type's place while the type is looked up; /config, /airports, photos and posts never fetched; every
-//       request under /api/v1/blipscope/
+//       the type's place while the type is looked up; /config, /airports and posts never fetched; every request
+//       under /api/v1/blipscope/. The scene offers a photo for EVERY hex, and with no card open none is fetched
 //   R4  /enrich answered 404 (a scene with no type data, as on a board with no lookups): each hex asked at most 3
 //       times; no type line drawn; under the default, callsigns drawn (never a bare dot while the callsign is known)
 //   R5  /enrich answered: type lines drawn
@@ -19,8 +19,10 @@
 //       in TABLE[0] (teal, the one color since the owner's word of 22 Dec) and no other text is; mounted without
 //       either key, that color is never drawn. --r8-only runs it alone;
 //       its sabotage (sabotage_highlight_web.mjs) makes MatchesHighlight false and requires it red
+//   R9  a card opened on a contact fetches THAT contact's photo, exactly once, under /api/v1/blipscope/photo/
+//       (_handoffs/p4/web-photos/REG-web-photos.txt, W5 as amended; R8 there)
 // Exit 0 when every check holds, 1 when one does not, 2 when the instrument could not run, 3 (OUTSIDE) when a check the
-// run must hold never ran: R8a, R8b and R8c in a full run and in --r8-only.
+// run must hold never ran: R8a, R8b and R8c in a full run and in --r8-only, and R9 in a full run.
 import { createRequire } from "node:module";
 import path from "node:path";
 import fs from "node:fs";
@@ -68,8 +70,14 @@ const check = (id, ok, what, key = id) => {
 };
 const R8_KEYS = ["R8a", "R8b", "R8c"];
 
-async function run(label, { enrich, seconds }) {
-  const scene = makeScene({ enrich });
+// W5: every hex offered a photo (the fixture's bytes; only the requests are counted), on the one photo prefix.
+const PREFIX = "/api/v1/blipscope/photo/";
+const FIXTURE = new Uint8Array(fs.readFileSync(path.join(HERE, "fixtures", "photo-240.jpg")));
+const PHOTOS = Object.fromEntries(makeScene().planes.map((p) => [p[0], { path: `${PREFIX}smoke-${p[0]}`, bytes: FIXTURE }]));
+const photoRequests = (scene) => scene.log.map((e) => new URL(e.url, "https://x.invalid/").pathname).filter((p) => p.startsWith(PREFIX));
+
+async function run(label, { enrich, seconds, photos = null }) {
+  const scene = makeScene({ enrich, photos });
   const inits = [];
   globalThis.fetch = (url, init) => { inits.push(init); return scene.fetch(String(url)).then((r) => ({
     status: r.status, arrayBuffer: async () => r.body.buffer.slice(r.body.byteOffset, r.body.byteOffset + r.body.byteLength) })); };
@@ -188,6 +196,43 @@ async function r7() {
   check("R7", /Aborted/.test(what) && said, "wx-layer on stops at the shim's setBuffer: an abort, with its message");
 }
 
+// R9 (_handoffs/p4/web-photos/REG-web-photos.txt, W5, where it is called R8): the scene offers a photo for every hex; a
+// tap on the first callsign label drawn opens a card, and that card's own contact -- read from its title, drawn at text
+// size 2 -- must be the one whose photo is fetched, exactly once, under the prefix. Nothing before the tap.
+async function r9() {
+  const scene = makeScene({ enrich: true, photos: PHOTOS });
+  globalThis.fetch = (url) => scene.fetch(String(url)).then((r) => ({
+    status: r.status, arrayBuffer: async () => r.body.buffer.slice(r.body.byteOffset, r.body.byteOffset + r.body.byteLength) }));
+  delete require.cache[path.join(dir, loader)];
+  const mod = await require(path.join(dir, loader))({ print: () => {}, printErr: () => {} });
+  for (const [k, v] of Object.entries(CONFIG)) mod.ccall("web_config_set", null, ["string", "string"], [k, v]);
+  mod.ccall("web_set_api_base", null, ["string"], [""]);
+  mod._web_start();
+  const planes = makeScene().planes, callsigns = new Set(planes.map((p) => p[1]));
+  const drawn = () => {
+    const ops = mod.HEAPF32.subarray(mod._web_list_ptr() >> 2, (mod._web_list_ptr() >> 2) + mod._web_list_len());
+    const tb = mod._web_text_ptr(), out = [];
+    for (let i = 0; i < ops.length; i += ops[i])
+      if (ops[i + 1] === 11) out.push({ s: Buffer.from(mod.HEAPU8.subarray(tb + ops[i + 8], tb + ops[i + 8] + ops[i + 9])).toString("latin1"),
+                                        x: ops[i + 4], y: ops[i + 5], sx: ops[i + 6] });
+    return out;
+  };
+  let label = null;
+  for (let k = 0; k < 900 && !label; k++) { mod._web_frame(); await sleep(16); label = drawn().find((t) => t.sx === 1 && callsigns.has(t.s)); }
+  if (!label) { console.log("INSTRUMENT: R9: no callsign label was drawn in 900 frames"); process.exit(2); }
+  const before = photoRequests(scene).length;
+  mod._web_touch(1, label.x, label.y);
+  for (let i = 0; i < 3; i++) { mod._web_frame(); await sleep(16); }
+  mod._web_touch(0, label.x, label.y);
+  for (let i = 0; i < 240; i++) { mod._web_frame(); await sleep(16); }
+  const title = drawn().find((t) => t.sx === 2 && callsigns.has(t.s));
+  if (!title) { console.log(`INSTRUMENT: R9: tapping ${label.s}'s label opened no card`); process.exit(2); }
+  const want = PHOTOS[planes.find((p) => p[1] === title.s)[0]].path, got = photoRequests(scene);
+  console.log(`R9: ${path.basename(dir)}; tapped ${label.s}'s label, the card for ${title.s} opened; photo requests ${before} before, ${got.length} after`);
+  check("R9", before === 0 && got.length === 1 && got[0] === want,
+        `the card fetches its own photo once, under the prefix: ${got.join(", ") || "none"} (want ${want})`);
+}
+
 function verdict(required) {
   const missing = required.filter((k) => !present.has(k));
   if (missing.length) {
@@ -223,7 +268,7 @@ const planes = makeScene().planes;
 const types = new Set(planes.map((p) => p[2]));
 try {
   // R3 + R5 (enrich answered), then R6 on the same module
-  const a = await run("R3/R5", { enrich: true, seconds: quick ? 25 : 70 });
+  const a = await run("R3/R5", { enrich: true, seconds: quick ? 25 : 70, photos: PHOTOS });
   const blips = a.scene.log.filter((r) => r.url.startsWith("/api/v1/blipscope/blips?"));
   const q = blips.length ? new URL(blips[0].url, "https://x.invalid/").searchParams : new URLSearchParams();
   check("R3", a.scene.log.every((r) => r.url.startsWith("/api/v1/blipscope/blips?") || r.url.startsWith("/api/v1/blipscope/enrich/")),
@@ -251,6 +296,8 @@ try {
   const lookedUp = a.text.filter((s) => CALLSIGN.test(s) && !types.has(s)).length;
   check("R3", lookedUp >= 1, `callsigns drawn while their type is looked up: ${lookedUp}`);
   check("R3", a.net[2] >= 2 && a.net[5] === 0, `config and airports answered locally (${a.net[2]}), none from the loop`);
+  check("R3", photoRequests(a.scene).length === 0,
+        `no photo fetched with no card open, though every hex offers one: ${photoRequests(a.scene).length} photo request(s)`);
   check("R5", a.text.some((s) => types.has(s)), `type lines drawn: ${a.text.filter((s) => types.has(s)).join(" ") || "(none)"}`);
   const before = a.scene.log.length, local0 = a.mod.HEAPU32[(a.mod._web_net_stats() >> 2) + 2];
   const st = a.mod.ccall("web_http_probe", "number", ["string"], ["https://elsewhere.invalid/api/v1/blipscope/blips"]);
@@ -276,10 +323,13 @@ try {
   // R8, on two fresh modules of its own
   await r8();
 
+  // R9, on a fresh module: open whichever contact's card a tap on its label opens, and read the photo requests
+  await r9();
+
   // R7, on a fresh module: last, because an abort leaves its module dead
   await r7();
 } catch (e) {
   console.log("INSTRUMENT: " + (e && e.stack || e));
   process.exit(2);
 }
-verdict(R8_KEYS);
+verdict([...R8_KEYS, "R9"]);

@@ -3976,6 +3976,44 @@ exit 1
 )
 note_block $? "portal lockdown: the refused setup routes and their wiring"
 
+# W2/W3 (#799): the web build's photo decode (tools/web-renderer/web/web_jpg.cpp over LovyanGFX's own lgfx_tjpgd.c)
+# against Pillow's, and the fixtures CI's card_photo.mjs grades the wasm against. No workflow runs this, so this block is
+# the one place that band is re-graded before a merge. It needs Pillow, a host C compiler beside $CXX and a LovyanGFX
+# under .pio/libdeps; where any is missing the block is BLIND (exit 2), never a pass -- WSL's python3 has no Pillow.
+# The script's exits pass through: 0 every row as predicted, 1 a row off, 2 the rig. The compiler's bin goes first on
+# PATH: without it the MinGW CLI loads Git Bash's 64-bit DLLs and dies 0xC000007B before printing a row.
+echo
+echo "== W2/W3: the web photo decode against Pillow (web_jpg_fidelity.py) =="
+(
+JPG_LIBDEPS="$(ls -d "$ROOT"/.pio/libdeps/*/LovyanGFX 2>/dev/null | head -1)"
+case "$CXX" in
+  *clang++*) JPG_CC="${CXX%clang++*}clang${CXX##*clang++}" ;;
+  *g++*)     JPG_CC="${CXX%g++*}gcc${CXX##*g++}" ;;
+  *)         JPG_CC="" ;;
+esac
+if [ -z "$PY" ] || ! "$PY" -I -c "import PIL" >/dev/null 2>&1; then
+  echo "BLIND: no python with Pillow, so W2/W3 cannot run. This is the RIG, not the decode."
+  exit 2
+fi
+if [ -z "$JPG_CC" ] || ! command -v "$JPG_CC" >/dev/null 2>&1; then
+  echo "BLIND: no host C compiler beside $CXX, so W2/W3 cannot run. This is the RIG, not the decode."
+  exit 2
+fi
+if [ -z "$JPG_LIBDEPS" ]; then
+  echo "BLIND: no LovyanGFX under .pio/libdeps (build any env first), so W2/W3 cannot run. This is the RIG, not the decode."
+  exit 2
+fi
+PATH="$(dirname "$(command -v "$CXX")"):$PATH" CC="$JPG_CC" CXX="$CXX" \
+  "$PY" -I "$ROOT/test/host/web_jpg_fidelity.py" --libdeps "$(dirname "$JPG_LIBDEPS")"
+rc=$?
+if [ "$rc" -gt 2 ]; then
+  echo "FAIL: web_jpg_fidelity.py did not run (exit $rc). This is the RIG, not the decode."
+  exit 2
+fi
+exit "$rc"
+)
+note_block $? "W2/W3: the web photo decode against Pillow (web_jpg_fidelity.py)"
+
 echo
 if [ -n "$RIG_BLOCKS$FAILED_BLOCKS" ]; then
   echo "FAILED BLOCKS:"

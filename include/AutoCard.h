@@ -26,9 +26,9 @@ namespace autocard {
  *  release image ever wrote it), so this default reaches every device with no ConfigMigration step; read it through
  *  configmigration::ResolveToggle and nothing else, on the device and on the config page alike. A later change of
  *  this default needs a ConfigMigration entry (a default only reaches keys that were never saved).
- *  Web and kiosk on, decided by the owner 2026-12-08: the web build compiles this code and leaves lookup-card unset,
- *  so this default applies there too. tools/web-renderer/check_autocard_on.mjs (run by build.sh) refuses a web stub
- *  that turns it off, and refuses this default becoming false. */
+ *  Not in the web build, which compiles this code too: it says lookup-card "false" in writing (the owner, 2026-12-23:
+ *  the website only, not the screens), and the website's page turns it on for itself.
+ *  tools/web-renderer/check_autocard_off.mjs (run by build.sh) refuses a web build that does not say so. */
 constexpr bool DEFAULT_ON = true;
 
 /** How long an untouched auto card stays: 15 s from its photo being on the screen, decided by the owner 2026-12-10 (it was
