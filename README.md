@@ -39,6 +39,8 @@ The original Valar Scope: a small flight radar that sits on your desk and shows 
 | <img src="docs/images/blipscope-radar-closeup.jpg" alt="Radar screen with a military contact flagged MIL and nearest/highest/fastest highlights" width="260"> | <img src="docs/images/blipscope-photo-card.jpg" alt="Aircraft photo card for a military Beech King Air" width="260"> | <img src="docs/images/blipscope-detail-card.jpg" alt="Detail card: type, operator, distance, registration and altitude" width="260"> |
 | | <img src="docs/images/blipscope-route-map.jpg" alt="Route map tracking a flight from Los Angeles to Vancouver" width="260"> | |
 
+Aircraft photo on the card: [Beechcraft Super King Air 200 N888HT](https://commons.wikimedia.org/wiki/File:Beechcraft_Super_King_Air_200_N888HT_C-N_BB444_%285470180368%29.jpg) by Tomás Del Coro, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/), cropped and darkened. All photo credits: [scopes.valarsystems.com/credits](https://scopes.valarsystems.com/credits).
+
 - **Live radar view** — aircraft plotted around your location, with fading trails, type-aware heading markers (helicopters, gliders, and heavies each draw differently), and altitude-based colour coding.
 - **Tap to inspect** — touch an aircraft to open a detail card with callsign, type, operator, registration, route, altitude, speed, and a photo. Pin one to keep tracking it.
 - **List & stats screens** — swipe between the radar, a list of everything in range, and at-a-glance statistics.
