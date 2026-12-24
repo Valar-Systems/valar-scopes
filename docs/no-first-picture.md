@@ -123,3 +123,24 @@ Set My own ADS-B receiver to an address where nothing answers, then restart. Not
 - **V4, the fix, on a board that has no key** (Blipscope Cloud, a location saved): NEEDS VERIFY with the address row, 75 to 80 s after
   the first picture request, and never NO DATA before it. The key cannot be taken off through the settings page, so this needs a
   board that never had one.
+
+### As read on the board, 2026-12-24
+
+One 1.28 that never had a key, with v20, then main (6a38e584), then this change (built from a262a18b; its changed source lines are
+the ones on this branch today). The line was read from the board's own screen copy.
+
+| row | read | verdict |
+|---|---|---|
+| v20, 100 s and 200 s after a restart | rings and a sweep, no aircraft, no line | the fault, in v20 too |
+| V1, main | no line in 40 readings, 33 to 228 s after the restart | as predicted |
+| V2, the fix, after a restart | none, then NO DATA, and it stayed | as predicted |
+| V2, the time, from a settings save | NO DATA 77 s after the save | as predicted |
+| V3, the fix | NO DATA, the first answer, no line 1 to 2 s later; three planes in a picture taken 8 to 11 s after they were first sent | the line as predicted; the 10 s for the planes fits, but is not shown to the second |
+| V4, the fix, first run | STALE 37 to 39 s after the save, NEEDS VERIFY with the address row after 67 to 69 s, never NO DATA | **not as predicted** |
+| V4 again, after a restart | none, then NEEDS VERIFY with the address row 78 to 79 s after the save; never STALE, never NO DATA | as predicted |
+
+**V4's first run tested another case.** V3 had just given the board a picture. From then on both times count from the last picture,
+about 6 to 8 s before the save: STALE at 45 s, 75 s for rule 8. A save starts the 75 s again only while nothing has been merged. That
+is the code as written; the order of the rows was wrong. The second run was registered before it ran, and restarted the board first.
+
+Not read: the FEED row on the Stats screen, and whether the sweep stands still (the host rows cover the ladder that both read).
