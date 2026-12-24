@@ -33,7 +33,8 @@ PAGE = os.path.join("src", "ConfigurationWebServer.cpp")
 README = "README.md"
 # every file check_autocard_open.py reads, so a planted copy can be checked on its own
 FEED = os.path.join("src", "CloudFeed.cpp")
-READS = [SOURCE, FEED, PAGE, HEADER, README, os.path.join("docs", "autocard.md"), os.path.join("proxy", "photos", "manifest.json"),
+ALLOC = os.path.join("include", "PsramAllocator.h")   # S19: the radar's lists
+READS = [SOURCE, FEED, PAGE, HEADER, ALLOC, README, os.path.join("docs", "autocard.md"), os.path.join("proxy", "photos", "manifest.json"),
          os.path.join("proxy", "src", "photolicense.ts"), os.path.join("proxy", "src", "enrich.ts")]
 TEST = os.path.join("test", "host", "test_autocard.cpp")
 CHECK = os.path.join("test", "host", "check_autocard_open.py")
@@ -130,6 +131,14 @@ PLANTS = [
      "heap_caps_malloc(cap * sizeof(autocard::Candidate), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)", {"S18"}),
     ("X-MEM2 a vector of candidates comes back", SOURCE, BLOCK,
      "    static std::vector<autocard::Candidate> kept;\n" + BLOCK, {"S18"}),
+    ("X-MEM3 one radar list is a plain vector again", SOURCE, "static RadarList<badgeplace::Avoided> gBadgeAt;",
+     "static std::vector<badgeplace::Avoided> gBadgeAt;", {"S19"}),
+    ("X-MEM4 the two hold lists are plain vectors again", SOURCE, "static RadarList<BadgeHold> gBadgeHold, gBadgeHoldNext;",
+     "static std::vector<BadgeHold> gBadgeHold, gBadgeHoldNext;", {"S19"}),
+    ("X-MEM6 the alias itself is a plain vector", SOURCE, "using RadarList = std::vector<T, PsramAllocator<T>>;",
+     "using RadarList = std::vector<T>;", {"S19"}),
+    ("X-MEM5 the radar's allocator asks for fast memory", ALLOC, "n * sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT",
+     "n * sizeof(T), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT", {"S19"}),
     ("X-TXT1 README.md says 30 seconds", README, H1, "a photo of its type shows for about 30 seconds\n\n" + H1, {"S11"}),
     ("X-TXT2 the settings page has its own number", PAGE, PRINTS, SAYS, {"S11"}),
     ("X-TXT3 the settings page says its photo again", PAGE, PRINTS, "its photo shows for about %LOOKUP_CARD_S% seconds", {"S11", "S14"}),
@@ -149,10 +158,10 @@ PLANTS = [
     ("X-SW6 the details page asks the flag itself", SOURCE, BEHIND_IT, "        if (tracked.photoRepresentative) {\n", {"S16", "S17"}),
     ("X-SW7 the feed calls every photo a library photo", FEED, PK, "!out.photoPath.isEmpty()", {"S16"}),
     ("X-SV1 the card asks the touch clock again", SOURCE, MARKED,
-     "        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {\n", {"S19"}),
-    ("X-SV2 a settings save goes through NoteTouch", SOURCE, RESTS, "    NoteTouch(millis());\n" + RESTS, {"S19"}),
-    ("X-SV3 a new card keeps the last one's mark", SOURCE, CLEARS, "", {"S19"}),
-    ("X-SV4 a touch stamps the clock and never marks the card", SOURCE, MARKS, "", {"S19"}),
+     "        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {\n", {"S20"}),
+    ("X-SV2 a settings save goes through NoteTouch", SOURCE, RESTS, "    NoteTouch(millis());\n" + RESTS, {"S20"}),
+    ("X-SV3 a new card keeps the last one's mark", SOURCE, CLEARS, "", {"S20"}),
+    ("X-SV4 a touch stamps the clock and never marks the card", SOURCE, MARKS, "", {"S20"}),
 ]
 
 
@@ -165,7 +174,7 @@ def check_red(output):
     m = re.search(r"^S1 .*forbidden calls found: (.*)$", output, re.M)
     if m and m.group(1).strip() != "none":
         red.add("S1")
-    return red | {m.group(1) for m in re.finditer(r"^(S(?:[3-9]|1[0-9])) .*: False$", output, re.M)}
+    return red | {m.group(1) for m in re.finditer(r"^(S(?:[3-9]|1[0-9]|20)) .*: False$", output, re.M)}
 
 
 def build_and_run(root, tmp, tag):

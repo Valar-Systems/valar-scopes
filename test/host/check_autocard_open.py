@@ -50,13 +50,15 @@ THE OWNER, THE 1.28's FAST MEMORY (2026-12-12, the running sum). S18: the candid
 (heap_caps_malloc with MALLOC_CAP_SPIRAM), never a std::vector of candidates: a vector reserved at 2 x MAX_AIRCRAFT was
 960 B, under ALWAYSINTERNAL's 4,096 B, so internal, held for good. S12 now also asks that the block is grown to hold every
 contact the map holds (trackedAircraft.size() > candCap -> std::max(trackedAircraft.size(), ...)).
+S19: the radar's eight per-frame lists take include/PsramAllocator.h (RadarList), none is a plain vector, and that allocator
+asks for MALLOC_CAP_SPIRAM first. Six of them were under 4,096 B each, about 12.8 KB of fast memory held for good.
 
-ONLY A TOUCH MAKES IT THE OWNER'S (docs/autocard-save.md). S19: UpdateAutoCard goes by the mark autoCardGlass, not by the touch
+ONLY A TOUCH MAKES IT THE OWNER'S (docs/autocard-save.md). S20: UpdateAutoCard goes by the mark autoCardGlass, not by the touch
 clock, which a settings save also stamps. The mark is set in NoteTouch and nowhere else, ProcessTouchSample calls that first
 for a touched sample, AutoOpenCard clears it, and Initialise neither sets it nor calls NoteTouch. CONTROL: Initialise's own
 stamp of the touch clock is found.
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S19 off; 2 the rig (a
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S20 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -102,7 +104,8 @@ def main():
         print(__doc__)
         return 2
     text = {}
-    for rel in ("src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "README.md", "docs/autocard.md",
+    for rel in ("src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "include/PsramAllocator.h",
+                "README.md", "docs/autocard.md",
                 "proxy/photos/manifest.json", "proxy/src/photolicense.ts", "proxy/src/enrich.ts"):
         try:
             text[rel] = open(f"{sys.argv[1]}/{rel}", encoding="utf-8").read()
@@ -249,9 +252,25 @@ def main():
             and every_line.count("autoCardGlass = true;") == 1 and "autoCardGlass = false;" in code
             and re.search(r"if \(touched\) \{\s*NoteTouch\(now\);", glass) is not None
             and "NoteTouch(" not in init and "autoCardGlass" not in init)
-    print(f"S19 only a touched sample makes an auto card the owner's, never a settings save: {ours}")
+    print(f"S20 only a touched sample makes an auto card the owner's, never a settings save: {ours}")
+    lists = ("gRadarContacts", "gBadgeContacts", "gBadgeAt", "gBadgeOrder", "gBadgeObstacles", "gBadgeLabels", "gBadgeHold",
+             "gBadgeHoldNext")
+    code = strip_comments(src)
+    decl = {m.group(2): m.group(1) for m in re.finditer(r"\nstatic (\w[\w:]*)<[^;\n]*>\s+(g\w+)[^;\n]*;", code)}
+    decl.update({n: m.group(1) for m in re.finditer(r"\nstatic (\w[\w:]*)<[^;\n]*>\s+(g\w+(?:,\s*g\w+)+);", code)
+                 for n in re.split(r",\s*", m.group(2))})
+    missing = [n for n in lists if n not in decl]
+    if missing:
+        print(f"RIG: S19 found no declaration of {', '.join(missing)}")
+        return 2
+    plain = [n for n in lists if decl[n] != "RadarList"]
+    alloc = strip_comments(text["include/PsramAllocator.h"])
+    first = re.search(r"heap_caps_malloc\(([^;]*)\);", alloc)
+    radar = (not plain and code.count("template <typename T> using RadarList = std::vector<T, PsramAllocator<T>>;") == 1
+             and first is not None and "MALLOC_CAP_SPIRAM" in first.group(1))
+    print(f"S19 the radar's {len(lists)} lists live in PSRAM (plain vectors: {', '.join(plain) or 'none'}): {radar}")
     ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts and every
-          and caption and not old and served and decided and one and psram and ours)
+          and caption and not old and served and decided and one and psram and radar and ours)
     return 0 if ok else 1
 
 

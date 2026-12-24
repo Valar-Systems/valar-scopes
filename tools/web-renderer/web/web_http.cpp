@@ -121,9 +121,20 @@ int Fetch(const std::string& target, std::string& body)
 String HttpRequestManager::BuildQueryString(const std::vector<std::pair<String, String>>& params) const { return Query(params); }
 String HttpRequestManager::ReadBodyYielding(HTTPClient&) { return String(); }
 
+// The served time (HttpRequestManager.h, wantServedTime; H74) is not available here: the page's fetch hands back no
+// headers. So servedEpoch stays 0 and a picture's age is judged by the browser's clock, as it always was on the page.
+// A manual build compiles an OLDER release's firmware with this file, and there the parameter does not exist yet:
+// HttpDate.h came in with it, so its presence says which declaration is being met.
+#if __has_include("HttpDate.h")
+#define WANT_SERVED_TIME , bool
+#define SERVED_TIME_UNASKED , false
+#else
+#define WANT_SERVED_TIME
+#define SERVED_TIME_UNASKED
+#endif
 HttpResult HttpRequestManager::GetJsonImpl(const String& url, JsonDocument& doc, const JsonDocument* filter,
                                            const std::vector<std::pair<String, String>>& params,
-                                           const std::vector<std::pair<String, String>>&)
+                                           const std::vector<std::pair<String, String>>& WANT_SERVED_TIME)
 {
     bool isBlips = false;
     const std::string target = Route(url, params, isBlips);
@@ -147,15 +158,15 @@ HttpResult HttpRequestManager::GetJsonImpl(const String& url, JsonDocument& doc,
 
 HttpResult HttpRequestManager::GetJson(const String& url, JsonDocument& doc,
                                        const std::vector<std::pair<String, String>>& params,
-                                       const std::vector<std::pair<String, String>>& headers)
+                                       const std::vector<std::pair<String, String>>& headers WANT_SERVED_TIME)
 {
-    return GetJsonImpl(url, doc, nullptr, params, headers);
+    return GetJsonImpl(url, doc, nullptr, params, headers SERVED_TIME_UNASKED);
 }
 HttpResult HttpRequestManager::GetJson(const String& url, JsonDocument& doc, const JsonDocument& filter,
                                        const std::vector<std::pair<String, String>>& params,
                                        const std::vector<std::pair<String, String>>& headers)
 {
-    return GetJsonImpl(url, doc, &filter, params, headers);
+    return GetJsonImpl(url, doc, &filter, params, headers SERVED_TIME_UNASKED);
 }
 // Get() is the photo path (and nothing else on the cloud build): photos are not part of the web renderer.
 HttpResult HttpRequestManager::Get(const String&, const std::vector<std::pair<String, String>>&,

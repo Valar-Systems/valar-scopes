@@ -1,4 +1,5 @@
 #include "HttpRequestManager.h"
+#include "HttpDate.h"
 #include "NetWatchdog.h"
 #include "BodyCap.h"
 
@@ -341,7 +342,8 @@ HttpResult HttpRequestManager::Get(const String& url, const std::vector<std::pai
 
 HttpResult HttpRequestManager::GetJsonImpl(const String& url, JsonDocument& doc, const JsonDocument* filter,
                                            const std::vector<std::pair<String, String>>& params,
-                                           const std::vector<std::pair<String, String>>& headers)
+                                           const std::vector<std::pair<String, String>>& headers,
+                                           bool wantServedTime)
 {
     HttpResult result{ false, 0, "", "" };
 
@@ -366,7 +368,10 @@ HttpResult HttpRequestManager::GetJsonImpl(const String& url, JsonDocument& doc,
     // Cache-Control: the Missileer /config poll honours the server's max-age
     // (Fable, 2026-09-23) -- it is the HOLD kill-switch cadence, so the device
     // must follow the number the server chose rather than a baked one.
-    static const char* kCollectHeaders[] = { "Transfer-Encoding", "X-Cache", "X-Upstream", "Cache-Control" };
+    // Date, LAST, and only for a caller that asked: the picture poll judges a picture's age by it (PictureAge.h NowFor).
+    static const char* kCollectHeaders[] = { "Transfer-Encoding", "X-Cache", "X-Upstream", "Cache-Control", "Date" };
+    const size_t collectAll = sizeof(kCollectHeaders) / sizeof(kCollectHeaders[0]);
+    const size_t collectCount = wantServedTime ? collectAll : collectAll - 1;
     const unsigned long reqStartMs = millis();
     int responseCode = 0;
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -376,7 +381,7 @@ HttpResult HttpRequestManager::GetJsonImpl(const String& url, JsonDocument& doc,
         http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
         http.setConnectTimeout(5000);
         http.setTimeout(5000);
-        http.collectHeaders(kCollectHeaders, 4);
+        http.collectHeaders(kCollectHeaders, collectCount);
         for (const auto& header : headers)
             http.addHeader(header.first, header.second);
         responseCode = http.GET();
@@ -398,6 +403,11 @@ HttpResult HttpRequestManager::GetJsonImpl(const String& url, JsonDocument& doc,
         result.cacheState = http.header("X-Cache");
         result.upstream = http.header("X-Upstream");
         result.cacheControl = http.header("Cache-Control");
+        if (wantServedTime) {
+            // Parsed here, so no String is kept. The headers have just arrived; the body may take seconds more.
+            result.servedEpoch = httpdate::Parse(http.header("Date").c_str());
+            result.servedAtMs = result.servedEpoch != 0 ? millis() : 0;
+        }
         DeserializationError err;
         const unsigned long parseStartMs = millis();
         const int bodyLen = http.getSize();
@@ -477,14 +487,14 @@ HttpResult HttpRequestManager::GetJsonImpl(const String& url, JsonDocument& doc,
     return result;
 }
 
-HttpResult HttpRequestManager::GetJson(const String& url, JsonDocument& doc, const std::vector<std::pair<String, String>>& params, const std::vector<std::pair<String, String>>& headers)
+HttpResult HttpRequestManager::GetJson(const String& url, JsonDocument& doc, const std::vector<std::pair<String, String>>& params, const std::vector<std::pair<String, String>>& headers, bool wantServedTime)
 {
-    return GetJsonImpl(url, doc, nullptr, params, headers);
+    return GetJsonImpl(url, doc, nullptr, params, headers, wantServedTime);
 }
 
 HttpResult HttpRequestManager::GetJson(const String& url, JsonDocument& doc, const JsonDocument& filter, const std::vector<std::pair<String, String>>& params, const std::vector<std::pair<String, String>>& headers)
 {
-    return GetJsonImpl(url, doc, &filter, params, headers);
+    return GetJsonImpl(url, doc, &filter, params, headers, false);
 }
 
 HttpResult HttpRequestManager::GetSecure(const String& url, const char* caCert,

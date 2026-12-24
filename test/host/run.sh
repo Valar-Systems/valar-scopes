@@ -2308,6 +2308,118 @@ fi
 )
 note_block $? "the board's own share of a slower pace"
 
+# The night the panel dims for (docs/no-location-dim.md): the rule; that the dim and the auto card ask it with the saved
+# location (check_dim_night_wired.py); and the plants (test/host/sabotage_dim_night.py), each with its own red rows.
+echo
+echo "== The night the panel dims for (DimNight.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_dim_night.cpp" -o "$OUT/test_dim_night.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: test_dim_night did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_dim_night.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: test_dim_night did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the dim's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_dim_night_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_dim_night.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the night the panel dims for"
+
+# A percent sign in a saved box (docs/config-percent.md): the library's placeholder routine over the real settings page;
+# that the page's file uses the one HtmlEscape (check_config_percent_wired.py); and the plants
+# (test/host/sabotage_config_percent.py), each with its own red rows.
+echo
+echo "== A percent sign in a saved settings box (HtmlEscape.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -I"$ROOT/include" -I"$ROOT/test/host/arduino_shim" "$ROOT/test/host/test_config_percent.cpp" \
+      -o "$OUT/test_config_percent.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: test_config_percent did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_config_percent.exe" "$ROOT/src/ConfigurationWebServer.cpp"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: test_config_percent did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the page's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_config_percent_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_config_percent.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "a percent sign in a saved settings box"
+
+# The MQTT task's waits (include/MqttWait.h): the pause and the gaps; that MqttPublisher uses them and the reply wait fits under
+# the watchdog (check_mqtt_wait_wired.py); and the plants (test/host/sabotage_mqtt_wait.py), each with its own red rows.
+echo
+echo "== The MQTT waits: a silent broker cannot hold core 0 (MqttWait.h) =="
+(
+  fail=0
+for name in test_mqtt_wait; do
+  if ! "$CXX" $FLAGS "$ROOT/test/host/$name.cpp" -o "$OUT/$name.exe" 2>"$OUT/build.log"; then
+    echo "FAIL: $name did not compile"
+    cat "$OUT/build.log"
+    exit 2
+  fi
+  "$OUT/$name.exe"
+  rc=$?
+  if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+    echo "FAIL: $name did not run (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+done
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the MQTT waits' wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_mqtt_wait_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_mqtt_wait.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "the MQTT waits"
+
 # WD5o, the dot marker's black outline (docs/wx-device.md, WD5 addendum 3): the construction is read from
 # src/AircraftManager.cpp and rasterised with LovyanGFX's fillCircle, ported. The bench cannot grade it, since
 # markers are triangles by default. Its sabotages: test/host/sabotage_wx_outline.py, run below.
@@ -2355,6 +2467,18 @@ fi
 rc=$?
 if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
   echo "FAIL: the picture age tests did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_http_date.cpp" -o "$OUT/test_http_date.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the HTTP Date tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_http_date.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the HTTP Date tests did not run (exit $rc). This is the RIG, not the code."
   exit 2
 fi
 [ "$rc" -ne 0 ] && fail=1

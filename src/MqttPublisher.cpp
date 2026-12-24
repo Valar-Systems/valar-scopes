@@ -51,9 +51,10 @@ void MqttPublisher::Run()
     const String clientId = DeviceIdentity::Name();
     Config cfg;
     bool haveCfg = false;
-    unsigned long lastConnectAttempt = 0;
+    mqttwait::Retry retry;
 
     client.setBufferSize(1024); // headroom for the summary + HA discovery configs
+    client.setSocketTimeout(mqttwait::REPLY_WAIT_S);
 
     for (;;) {
         // pick up a new config without blocking; reconnect on change
@@ -63,7 +64,7 @@ void MqttPublisher::Run()
             delete nc;
             haveCfg = true;
             if (client.connected()) client.disconnect();
-            lastConnectAttempt = 0; // allow an immediate (re)connect with the new settings
+            mqttwait::NewSettings(retry); // allow an immediate (re)connect with the new settings
         }
 
         const bool ready = haveCfg && cfg.enabled && !cfg.host.isEmpty() &&
@@ -76,12 +77,10 @@ void MqttPublisher::Run()
 
         if (!client.connected()) {
             connectedFlag = false;
-            const unsigned long now = millis();
-            if (now - lastConnectAttempt < 5000) { // back off between attempts
+            if (!mqttwait::Due(retry, millis())) { // back off between attempts
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
             }
-            lastConnectAttempt = now;
 
             client.setServer(cfg.host.c_str(), cfg.port);
             net.setConnectionTimeout(3000); // cap a dead-broker connect at 3s
@@ -92,13 +91,15 @@ void MqttPublisher::Run()
             const bool ok = client.connect(clientId.c_str(), user, pass,
                                            cfg.statusTopic.c_str(), 0, true, "offline");
             if (ok) {
+                mqttwait::Connected(retry, millis());
                 client.publish(cfg.statusTopic.c_str(), "online", true);
                 connectedFlag = true;
                 justConnected = true;
                 Serial.printf("[mqtt] connected to %s:%u\n", cfg.host.c_str(), cfg.port);
             } else {
-                Serial.printf("[mqtt] connect to %s:%u failed (state %d)\n",
-                              cfg.host.c_str(), cfg.port, client.state());
+                mqttwait::Failed(retry, millis()); // read again: the try itself can take seconds
+                Serial.printf("[mqtt] connect to %s:%u failed (state %d); next try in %lu s\n",
+                              cfg.host.c_str(), cfg.port, client.state(), (unsigned long)(retry.gapMs / 1000));
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
             }

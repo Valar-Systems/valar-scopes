@@ -8,6 +8,8 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 
+#include "MqttWait.h"
+
 // Minimal MQTT transport for the Home Assistant integration. All the socket work
 // -- connecting (which can block when the broker is unreachable), keepalive, and
 // publishing -- runs on a dedicated FreeRTOS task so it never stalls the render
@@ -42,7 +44,9 @@ public:
     bool ConsumeJustConnected();
 
 private:
-    WiFiClient net;
+    // One tick (1 ms) whenever nothing is waiting, so a silent broker cannot hold core 0 (MqttWait.h).
+    static void PauseOneTick() { vTaskDelay(1); }
+    mqttwait::PausingClient<WiFiClient, PauseOneTick> net;
     PubSubClient client{net};
 
     TaskHandle_t taskHandle = nullptr;

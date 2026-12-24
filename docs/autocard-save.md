@@ -20,14 +20,15 @@ Not changed: how long a card stays, when one opens, what a real touch does, the 
 
 ## Predictions
 
-One new row in `test/host/check_autocard_open.py`:
+One new row in `test/host/check_autocard_open.py` (registered as S19; renamed S20 when main came in with an S19 of its own,
+the radar's lists in PSRAM; nothing else in the row changed):
 
-- **S19** the card becomes the owner's from the mark alone; the mark is set only in `NoteTouch`, cleared in `AutoOpenCard`, and
+- **S20** the card becomes the owner's from the mark alone; the mark is set only in `NoteTouch`, cleared in `AutoOpenCard`, and
   `Initialise` neither sets it nor calls `NoteTouch`.
 
-On main: S19 False, S1 and S3 to S18 as they are now. After the fix: every row True.
+On main: S20 False, S1 and S3 to S18 as they are now. After the fix: every row True.
 
-Sabotages (`test/host/sabotage_autocard.py`), each red in S19 and nothing else:
+Sabotages (`test/host/sabotage_autocard.py`), each red in S20 and nothing else:
 
 | plant | break |
 |---|---|

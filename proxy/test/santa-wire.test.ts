@@ -114,7 +114,7 @@ describe("Santa on the wire (registration section 7)", () => {
     const nowMs = Date.now();
     fetchMock.get(LOL).intercept({ path: "/v2/lat/35.00/lon/139.00/dist/24" }).reply(200, pointBody([makeAc({ lat: 35.0, lon: 139.0 })], nowMs));
     const { text } = await blips("35.00", "139.00", 40, 40, outside());
-    const row = ["4b1817", "SWR123", 350000, 1390000, 37000, 451, 231, -704, 4, 2];
+    const row = ["4b1817", "SWR123", 350000, 1390000, 37000, 451, 231, -704, 4, 2, ""];
     expect(text).toBe(JSON.stringify({ v: 1, t: Math.floor(nowMs / 1000), n: 1, a: [row] }));
   });
 
