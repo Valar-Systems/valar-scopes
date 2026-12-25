@@ -124,3 +124,32 @@ npx tsx scripts/emit-derivation-fixture.ts   --out    test/fixtures/derivation.j
 # drift check (exit 1 on drift):
 npx tsx scripts/emit-derivation-fixture.ts --check   --out    test/fixtures/derivation.json   --header ../valar-scopes/test/fixtures/derivation_fixture.h
 ```
+
+## `ota_roots/`
+
+**Captured. Public certificates only — never a key.** Two TLS chains as their
+servers sent them on 2026-12-20, one PEM file per certificate:
+
+| file | certificate |
+|---|---|
+| `cdn-leaf.pem` | release-assets.githubusercontent.com's leaf (where the update binary is served) |
+| `cdn-yr2.pem` | Let's Encrypt YR2, issued by ISRG Root YR |
+| `cdn-yr-by-x1.pem` | ISRG Root YR, cross-signed by ISRG Root X1 |
+| `github-leaf.pem` | github.com's leaf (which redirects to the CDN) |
+| `github-e36.pem` | Sectigo DV E36, issued by Sectigo Root E46 |
+| `github-e46-by-usertrust.pem` | Sectigo Root E46, cross-signed by USERTrust ECC |
+
+`attime.txt` holds the capture day, 2026-12-20T00:00:00Z, as epoch seconds.
+[`../host/check_ota_roots.py`](../host/check_ota_roots.py) verifies the chains
+against the store in `include/OtaCerts.h` with `openssl verify -attime`, so the
+rows mean the same thing long after these leaves expire, and no network is
+used. The check pins each file's DER SHA-256 (O3) and requires `attime` to lie
+inside every certificate's validity window (O4).
+
+### Re-capturing
+
+Capture the chains again (`openssl s_client -showcerts`), save each
+certificate as its own file, set `attime.txt` to a day inside every window,
+and change O3's pins in the same commit. If a K row now fails, the CDN's chain
+changed, and that is the finding: decide what the store needs before you
+touch the pins.
