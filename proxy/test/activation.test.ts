@@ -101,7 +101,7 @@ describe("A3/A4: a listed id activates once; a reset re-opens it", () => {
     await admin({ op: "add", ids: [LISTED] });
     expect((await activate(LISTED)).status).toBe(200);
     const reset = await admin({ op: "reset", ids: [LISTED] });
-    expect(reset.body).toEqual({ op: "reset", reopened: 1, already_open: 0, not_listed: 0 });
+    expect(reset.body).toEqual({ op: "reset", reopened: 1, already_open: 0, not_listed: 0, window_minutes: 30 });
     expect((await row(LISTED))?.resets).toBe(1);
     expect((await activate(LISTED)).status).toBe(200);
     expect((await activate(LISTED)).status).toBe(409);
@@ -231,7 +231,7 @@ describe("A10: add never re-opens, reset never lists", () => {
 
   it("reset on an unlisted id writes no row", async () => {
     const r = await admin({ op: "reset", ids: [OTHER] });
-    expect(r.body).toEqual({ op: "reset", reopened: 0, already_open: 0, not_listed: 1 });
+    expect(r.body).toEqual({ op: "reset", reopened: 0, already_open: 0, not_listed: 1, window_minutes: 30 });
     expect(await row(OTHER)).toBeNull();
   });
 });
