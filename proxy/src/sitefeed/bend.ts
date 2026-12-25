@@ -3,9 +3,15 @@
 // SELF-CONTAINED AND REMOVABLE. Everything lives in this file, behind one switch (SITE_FEED_BEND = "on").
 // Removing it is one small PR; the steps are in proxy/README.md, "Bend site feed".
 //
-// WHAT IT NEVER DOES. It never fetches an upstream: there is no import from ../upstreams here, and the
-// reader returns "empty" rather than asking anyone. Its data comes only from fetches the device path
-// already made -- and only when a device's fetched area happens to cover downtown Bend.
+// WHERE ITS DATA COMES FROM. Two writers, and the newest picture wins:
+//   1. the device path: fetches the devices already made, when a device's area happens to cover downtown Bend;
+//   2. OUR OWN ASK (the owner, 2026-12-24), behind a second switch (SITE_FEED_BEND_ASK = "on"): when somebody reads
+//      the feed, the one global instance asks adsb.fi's paid Data API for this circle, at most once per 10 s for all
+//      readers together, a failed try included. NOBODY READING = NO REQUEST. Only that API, with the key this Worker
+//      already holds for the devices; without the key or the data mode it asks nobody, and no other source steps in.
+//      With the switch off, or missing, this file asks nobody at all.
+// It shares no state with the device path: it neither sets nor reads the feeds' breakers and holds (upstreams/types.ts),
+// so a refusal here can't take a device's feed away. /healthz reads the feed too and must NEVER ask (sitefeedHealth).
 //
 // WHAT IT NEVER CARRIES. The device's tile, radius bucket and limit, and anything that would let a reader
 // infer them. The snapshot is cut from the FULL upstream list (the device's `limit` cut is a disc around
@@ -16,11 +22,13 @@
 //   writer (device path)    -> per-isolate 10 s guard -> waitUntil(DO PUT)   [never awaited by the device]
 //   BendSnapshotDO          -> refuses a write within 10 s of the STORED row's own time (global by construction),
 //                              then one whose data is OLDER than the stored row's (keep the newest)
-//   BendFeed.snapshot()     -> colo cache (10 s) -> DO GET -> no planes past 120 s
+//   BendFeed.snapshot()     -> colo cache (10 s; 2 s with the ask on) -> DO GET -> no planes past 120 s
+//   ... with the ask on     -> DO GET ?ask=1 -> BendAsker -> adsb.fi; the reader waits 1.5 s at most, then gets what is stored
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { NormalizedAircraft } from "../schema";
 import { normalizeReadsbAc, upstreamDistNm } from "../schema";
 import type { Env } from "../types";
+import { adsbFi, adsbFiDataMode } from "../upstreams/adsb_fi";
 
 /** Downtown Bend, Oregon (Daniel, 2026-10-21). The snapshot's centre, always -- never a device's tile. */
 export const BEND = { lat: 44.06, lon: -121.31 } as const;
@@ -28,12 +36,34 @@ export const BEND = { lat: 44.06, lon: -121.31 } as const;
 export const RADIUS_KM = 48.28;
 /** At most one stored write per 10 s, enforced on the STORED row's own time. 30 s until 2026-11-04 (Daniel): the
  *  site measured a median age of 21 s and a max of 42 s with it (docs/bend-site-feed.md, "The 10 s writer throttle").
- *  It gates only how often the snapshot is SAVED; nothing here fetches an upstream. */
+ *  It gates only how often a DEVICE's snapshot is saved; our own ask has its own limit, ASK_MIN_INTERVAL_MS. */
 export const WRITE_MIN_INTERVAL_MS = 10_000;
 /** Past this, the reader serves no planes (the site shows the age and an empty sky). */
 export const MAX_SHOW_AGE_S = 120;
 /** Reads are cached this long in the visitor's colo, so a spike can't flood the one instance. */
 export const COLO_CACHE_MS = 10_000;
+
+/** Our own ask: at most one request per 10 s, for all readers and colos together (the owner, 2026-12-24). The time of
+ *  the last TRY is stored before the request goes out, so a failure and a restart count as well. */
+export const ASK_MIN_INTERVAL_MS = 10_000;
+/** After any 4xx, no ask for a minute: the devices' rule for adsb.fi (ADSBFI_HOLD_MS), kept here separately because
+ *  theirs lives in each isolate's memory: sharing it would hold in some isolates only, and pause the devices for us. */
+export const ASK_PAUSE_4XX_MS = 60_000;
+/** A reader who comes this little too early waits for the ask. The consumers read every 10 s themselves: without this,
+ *  the two rhythms would miss each other by milliseconds and every second picture would be 20 s old. */
+export const ASK_EARLY_MS = 1_000;
+/** The longest a reader waits, the early second included; then the stored picture, with its age. The website gives a
+ *  plane card 3 s in all, and the screen service reads this feed first (screen/details.ts): a longer wait would cost
+ *  that card its registration, operator and route. */
+export const READER_WAIT_MS = 1_500;
+/** The request itself may run on this long, for the next reader. */
+export const ASK_TIMEOUT_MS = 8_000;
+/** The colo cache while the ask is on: only against a spike. At 10 s it would stand in front of the ask, and a reader
+ *  would get the old picture just when a new one is due. */
+export const ASK_COLO_CACHE_MS = 2_000;
+/** A clock may be this far ahead of ours. Further = a failure: such a picture would read "0 s old" and, being "the
+ *  newest", would keep every later one out. */
+export const CLOCK_AHEAD_MS = 60_000;
 
 const CACHE_KEY = "https://sitefeed.internal/bend/v1";
 const DO_BASE = "https://bend-snapshot.internal";
@@ -53,6 +83,11 @@ export const ATTRIBUTION_URL: Record<string, string> = {
 
 export function enabled(env: Env): boolean {
   return env.SITE_FEED_BEND === "on" && env.BEND_SNAPSHOT !== undefined;
+}
+
+/** Our own ask: its own switch, and everything the devices' data mode needs. Any part missing = nobody is asked. */
+export function askEnabled(env: Env): boolean {
+  return enabled(env) && env.SITE_FEED_BEND_ASK === "on" && adsbFi.enabled(env) && adsbFiDataMode(env);
 }
 
 function rad(d: number): number {
@@ -191,10 +226,10 @@ export function extractRaw(raw: unknown[]): SiteAircraft[] {
   return out;
 }
 
-function count(env: Env, event: string): void {
+function count(env: Env, event: string, numbers: number[] = []): void {
   try {
     // Counts only: no tile, no device, no location.
-    env.METRICS?.writeDataPoint({ blobs: ["sitefeed", event], doubles: [1], indexes: ["sitefeed"] });
+    env.METRICS?.writeDataPoint({ blobs: ["sitefeed", event], doubles: [1, ...numbers], indexes: ["sitefeed"] });
   } catch {
     /* a metrics failure must not reach the device path either */
   }
@@ -293,9 +328,109 @@ export class BendStore {
     return "written";
   }
 
+  /** Our own ask's answer. No 10 s rule here: the ask has its own, on the time of the try. Newest wins, as in write(). */
+  async writeOwn(snap: Snapshot): Promise<"written" | "refused_older"> {
+    const prev = await this.storage.get<Stored>("snap");
+    if (prev && snap.t < prev.t) return "refused_older";
+    await this.storage.put<Stored>("snap", { ...snap, writtenAt: this.now() });
+    return "written";
+  }
+
   async read(): Promise<Snapshot | undefined> {
     const s = await this.storage.get<Stored>("snap");
     return s ? { t: s.t, source: s.source, aircraft: s.aircraft } : undefined;
+  }
+}
+
+/** The last try of our own ask, as stored. `outcome` is a short word, never an address, a header or an error text. */
+export interface AskRow {
+  at: number;
+  pausedUntil: number;
+  outcome: string;
+}
+
+/** One request to adsb.fi's Data API for the circle: the devices' own URL and headers, no retry. */
+async function askOnce(env: Env, now: () => number): Promise<{ outcome: string; snap?: Snapshot }> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ASK_TIMEOUT_MS);
+  try {
+    const res = await fetch(adsbFi.pointUrl(env, String(BEND.lat), String(BEND.lon), upstreamDistNm(RADIUS_KM)), {
+      headers: adsbFi.headers(env),
+      signal: ctl.signal,
+      redirect: "manual", // the key goes to the configured address and nowhere else
+    });
+    if (res.status !== 200) {
+      res.body?.cancel().catch(() => {}); // its text is not wanted
+      return { outcome: `http_${res.status}` };
+    }
+    const j = (await res.json()) as { ac?: unknown; now?: unknown } | null;
+    // An answer without its list or its clock (epoch ms) is a failure, never an empty sky.
+    if (!Array.isArray(j?.ac) || typeof j.now !== "number" || !(j.now > 1e12) || j.now > now() + CLOCK_AHEAD_MS) return { outcome: "shape" };
+    return { outcome: "ok", snap: { t: Math.floor(j.now / 1000), source: "adsb.fi", aircraft: extractRaw(j.ac) } };
+  } catch {
+    return { outcome: ctl.signal.aborted ? "timeout" : "error" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Counts only, in rows and a log line of their own: "upstream" stays the devices' path alone. The row's numbers are
+ *  [1, ms, age_s, n, mil, pia, ladd, bad], and [1, ms] for a failed try. Readers go by position: append, never reorder. */
+function recordAsk(env: Env, outcome: string, ms: number, snap: Snapshot | undefined, now: number): void {
+  const flag = (bit: number) => snap?.aircraft.filter((a) => ((a.dbFlags ?? 0) & bit) !== 0).length ?? 0;
+  const c = snap && { age_s: Math.floor(now / 1000) - snap.t, n: snap.aircraft.length, marked: snap.aircraft.filter((a) => a.dbFlags !== null).length, mil: flag(1), pia: flag(4), ladd: flag(8), bad: countDbFlagsBad(snap.aircraft) };
+  count(env, `ask_${outcome}`, c ? [ms, c.age_s, c.n, c.mil, c.pia, c.ladd, c.bad] : [ms]);
+  console.log(JSON.stringify({ evt: "sitefeed_ask", outcome, ms, ...c }));
+}
+
+/**
+ * Our own ask, run inside the one global instance. All readers share the request under way, and the 10 s rule reads the
+ * STORED time of the last try, so it holds across restarts too.
+ */
+export class BendAsker {
+  private inflight: Promise<void> | null = null;
+
+  constructor(
+    private readonly env: Env,
+    private readonly storage: SnapStorage,
+    private readonly now: () => number = Date.now,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  ) {}
+
+  /** Ends when the picture is as fresh as the rule allows. It never throws. */
+  ask(): Promise<void> {
+    this.inflight ??= this.run()
+      .catch(() => count(this.env, "ask_error"))
+      .finally(() => {
+        this.inflight = null;
+      });
+    return this.inflight;
+  }
+
+  private async run(): Promise<void> {
+    if (!askEnabled(this.env)) return;
+    // Read again after every wait: what was true before it need not be true after it.
+    for (;;) {
+      const last = await this.storage.get<AskRow>("ask");
+      const now = this.now();
+      // A try stored as later than now (a clock that was set back) says nothing about when to ask next.
+      const due = last && last.at - now <= ASK_EARLY_MS ? Math.max(last.at + ASK_MIN_INTERVAL_MS, last.pausedUntil) : 0;
+      if (due - now > ASK_EARLY_MS) return;
+      if (due <= now) break;
+      await this.sleep(due - now);
+    }
+    const at = this.now();
+    await this.storage.put<AskRow>("ask", { at, pausedUntil: 0, outcome: "started" }); // before the request, never after
+    const { outcome, snap } = await askOnce(this.env, this.now);
+    const refused = /^http_4/.test(outcome);
+    await this.storage.put<AskRow>("ask", { at, pausedUntil: refused ? this.now() + ASK_PAUSE_4XX_MS : 0, outcome });
+    if (snap && (await new BendStore(this.storage, this.now).writeOwn(snap)) === "written") countFlags(this.env, snap.aircraft);
+    recordAsk(this.env, outcome, this.now() - at, snap, this.now());
+  }
+
+  /** For /healthz: how the last try ended, and when. */
+  last(): Promise<AskRow | undefined> {
+    return this.storage.get<AskRow>("ask");
   }
 }
 
@@ -304,11 +439,14 @@ function validSnapshot(x: unknown): x is Snapshot {
   return !!s && Number.isFinite(s.t) && typeof s.source === "string" && s.source in ATTRIBUTION && Array.isArray(s.aircraft);
 }
 
-/** One global instance (idFromName "bend"). PUT /put stores (204) or refuses (409 too soon, 412 older); GET /get reads. */
+/** One global instance (idFromName "bend"). PUT /put stores (204) or refuses (409 too soon, 412 older); GET /get reads;
+ *  GET /get?ask=1 (a reader, never /healthz) asks adsb.fi first if it is due, and waits READER_WAIT_MS at most. */
 export class BendSnapshotDO extends DurableObject<Env> {
+  private asker?: BendAsker;
+
   async fetch(request: Request): Promise<Response> {
     const store = new BendStore(this.ctx.storage);
-    const path = new URL(request.url).pathname;
+    const { pathname: path, searchParams } = new URL(request.url);
     if (request.method === "PUT" && path === "/put") {
       let body: unknown;
       try {
@@ -321,8 +459,20 @@ export class BendSnapshotDO extends DurableObject<Env> {
       return new Response(null, { status: r === "written" ? 204 : r === "refused_30s" ? 409 : 412 });
     }
     if (request.method === "GET" && path === "/get") {
+      const headers: Record<string, string> = {};
+      if (askEnabled(this.env)) {
+        this.asker ??= new BendAsker(this.env, this.ctx.storage);
+        if (searchParams.has("ask")) {
+          const asked = this.asker.ask().then(() => true);
+          this.ctx.waitUntil(asked); // it runs on for the next reader
+          const done = await Promise.race([asked, new Promise<false>((r) => setTimeout(r, READER_WAIT_MS, false))]);
+          if (!done) headers["X-Ask-Running"] = "1"; // the picture below is the old one: load() must not keep it
+        }
+        const last = await this.asker.last();
+        if (last) headers["X-Ask"] = `${last.outcome} ${last.at}`;
+      }
       const s = await store.read();
-      return s ? Response.json(s) : new Response(null, { status: 404 });
+      return s ? Response.json(s, { headers }) : new Response(null, { status: 404, headers });
     }
     return new Response(null, { status: 405 });
   }
@@ -347,30 +497,45 @@ export type SiteFeedResponse =
 interface Cached {
   cachedAt: number;
   snap: Snapshot | null;
+  /** The last try of our own ask, "<outcome> <epoch ms>"; only with the ask on. */
+  ask?: string;
 }
 
-/** The reader. Colo cache first (its expiry checked on cachedAt, not left to the cache), then the DO. */
-export async function readSnapshot(env: Env, nowMs: number = Date.now(), cache: Cache = caches.default): Promise<SiteFeedResponse> {
-  if (!enabled(env)) return { available: false, reason: "disabled" };
-  const key = new Request(CACHE_KEY);
-  let snap: Snapshot | null | undefined;
+/** Colo cache first (its expiry checked on cachedAt, not left to the cache), then the DO. `looking` = a person's read,
+ *  the only kind that may ask adsb.fi. /healthz's reads keep a cache entry of their own while the ask is on: a health
+ *  check would otherwise hand the next visitor an old picture that nobody asked for. */
+async function load(env: Env, nowMs: number, cache: Cache, looking: boolean): Promise<Cached> {
+  const asks = askEnabled(env);
+  const key = new Request(asks && !looking ? `${CACHE_KEY}/health` : CACHE_KEY);
+  const ttlMs = asks && looking ? ASK_COLO_CACHE_MS : COLO_CACHE_MS;
   const hit = await cache.match(key);
   if (hit) {
     const c = (await hit.json()) as Cached;
-    if (nowMs - c.cachedAt < COLO_CACHE_MS) snap = c.snap;
+    if (nowMs - c.cachedAt < ttlMs) return c;
   }
-  if (snap === undefined) {
-    const stub = env.BEND_SNAPSHOT!.get(env.BEND_SNAPSHOT!.idFromName(DO_NAME));
-    const r = await stub.fetch(`${DO_BASE}/get`);
-    snap = r.status === 200 ? ((await r.json()) as Snapshot) : null;
-    const body: Cached = { cachedAt: nowMs, snap };
+  const stub = env.BEND_SNAPSHOT!.get(env.BEND_SNAPSHOT!.idFromName(DO_NAME));
+  const r = await stub.fetch(`${DO_BASE}/get${asks && looking ? "?ask=1" : ""}`);
+  const ask = asks ? r.headers.get("X-Ask") : null;
+  const c: Cached = { cachedAt: nowMs, snap: r.status === 200 ? ((await r.json()) as Snapshot) : null, ...(ask ? { ask } : {}) };
+  if (!r.headers.has("X-Ask-Running")) {
     await cache.put(
       key,
-      new Response(JSON.stringify(body), {
-        headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${Math.ceil(COLO_CACHE_MS / 1000)}` },
+      new Response(JSON.stringify(c), {
+        headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${Math.ceil(ttlMs / 1000)}` },
       }),
     );
   }
+  return c;
+}
+
+/** The reader: somebody is looking. A wait inside the load makes age_s at most READER_WAIT_MS too
+ *  small, never negative; the consumers work out the age from `t` themselves. */
+export async function readSnapshot(env: Env, nowMs: number = Date.now(), cache: Cache = caches.default): Promise<SiteFeedResponse> {
+  if (!enabled(env)) return { available: false, reason: "disabled" };
+  return respond((await load(env, nowMs, cache, true)).snap, nowMs);
+}
+
+function respond(snap: Snapshot | null, nowMs: number): SiteFeedResponse {
   if (!snap) return { available: false, reason: "empty" };
   const age_s = Math.max(0, Math.floor(nowMs / 1000) - snap.t);
   const stale = age_s > MAX_SHOW_AGE_S;
@@ -392,17 +557,29 @@ export async function readSnapshot(env: Env, nowMs: number = Date.now(), cache: 
 
 /** `/healthz`'s `sitefeed` block (the malformed-flags reader). FLAT -- no array, no "commit" key -- for the two readers
  *  index.ts names. Counts and an age only: no centre, no hex. A stale snapshot serves no planes, so its n and its
- *  count are 0, beside stale: true. It never throws: a read that fails is `read_error`, and /healthz still answers. */
+ *  count are 0, beside stale: true. It never throws: a read that fails is `read_error`, and /healthz still answers.
+ *  IT NEVER ASKS adsb.fi: anybody can call /healthz. So with the ask on, an old picture here is normal (nobody is
+ *  looking), and `ask` / `ask_s` say how our last try ended and how long ago it was. */
 export type SiteFeedHealth =
-  | { available: false; reason: "disabled" | "empty" | "read_error" }
-  | { available: true; stale: boolean; age_s: number; n: number; dbFlagsBad: number };
+  | ({ available: false; reason: "disabled" | "empty" | "read_error" } & AskHealth)
+  | ({ available: true; stale: boolean; age_s: number; n: number; dbFlagsBad: number } & AskHealth);
+
+/** Present only with the ask on, and once it has tried. */
+interface AskHealth {
+  ask?: string;
+  ask_s?: number;
+}
 
 export async function sitefeedHealth(env: Env, nowMs: number = Date.now(), cache: Cache = caches.default): Promise<SiteFeedHealth> {
   try {
-    const r = await readSnapshot(env, nowMs, cache);
-    if (!r.available) return { available: false, reason: r.reason };
+    if (!enabled(env)) return { available: false, reason: "disabled" };
+    const c = await load(env, nowMs, cache, false);
+    const [outcome, at] = c.ask?.split(" ") ?? [];
+    const ask: AskHealth = outcome ? { ask: outcome, ask_s: Math.max(0, Math.floor((nowMs - Number(at)) / 1000)) } : {};
+    const r = respond(c.snap, nowMs);
+    if (!r.available) return { available: false, reason: r.reason, ...ask };
     /*P-MF5*/
-    return { available: true, stale: r.stale, age_s: r.age_s, n: r.aircraft.length, dbFlagsBad: countDbFlagsBad(r.aircraft) };
+    return { available: true, stale: r.stale, age_s: r.age_s, n: r.aircraft.length, dbFlagsBad: countDbFlagsBad(r.aircraft), ...ask };
   } catch {
     return { available: false, reason: "read_error" };
   }
