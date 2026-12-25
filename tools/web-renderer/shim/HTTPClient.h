@@ -10,6 +10,8 @@ class WiFiClient
     void setTimeout(uint32_t) {}
     void stop() {}
     bool connected() { return false; }
+    virtual int available() { return 0; }   // virtual, as on the board: include/MqttWait.h overrides it
+    virtual ~WiFiClient() = default;
 };
 class HTTPClient
 {

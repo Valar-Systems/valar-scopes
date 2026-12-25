@@ -24,6 +24,7 @@ export const KEEP_FIELDS = [
   "geom_rate",
   "category",
   "seen_pos",
+  "squawk",
 ] as const;
 
 /**
