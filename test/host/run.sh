@@ -3976,6 +3976,44 @@ exit 1
 )
 note_block $? "portal lockdown: the refused setup routes and their wiring"
 
+# The owner's collection (src/Logbook.cpp, compiled as it ships, on test/host/logbook_shim): read and saved as it always was, and
+# never replaced by a short one when it could not be read or memory ran out. C++14: the logbook uses it, and the
+# format warning is about a date that cannot be out of range. check_logbook_wired.py: the leaderboard and the page know too.
+echo
+echo "== The spotting logbook: a saved collection is never lost (Logbook.cpp) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -std=gnu++14 -Wno-format-truncation -I"$ROOT/test/host/logbook_shim" -I"$ROOT/src" -I"$ROOT/include" \
+      "$ROOT/test/host/test_logbook.cpp" "$ROOT/src/Logbook.cpp" -o "$OUT/test_logbook.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: test_logbook did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_logbook.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: test_logbook did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the logbook's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_logbook_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_logbook.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "The spotting logbook: a saved collection is never lost (Logbook.cpp)"
+
 echo
 if [ -n "$RIG_BLOCKS$FAILED_BLOCKS" ]; then
   echo "FAILED BLOCKS:"

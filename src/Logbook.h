@@ -2,8 +2,12 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <functional>
 #include <map>
-#include <set>
+#include <string>
+#include <utility>
+
+#include "PsramAllocator.h"
 
 // Persistent "lifelist" of what this device has ever seen overhead. v2 (2026-07)
 // deepens the original membership sets into a real spotting log:
@@ -36,6 +40,13 @@
 // whole card and the categories stay meaningful without a second mechanic.
 class Logbook {
 public:
+    // THE BOOK LIVES IN PSRAM: up to 1,520 entries, for as long as the board runs. As std::map<String, ..> every entry was its
+    // own small block, and small blocks come from fast (internal) memory first; a long name was a second one. The key is
+    // compared byte by byte, unsigned, which is String's own order: the stores are saved in it, so it must not change.
+    typedef std::basic_string<char, std::char_traits<char>, PsramAllocator<char>> Key;
+    template <typename T>
+    using Shelf = std::map<Key, T, std::less<Key>, PsramAllocator<std::pair<const Key, T>>>;
+
     struct TypeStat {
         uint16_t firstDay = 0; // days since epoch of the first sighting (0 = unknown)
         uint16_t count = 0;    // sightings (one per tracking session), saturating
@@ -102,13 +113,17 @@ public:
     size_t AirportCount() const  { return airports.size(); }
     uint32_t Contacts() const    { return contacts; }
 
-    const std::map<String, TypeStat>& Types() const      { return types; }
-    const std::map<String, SeenStat>& Operators() const  { return operators; }
-    const std::map<String, SeenStat>& Countries() const  { return countries; }
-    const std::map<String, SeenStat>& Airports() const   { return airports; }
+    const Shelf<TypeStat>& Types() const      { return types; }
+    const Shelf<SeenStat>& Operators() const  { return operators; }
+    const Shelf<SeenStat>& Countries() const  { return countries; }
+    const Shelf<SeenStat>& Airports() const   { return airports; }
     const Record& HighRecord() const { return recHigh; }
     const Record& FastRecord() const { return recFast; }
     const Record& NearRecord() const { return recNear; }
+
+    // False while part of the saved book could not be read. The leaderboard waits for it: a book that is missing a store would
+    // be sent as one that has shrunk.
+    bool WholeInMemory() const { return !started || loadedParts == ALL_PARTS; }
 
     // Days-since-epoch for "now" (0 when NTP hasn't synced), shared with display code.
     static uint16_t TodayEpochDay();
@@ -150,6 +165,7 @@ public:
         bool firstEl = true; // first element of the array being emitted
         String blob;         // the store currently being walked
         String pending;      // produced but not yet handed to the caller
+        bool partial = false; // a store or a record is saved but could not be read
         uint32_t nSeen[4] = {0, 0, 0, 0};    // types, airlines, countries, airports
         uint32_t nClaimed[4] = {0, 0, 0, 0};
     };
@@ -168,10 +184,10 @@ public:
     void MaybePersistForFetch();
 
 private:
-    std::map<String, TypeStat> types;      // type code -> first seen + count + claim
-    std::map<String, SeenStat> operators;  // airline -> first seen + claim
-    std::map<String, SeenStat> countries;
-    std::map<String, SeenStat> airports;   // IATA/ICAO codes seen as route endpoints
+    Shelf<TypeStat> types;      // type code -> first seen + count + claim
+    Shelf<SeenStat> operators;  // airline -> first seen + claim
+    Shelf<SeenStat> countries;
+    Shelf<SeenStat> airports;   // IATA/ICAO codes seen as route endpoints
     // Claimed tallies, maintained incrementally. Counting them on demand would
     // walk four maps on every Stats frame and every leaderboard submit.
     uint16_t claimedTypes = 0, claimedOperators = 0, claimedCountries = 0, claimedAirports = 0;
@@ -181,6 +197,20 @@ private:
     // never be sized from a device that already hit one. Reported on the persist
     // line, and only when non-zero.
     enum Store : uint8_t { StTypes = 0, StOperators, StCountries, StAirports, StCount };
+
+    // WHAT WAS NOT READ IS NEVER WRITTEN. One bit per store, and bit StCount for the contact count with the three records. A part
+    // whose saved bytes could not be read holds nothing in RAM, and saving that would replace the owner's collection with
+    // it. So until it has been read, a part takes no sightings and no claims, is not saved, and is tried again.
+    static constexpr uint8_t ALL_PARTS   = (1u << (StCount + 1)) - 1;
+    static constexpr unsigned long LOAD_RETRY_MS = 10UL * 1000UL;
+    uint8_t loadedParts = 0;
+    unsigned long lastLoadTry = 0;
+    // A book on which Begin() was never called has no saved half to protect.
+    bool has(uint8_t part) const { return !started || (loadedParts & (1u << part)) != 0; }
+    void loadMissing();
+    bool loadTypes();
+    bool loadSeen(const char* key, Shelf<SeenStat>& into, uint16_t& claimedCount);
+    bool loadTotals();
     uint16_t rejected[StCount] = {0, 0, 0, 0};
     bool warnedFull[StCount] = {false, false, false, false};
     void noteFull(Store s, const char* what, size_t cap);
@@ -332,7 +362,7 @@ private:
     // Returns false when every entry is claimed, which is the one case that must
     // still refuse. See the definitions for why a claim is never evictable.
     bool evictOneType();
-    bool evictOneSeen(std::map<String, SeenStat>& store, Store which);
+    bool evictOneSeen(Shelf<SeenStat>& store, Store which);
     // One-time pass at load: fold EVERY entry banked under "<base>, CO-OWNER"
     // onto its base key. Returns how many were folded. Reopens a store that has
     // already filled, which truncation alone cannot do. Recomputes
@@ -345,8 +375,8 @@ private:
     // carrying firstDay and claimDay across. Returns true if it adopted one.
     bool adoptTruncatedOperator(const String& fullName);
 
-    static void loadRecord(Preferences& p, const char* key, Record& out);
-    void saveRecord(const char* key, const Record& r);
+    static bool loadRecord(Preferences& p, const char* key, Record& out);
+    bool saveRecord(const char* key, const Record& r);
     // True when the offered value beats the stored one (bigger wins unless
     // smallerWins), updating the record in place.
     bool offerRecord(Record& r, const String& cs, float value, bool smallerWins);

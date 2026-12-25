@@ -2,10 +2,13 @@
 
 #include <nvs.h>
 
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <memory>
-#include <new>
+
+#include <esp_heap_caps.h>
 
 namespace {
 
@@ -25,39 +28,86 @@ int splitFields(const String& rec, String* out, int n)
     return field;
 }
 
-// Walk a newline-separated blob, invoking fn(record) per non-empty record.
-template <typename Fn>
-void forEachRecord(const String& blob, Fn fn)
+// A plain block, PSRAM first. Empty when no memory can be had: every caller must ask.
+struct FreeBlock { void operator()(char* p) const { heap_caps_free(p); } };
+typedef std::unique_ptr<char, FreeBlock> Block;
+Block newBlock(size_t n)
 {
-    int start = 0;
-    for (int i = 0; i <= (int)blob.length(); ++i) {
-        if (i == (int)blob.length() || blob[i] == SEP) {
-            if (i > start)
-                fn(blob.substring(start, i));
-            start = i + 1;
-        }
-    }
+    char* p = static_cast<char*>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (p == nullptr) p = static_cast<char*>(heap_caps_malloc(n, MALLOC_CAP_8BIT));
+    return Block(p);
 }
 
-// Read one serialized store. v3 writes these as NVS BLOBs; v2 wrote STRINGs, so
-// fall back on the string when the key still carries the legacy type (the first
-// persist after an OTA rewrites it as a blob). getType() first, because calling
-// getBytesLength() on a string-typed key logs an NVS_TYPE_MISMATCH error.
-String readStore(Preferences& p, const char* key)
+// Preferences says "no such key" for every failure of a lookup, a storage error included. This asks the storage itself, and is
+// true only when its answer is that the key is not there.
+bool provenAbsent(const char* key)
 {
-    if (!p.isKey(key))
-        return "";
-    if (p.getType(key) != PT_BLOB)
-        return p.getString(key, ""); // legacy v2
-    const size_t n = p.getBytesLength(key);
+    nvs_handle_t h;
+    esp_err_t e = nvs_open("logbook", NVS_READONLY, &h); // "not found" here: no book was ever saved, so no key either
+    if (e == ESP_OK) {
+        e = nvs_find_key(h, key, nullptr);
+        nvs_close(h);
+    }
+    return e == ESP_ERR_NVS_NOT_FOUND;
+}
+
+constexpr size_t MAX_NVS_TEXT = 4000; // the longest string NVS stores, its NUL included
+
+// Read one saved value as text. v3 writes the stores as NVS BLOBs; v2 wrote STRINGs, so fall back on the string when the key
+// still carries the legacy type (the first persist after an OTA rewrites it as a blob). getType() first, because calling
+// getBytesLength() on a string-typed key logs an NVS_TYPE_MISMATCH error.
+//
+// "NOT THERE" AND "COULD NOT BE READ" ARE DIFFERENT ANSWERS. Both used to come back as an empty text, and the next new entry
+// was then saved, alone, over the good book. False means its bytes were not read, or it is not known whether it is there; true with no text means not there.
+bool readText(Preferences& p, const char* key, Block& out)
+{
+    out.reset();
+    const PreferenceType type = p.getType(key);
+    if (type == PT_INVALID)
+        return provenAbsent(key);
+    const size_t n = type == PT_BLOB ? p.getBytesLength(key) : MAX_NVS_TEXT;
     if (n == 0)
-        return "";
-    std::unique_ptr<char[]> buf(new (std::nothrow) char[n + 1]);
-    if (!buf)
-        return "";
-    p.getBytes(key, buf.get(), n);
-    buf[n] = '\0';
-    return String(buf.get());
+        return false; // a blob of no bytes is never written
+    Block b = newBlock(n + 1);
+    if (!b)
+        return false;
+    if (type == PT_BLOB) {
+        if (p.getBytes(key, b.get(), n) != n)
+            return false;
+        b.get()[n] = '\0';
+    } else if (p.getString(key, b.get(), n) == 0) {
+        return false;
+    }
+    out = std::move(b);
+    return true;
+}
+
+// Split one record in place into up to n fields; what follows the nth is ignored. Unused fields read as "". No String, so
+// no field can go missing for want of memory. atol() on a field is String::toInt().
+int splitInPlace(char* rec, const char** f, int n)
+{
+    for (int i = 0; i < n; ++i) f[i] = "";
+    int found = 0;
+    for (char* p = rec; found < n; ) {
+        char* bar = strchr(p, FIELD);
+        f[found++] = p;
+        if (bar == nullptr) break;
+        *bar = '\0';
+        p = bar + 1;
+    }
+    return found;
+}
+
+// Walk a text's non-empty records in place.
+template <typename Fn>
+void forEachLine(char* text, Fn fn)
+{
+    while (text != nullptr) {
+        char* end = strchr(text, SEP);
+        if (end != nullptr) *end = '\0';
+        if (*text != '\0') fn(text);
+        text = end != nullptr ? end + 1 : nullptr;
+    }
 }
 
 } // namespace
@@ -105,70 +155,103 @@ void Logbook::Begin()
         return;
     started = true;
 
-    // Opening read-write creates the namespace if it's missing (first ever run),
-    // so the later reads don't log NOT_FOUND.
-    prefs.begin("logbook", false);
-
-    // Every store parses SHORT records without complaint, which is what makes the
-    // v3 -> v4 upgrade a non-event: a record with no claim field yields claimDay
-    // 0 = unclaimed. That is simultaneously the migration and the deliberate
-    // reset of every existing score.
-    //   types:     v4 "CODE|firstDay|count|claimDay", v2 "CODE|firstDay|count", v1 "CODE"
-    //   operators: v4 "NAME|firstDay|claimDay",       v2 "NAME|firstDay",       v1 "NAME"
-    //   countries/airports: v4 "NAME|firstDay|claimDay", earlier the bare name
-    {
-        forEachRecord(readStore(prefs, "types"), [this](const String& rec) {
-            String f[4];
-            const int n = splitFields(rec, f, 4);
-            TypeStat st;
-            st.firstDay = n >= 2 ? (uint16_t)f[1].toInt() : 0;
-            st.count = n >= 3 ? (uint16_t)f[2].toInt() : 1;
-            st.claimDay = n >= 4 ? (uint16_t)f[3].toInt() : 0;
-            if (st.count == 0) st.count = 1;
-            if (!f[0].isEmpty()) {
-                types[f[0]] = st;
-                if (st.claimDay != 0) ++claimedTypes;
-            }
-        });
-    }
-    const auto loadSeen = [this](Preferences& p, const char* key,
-                                 std::map<String, SeenStat>& into, uint16_t& claimedCount) {
-        forEachRecord(readStore(p, key), [&](const String& rec) {
-            String f[3];
-            const int n = splitFields(rec, f, 3);
-            if (f[0].isEmpty()) return;
-            SeenStat st;
-            st.firstDay = n >= 2 ? (uint16_t)f[1].toInt() : 0;
-            st.claimDay = n >= 3 ? (uint16_t)f[2].toInt() : 0;
-            into[f[0]] = st;
-            if (st.claimDay != 0) ++claimedCount;
-        });
-    };
-    loadSeen(prefs, "operators", operators, claimedOperators);
-    loadSeen(prefs, "countries", countries, claimedCountries);
-    loadSeen(prefs, "airports", airports, claimedAirports);
-    contacts = prefs.getUInt("contacts", 0);
-    loadRecord(prefs, "rec-high", recHigh);
-    loadRecord(prefs, "rec-fast", recFast);
-    loadRecord(prefs, "rec-near", recNear);
-    prefs.end();
-
-    // BEFORE the summary line, so what it prints is the book as it now stands
-    // rather than a count that is already stale by one statement. Idempotent: it
-    // leaves no comma keys behind, so every later boot folds zero and says
-    // nothing.
-    const uint16_t foldedOps = foldCommaVariants();
-    if (foldedOps)
-        Serial.printf("[logbook] folded %u co-owner spelling(s); operators now %u\n",
-                      (unsigned)foldedOps, (unsigned)operators.size());
-
+    loadMissing();
     lastPersist = millis();
+    reportCapacity();
+}
+
+bool Logbook::loadTypes()
+{
+    Block text;
+    if (!readText(prefs, "types", text))
+        return false;
+    forEachLine(text.get(), [this](char* rec) {
+        const char* f[4];
+        const int n = splitInPlace(rec, f, 4);
+        TypeStat st;
+        st.firstDay = n >= 2 ? (uint16_t)atol(f[1]) : 0;
+        st.count = n >= 3 ? (uint16_t)atol(f[2]) : 1;
+        st.claimDay = n >= 4 ? (uint16_t)atol(f[3]) : 0;
+        if (st.count == 0) st.count = 1;
+        if (*f[0] == '\0') return;
+        types[Key(f[0])] = st;
+        if (st.claimDay != 0) ++claimedTypes;
+    });
+    return true;
+}
+
+bool Logbook::loadSeen(const char* key, Shelf<SeenStat>& into, uint16_t& claimedCount)
+{
+    Block text;
+    if (!readText(prefs, key, text))
+        return false;
+    forEachLine(text.get(), [&](char* rec) {
+        const char* f[3];
+        const int n = splitInPlace(rec, f, 3);
+        if (*f[0] == '\0') return;
+        SeenStat st;
+        st.firstDay = n >= 2 ? (uint16_t)atol(f[1]) : 0;
+        st.claimDay = n >= 3 ? (uint16_t)atol(f[2]) : 0;
+        into[Key(f[0])] = st;
+        if (st.claimDay != 0) ++claimedCount;
+    });
+    return true;
+}
+
+bool Logbook::loadTotals()
+{
+    // getUInt() answers a failed read with the default it was given, so two defaults that disagree show the failure.
+    const uint32_t n = prefs.getUInt("contacts", 0);
+    if (n == 0 && prefs.getUInt("contacts", 1) != 0 && !provenAbsent("contacts"))
+        return false;
+    Record high, fast, near;
+    if (!loadRecord(prefs, "rec-high", high) || !loadRecord(prefs, "rec-fast", fast) || !loadRecord(prefs, "rec-near", near))
+        return false;
+    contacts = n;
+    recHigh = std::move(high);
+    recFast = std::move(fast);
+    recNear = std::move(near);
+    return true;
+}
+
+// Read every part that is not in memory yet. At Begin() that is all of them.
+//
+// Every store parses SHORT records without complaint, which is what makes the v3 -> v4 upgrade a non-event: a record with no
+// claim field yields claimDay 0 = unclaimed. That is simultaneously the migration and the deliberate reset of every existing
+// score.
+//   types:     v4 "CODE|firstDay|count|claimDay", v2 "CODE|firstDay|count", v1 "CODE"
+//   operators: v4 "NAME|firstDay|claimDay",       v2 "NAME|firstDay",       v1 "NAME"
+//   countries/airports: v4 "NAME|firstDay|claimDay", earlier the bare name
+void Logbook::loadMissing()
+{
+    lastLoadTry = millis();
+    // Opening read-write creates the namespace if it's missing (first ever run), so the later reads don't log NOT_FOUND.
+    if (prefs.begin("logbook", false)) {
+        const auto take = [this](uint8_t part, bool ok) { if (ok) loadedParts |= part; };
+        if (!has(StTypes)) take(1u << StTypes, loadTypes());
+        if (!has(StOperators)) {
+            take(1u << StOperators, loadSeen("operators", operators, claimedOperators));
+            // BEFORE the summary line, so what it prints is the book as it now stands rather than a count that is already
+            // stale by one statement. Idempotent: it leaves no comma keys behind, so every later boot folds zero and says
+            // nothing.
+            const uint16_t foldedOps = foldCommaVariants();
+            if (foldedOps)
+                Serial.printf("[logbook] folded %u co-owner spelling(s); operators now %u\n",
+                              (unsigned)foldedOps, (unsigned)operators.size());
+        }
+        if (!has(StCountries)) take(1u << StCountries, loadSeen("countries", countries, claimedCountries));
+        if (!has(StAirports)) take(1u << StAirports, loadSeen("airports", airports, claimedAirports));
+        if (!has(StCount)) take(1u << StCount, loadTotals());
+        prefs.end();
+    }
     Serial.printf("[logbook] loaded %u types (%u claimed), %u airlines (%u), %u countries (%u), %u contacts\n",
                   (unsigned)types.size(), (unsigned)claimedTypes,
                   (unsigned)operators.size(), (unsigned)claimedOperators,
                   (unsigned)countries.size(), (unsigned)claimedCountries,
                   (unsigned)contacts);
-    reportCapacity();
+    if (loadedParts != ALL_PARTS)
+        Serial.printf("[logbook] NOT ALL OF THE SAVED BOOK COULD BE READ (parts 0x%02x of 0x%02x). What is missing is left "
+                      "as it is saved, takes nothing new, and is read again\n", (unsigned)loadedParts, (unsigned)ALL_PARTS);
 }
 
 // How much room this board actually has, checked against what the caps want.
@@ -263,24 +346,37 @@ void Logbook::reportCapacity()
                       (unsigned)st.total_entries, (unsigned)budget, (unsigned)kStoresWorstCase);
 }
 
-void Logbook::loadRecord(Preferences& p, const char* key, Record& out)
+bool Logbook::loadRecord(Preferences& p, const char* key, Record& out)
 {
-    if (!p.isKey(key))
-        return;
-    String f[3];
-    if (splitFields(p.getString(key, ""), f, 3) == 3 && !f[0].isEmpty()) {
+    Block text;
+    if (!readText(p, key, text))
+        return false;
+    if (!text)
+        return true;
+    const char* f[3];
+    if (splitInPlace(text.get(), f, 3) == 3 && *f[0] != '\0') {
         out.callsign = f[0];
-        out.value = f[1].toFloat();
-        out.day = (uint16_t)f[2].toInt();
+        if (out.callsign.length() != strlen(f[0]))
+            return false; // the String could not be had
+        out.value = (float)atof(f[1]);
+        out.day = (uint16_t)atol(f[2]);
         out.set = true;
     }
+    return true;
 }
 
-void Logbook::saveRecord(const char* key, const Record& r)
+bool Logbook::saveRecord(const char* key, const Record& r)
 {
     if (!r.set)
-        return;
-    prefs.putString(key, r.callsign + FIELD + String(r.value, 1) + FIELD + String(r.day));
+        return true;
+    char value[56];
+    dtostrf(r.value, 3, 1, value); // String(value, 1), without its own allocation
+    const size_t n = r.callsign.length() + strlen(value) + 10;
+    Block text = newBlock(n);
+    if (!text)
+        return false;
+    snprintf(text.get(), n, "%s%c%s%c%u", r.callsign.c_str(), FIELD, value, FIELD, (unsigned)r.day);
+    return prefs.putString(key, text.get()) != 0;
 }
 
 // ---- capacity ---------------------------------------------------------------
@@ -363,7 +459,7 @@ bool Logbook::evictOneType()
 // new airline evicts the previous new one -- while everything earlier is frozen.
 // "Your first 250, plus whoever just flew over" is a defensible book. "Your most
 // recent 250" is not.
-bool Logbook::evictOneSeen(std::map<String, SeenStat>& store, Store which)
+bool Logbook::evictOneSeen(Shelf<SeenStat>& store, Store which)
 {
     auto victim = store.end();
     for (auto it = store.begin(); it != store.end(); ++it) {
@@ -397,16 +493,17 @@ bool Logbook::adoptTruncatedOperator(const String& fullName)
 {
     if (fullName.length() <= OLD_MAX_OP_LEN)
         return false; // this name was never truncated by the old cut
-    const String oldKey = fullName.substring(0, OLD_MAX_OP_LEN);
+    const Key oldKey(fullName.c_str(), OLD_MAX_OP_LEN);
+    const Key newKey(fullName.c_str());
     auto old = operators.find(oldKey);
     if (old == operators.end())
         return false;
-    operators[fullName] = old->second; // firstDay AND claimDay carry across
+    operators[newKey] = old->second; // firstDay AND claimDay carry across
     operators.erase(old);
     dirty = true;
     Serial.printf("[logbook] migrated operator '%s' -> '%s' (claim %s)\n",
                   oldKey.c_str(), fullName.c_str(),
-                  operators[fullName].claimDay != 0 ? "carried" : "none");
+                  operators[newKey].claimDay != 0 ? "carried" : "none");
     return true;
 }
 
@@ -443,14 +540,16 @@ uint16_t Logbook::foldCommaVariants()
 {
     uint16_t folded = 0;
     for (auto it = operators.begin(); it != operators.end(); ) {
-        const int c = it->first.indexOf(',');
-        if (c < 0) { ++it; continue; }
-        String base = it->first.substring(0, c);
-        base.trim();
-        if (base.isEmpty()) { ++it; continue; }
+        const size_t c = it->first.find(',');
+        if (c == Key::npos) { ++it; continue; }
+        size_t from = 0, to = c;
+        while (from < to && isspace(it->first[from])) ++from;
+        while (to > from && isspace(it->first[to - 1])) --to;
+        if (from == to) { ++it; continue; }
+        const Key base = it->first.substr(from, to - from);
 
         const SeenStat src = it->second;
-        const String was = it->first;
+        const Key was = it->first;
         // std::map::erase returns the next iterator and invalidates only the
         // erased one; a later insert leaves every other iterator valid, so `it`
         // stays good across both operations.
@@ -503,10 +602,10 @@ uint16_t Logbook::foldCommaVariants()
 //     can see, and that decision is not this function's to make.
 bool Logbook::adoptCommaVariant(const String& base)
 {
-    const String prefix = base + ",";
+    const Key key(base.c_str());
     auto victim = operators.end();
     for (auto it = operators.begin(); it != operators.end(); ++it) {
-        if (!it->first.startsWith(prefix))
+        if (it->first.size() <= key.size() || it->first[key.size()] != ',' || it->first.compare(0, key.size(), key) != 0)
             continue;
         if (victim == operators.end()) { victim = it; continue; }
         // A claimed variant wins: the claim is the irreplaceable half, and
@@ -522,7 +621,7 @@ bool Logbook::adoptCommaVariant(const String& base)
     }
     if (victim == operators.end())
         return false;
-    operators[base] = victim->second; // firstDay AND claimDay carry across
+    operators[key] = victim->second; // firstDay AND claimDay carry across
     Serial.printf("[logbook] folded operator '%s' -> '%s' (claim %s)\n",
                   victim->first.c_str(), base.c_str(),
                   victim->second.claimDay != 0 ? "carried" : "none");
@@ -533,12 +632,14 @@ bool Logbook::adoptCommaVariant(const String& base)
 
 bool Logbook::NoteType(const String& typeCode)
 {
+    if (!has(StTypes))
+        return false; // its saved half has not been read: see loadedParts
     String t = typeCode;
     t.trim();
     if (t.isEmpty())
         return false;
 
-    auto it = types.find(t);
+    auto it = types.find(Key(t.c_str()));
     if (it != types.end()) {
         if (it->second.count < 0xFFFF) ++it->second.count; // saturating
         dirty = true;
@@ -548,7 +649,7 @@ bool Logbook::NoteType(const String& typeCode)
         noteFull(StTypes, "types", MAX_TYPES);
         return false; // full AND all claimed: don't claim a new catch we can't store
     }
-    types[t] = TypeStat{ TodayEpochDay(), 1 };
+    types[Key(t.c_str())] = TypeStat{ TodayEpochDay(), 1 };
     dirty = true;
     return true;
 }
@@ -605,10 +706,12 @@ String normAirport(const String& raw)
 
 bool Logbook::NoteOperator(const String& operatorName)
 {
+    if (!has(StOperators))
+        return false; // its saved half has not been read: see loadedParts
     const String op = normOperator(operatorName, MAX_OP_LEN);
     if (op.isEmpty())
         return false;
-    if (operators.count(op))
+    if (operators.count(Key(op.c_str())))
         return false;
     // Before treating this as a new airline, check whether it is an old one under
     // its v4 truncated spelling. Adopting returns the entry to the book WITH its
@@ -626,39 +729,43 @@ bool Logbook::NoteOperator(const String& operatorName)
         noteFull(StOperators, "airlines/owners", MAX_OPERATORS);
         return false;
     }
-    operators[op] = SeenStat{ TodayEpochDay(), 0 };
+    operators[Key(op.c_str())] = SeenStat{ TodayEpochDay(), 0 };
     dirty = true;
     return true;
 }
 
 bool Logbook::NoteCountry(const String& country)
 {
+    if (!has(StCountries))
+        return false; // its saved half has not been read: see loadedParts
     const String c = normCountry(country, MAX_CN_LEN);
     if (c.isEmpty())
         return false;
-    if (countries.count(c))
+    if (countries.count(Key(c.c_str())))
         return false;
     if (countries.size() >= MAX_COUNTRIES && !evictOneSeen(countries, StCountries)) {
         noteFull(StCountries, "countries", MAX_COUNTRIES);
         return false;
     }
-    countries[c] = SeenStat{ TodayEpochDay(), 0 };
+    countries[Key(c.c_str())] = SeenStat{ TodayEpochDay(), 0 };
     dirty = true;
     return true;
 }
 
 bool Logbook::NoteAirport(const String& airportCode)
 {
+    if (!has(StAirports))
+        return false; // its saved half has not been read: see loadedParts
     const String a = normAirport(airportCode);
     if (a.isEmpty())
         return false;
-    if (airports.count(a))
+    if (airports.count(Key(a.c_str())))
         return false;
     if (airports.size() >= MAX_AIRPORTS && !evictOneSeen(airports, StAirports)) {
         noteFull(StAirports, "airports", MAX_AIRPORTS);
         return false;
     }
-    airports[a] = SeenStat{ TodayEpochDay(), 0 };
+    airports[Key(a.c_str())] = SeenStat{ TodayEpochDay(), 0 };
     dirty = true;
     return true;
 }
@@ -686,7 +793,7 @@ bool Logbook::IsTypeClaimed(const String& typeCode) const
 {
     String t = typeCode;
     t.trim();
-    const auto it = types.find(t);
+    const auto it = types.find(Key(t.c_str()));
     return it != types.end() && it->second.claimDay != 0;
 }
 
@@ -709,7 +816,7 @@ bool Logbook::IsTypeClaimable(const String& typeCode) const
 {
     String t = typeCode;
     t.trim();
-    const auto it = types.find(t);
+    const auto it = types.find(Key(t.c_str()));
     return it != types.end() && it->second.claimDay == 0;
 }
 
@@ -719,7 +826,7 @@ bool Logbook::ClaimType(const String& typeCode)
     t.trim();
     if (t.isEmpty())
         return false;
-    auto it = types.find(t);
+    auto it = types.find(Key(t.c_str()));
     if (it == types.end() || it->second.claimDay != 0)
         return false;
     // A claim before NTP lands would stamp day 0, which reads back as unclaimed
@@ -737,7 +844,7 @@ bool Logbook::ClaimType(const String& typeCode)
 bool Logbook::ClaimOperator(const String& operatorName)
 {
     const String op = normOperator(operatorName, MAX_OP_LEN);
-    auto it = operators.find(op);
+    auto it = operators.find(Key(op.c_str()));
     if (op.isEmpty() || it == operators.end() || it->second.claimDay != 0)
         return false;
     const uint16_t today = TodayEpochDay();
@@ -750,7 +857,7 @@ bool Logbook::ClaimOperator(const String& operatorName)
 bool Logbook::ClaimCountry(const String& country)
 {
     const String c = normCountry(country, MAX_CN_LEN);
-    auto it = countries.find(c);
+    auto it = countries.find(Key(c.c_str()));
     if (c.isEmpty() || it == countries.end() || it->second.claimDay != 0)
         return false;
     const uint16_t today = TodayEpochDay();
@@ -763,7 +870,7 @@ bool Logbook::ClaimCountry(const String& country)
 bool Logbook::ClaimAirport(const String& airportCode)
 {
     const String a = normAirport(airportCode);
-    auto it = airports.find(a);
+    auto it = airports.find(Key(a.c_str()));
     if (a.isEmpty() || it == airports.end() || it->second.claimDay != 0)
         return false;
     const uint16_t today = TodayEpochDay();
@@ -775,6 +882,8 @@ bool Logbook::ClaimAirport(const String& airportCode)
 
 void Logbook::NoteContact()
 {
+    if (!has(StCount))
+        return;
     ++contacts;
     dirty = true;
 }
@@ -784,7 +893,10 @@ bool Logbook::offerRecord(Record& r, const String& cs, float value, bool smaller
     const bool beats = !r.set || (smallerWins ? value < r.value : value > r.value);
     if (!beats)
         return false;
-    r.callsign = cs;
+    String holder = cs;
+    if (holder.length() != cs.length())
+        return false; // no memory for the name: keep the record that stands
+    r.callsign = std::move(holder);
     r.value = value;
     r.day = TodayEpochDay();
     r.set = true;
@@ -794,7 +906,7 @@ bool Logbook::offerRecord(Record& r, const String& cs, float value, bool smaller
 
 void Logbook::NoteBest(const String& callsign, float altFt, float speedKt, float distKm)
 {
-    if (callsign.isEmpty())
+    if (callsign.isEmpty() || !has(StCount))
         return;
     if (altFt > 0.0f) offerRecord(recHigh, callsign, altFt, false);
     if (speedKt > 0.0f) offerRecord(recFast, callsign, speedKt, false);
@@ -832,6 +944,7 @@ String seenEntryJson(const String& rec, const char* keyName, uint32_t& seen, uin
 Logbook::JsonStream::JsonStream()
 {
     open = p.begin("logbook", true); // read-only; absent namespace = empty logbook
+    partial = !open && !provenAbsent("types"); // any other failure to open it is not an empty one
 }
 
 Logbook::JsonStream::~JsonStream()
@@ -851,7 +964,13 @@ bool Logbook::JsonStream::Produce()
     static const char* const KEYNAME[4] = { "code", "name", "name", "code" };
 
     const auto loadStore = [&](int i) {
-        blob = open ? readStore(p, STORE[i]) : String();
+        Block text;
+        blob = String();
+        if (open && !readText(p, STORE[i], text)) partial = true;
+        if (text) {
+            blob = text.get();
+            if (blob.length() != strlen(text.get())) { partial = true; blob = String(); }
+        }
         pos = 0;
         firstEl = true;
     };
@@ -918,9 +1037,12 @@ bool Logbook::JsonStream::Produce()
             };
             bool first = true;
             for (const auto& r : recs) {
-                if (!open || !p.isKey(r.key)) continue;
+                if (!open) continue;
+                if (!p.isKey(r.key)) { if (!provenAbsent(r.key)) partial = true; continue; }
                 String f[3];
-                if (splitFields(p.getString(r.key, ""), f, 3) != 3 || f[0].isEmpty()) continue;
+                const String text = p.getString(r.key, "");
+                if (text.isEmpty()) partial = true; // it is there, and was never saved empty
+                if (splitFields(text, f, 3) != 3 || f[0].isEmpty()) continue;
                 if (!first) pending += ',';
                 first = false;
                 pending += "\"" + String(r.name) + "\":{\"callsign\":\"" + jsonEscape(f[0]) + "\"";
@@ -936,7 +1058,9 @@ bool Logbook::JsonStream::Produce()
             pending += ",\"claimed\":{\"types\":" + String(nClaimed[0]) +
                        ",\"airlines\":" + String(nClaimed[1]) +
                        ",\"countries\":" + String(nClaimed[2]) +
-                       ",\"airports\":" + String(nClaimed[3]) + "}}";
+                       ",\"airports\":" + String(nClaimed[3]) + "}";
+            if (partial) pending += ",\"partial\":true";
+            pending += "}";
             phase = 9;
             return true;
         }
@@ -969,6 +1093,8 @@ size_t Logbook::JsonStream::Read(uint8_t* out, size_t maxLen)
 
 void Logbook::MaybePersist()
 {
+    if (started && loadedParts != ALL_PARTS && millis() - lastLoadTry >= LOAD_RETRY_MS)
+        loadMissing();
     if (!dirty)
         return;
     const unsigned long now = millis();
@@ -1041,39 +1167,16 @@ void Logbook::persist()
     // longer than its worst case was believed to be. Say so instead of truncating
     // in silence -- tail-truncation drops the alphabetically-last entries, which
     // come back as unclaimed NEW and read as a scoring bug.
-    size_t clipped = 0;
-    String typesBlob;
-    for (const auto& [code, st] : types) {
-        const String rec = code + FIELD + String(st.firstDay) + FIELD + String(st.count)
-                         + FIELD + String(st.claimDay);
-        if (typesBlob.length() + rec.length() + 1 > MAX_BLOB_TYPES) { ++clipped; break; }
-        if (!typesBlob.isEmpty()) typesBlob += SEP;
-        typesBlob += rec;
-    }
-    const auto seenBlob = [&clipped](const std::map<String, SeenStat>& src, size_t ceiling) {
-        String blob;
-        for (const auto& [name, st] : src) {
-            const String rec = name + FIELD + String(st.firstDay) + FIELD + String(st.claimDay);
-            if (blob.length() + rec.length() + 1 > ceiling) { ++clipped; break; }
-            if (!blob.isEmpty()) blob += SEP;
-            blob += rec;
-        }
-        return blob;
-    };
-    const String opsBlob       = seenBlob(operators, MAX_BLOB_OPERATORS);
-    const String countriesBlob = seenBlob(countries, MAX_BLOB_COUNTRIES);
-    const String airportsBlob  = seenBlob(airports, MAX_BLOB_AIRPORTS);
-    if (clipped)
-        Serial.printf("[logbook] BUG: %u store(s) hit the byte ceiling before the count cap. "
-                      "Entries were dropped from the tail. A record is longer than "
-                      "Logbook.h's worst case assumes.\n", (unsigned)clipped);
-
     if (!prefs.begin("logbook", false)) {
         Serial.println("[logbook] PERSIST FAILED: cannot open the NVS namespace");
         lastPersist = now; // don't spin; retry on the next debounce with dirty still set
         return;
     }
 
+    // A STORE IS WRITTEN WHOLE OR NOT AT ALL. The text used to grow in a String, which drops an addition it has no memory for
+    // and carries on, so a short store could be saved as if it were the whole one. Now the length is added up first, one
+    // block of that size is asked for, and without it the saved bytes stay as they are and the book stays dirty.
+    //
     // Stores go in as BLOBs, not strings. An NVS string must fit CONTIGUOUSLY
     // inside one 4 KB page, so at ~86 airlines the operators store (~2.6 KB, ~82
     // of a page's 126 entries) needed an 82-entry run in a single page -- and once
@@ -1084,21 +1187,62 @@ void Logbook::persist()
     // 2026-07-31 on the bench s3-128 ("nvs_set_str fail: operators
     // NOT_ENOUGH_SPACE") -- silently, because nobody read the return values.
     int failed = 0;
-    const auto put = [&](const char* key, const String& blob) {
-        if (prefs.putBytes(key, blob.c_str(), blob.length()) == blob.length())
+    size_t clipped = 0, written = 0;
+    const auto put = [&](Store s, const char* key, const auto& src, size_t ceiling, const auto& tail) {
+        if (!has(s))
+            return; // never read, so never written
+        char nums[24];
+        size_t n = 0;
+        auto end = src.begin();
+        for (; end != src.end(); ++end) {
+            const size_t rec = end->first.size() + tail(nums, sizeof(nums), end->second);
+            if (n + rec + 1 > ceiling) { ++clipped; break; }
+            n += rec + (n != 0 ? 1 : 0);
+        }
+        if (n == 0)
+            return; // NVS stores no empty blob
+        Block text = newBlock(n + 1);
+        size_t at = 0;
+        if (text) {
+            for (auto it = src.begin(); it != end; ++it) {
+                if (at != 0) text.get()[at++] = SEP;
+                memcpy(text.get() + at, it->first.data(), it->first.size());
+                at += it->first.size();
+                const size_t t = tail(nums, sizeof(nums), it->second);
+                memcpy(text.get() + at, nums, t);
+                at += t;
+            }
+        }
+        if (at == n && prefs.putBytes(key, text.get(), n) == n) {
+            written += n;
             return;
+        }
         ++failed;
-        Serial.printf("[logbook] PERSIST FAILED: key=%s bytes=%u freeEntries=%u\n",
-                      key, (unsigned)blob.length(), (unsigned)prefs.freeEntries());
+        Serial.printf("[logbook] PERSIST FAILED: key=%s bytes=%u built=%u freeEntries=%u\n",
+                      key, (unsigned)n, (unsigned)at, (unsigned)prefs.freeEntries());
     };
-    put("types", typesBlob);
-    put("operators", opsBlob);
-    put("countries", countriesBlob);
-    put("airports", airportsBlob);
-    prefs.putUInt("contacts", contacts);
-    saveRecord("rec-high", recHigh);
-    saveRecord("rec-fast", recFast);
-    saveRecord("rec-near", recNear);
+    const auto typeTail = [](char* out, size_t max, const TypeStat& st) {
+        return (size_t)snprintf(out, max, "%c%u%c%u%c%u", FIELD, (unsigned)st.firstDay, FIELD, (unsigned)st.count,
+                                FIELD, (unsigned)st.claimDay);
+    };
+    const auto seenTail = [](char* out, size_t max, const SeenStat& st) {
+        return (size_t)snprintf(out, max, "%c%u%c%u", FIELD, (unsigned)st.firstDay, FIELD, (unsigned)st.claimDay);
+    };
+    put(StTypes, "types", types, MAX_BLOB_TYPES, typeTail);
+    put(StOperators, "operators", operators, MAX_BLOB_OPERATORS, seenTail);
+    put(StCountries, "countries", countries, MAX_BLOB_COUNTRIES, seenTail);
+    put(StAirports, "airports", airports, MAX_BLOB_AIRPORTS, seenTail);
+    if (clipped)
+        Serial.printf("[logbook] BUG: %u store(s) hit the byte ceiling before the count cap. "
+                      "Entries were dropped from the tail. A record is longer than "
+                      "Logbook.h's worst case assumes.\n", (unsigned)clipped);
+
+    if (has(StCount)) {
+        prefs.putUInt("contacts", contacts);
+        if (!saveRecord("rec-high", recHigh)) ++failed;
+        if (!saveRecord("rec-fast", recFast)) ++failed;
+        if (!saveRecord("rec-near", recNear)) ++failed;
+    }
     const size_t freeLeft = prefs.freeEntries();
     prefs.end();
 
@@ -1112,8 +1256,7 @@ void Logbook::persist()
                   failed == 0 ? "persisted" : "PARTIALLY persisted",
                   (unsigned)claimedTypes, (unsigned)types.size(), (unsigned)operators.size(),
                   (unsigned)countries.size(), (unsigned)contacts,
-                  (unsigned)(typesBlob.length() + opsBlob.length() +
-                             countriesBlob.length() + airportsBlob.length()),
+                  (unsigned)written,
                   (unsigned)freeLeft);
     // A second line ONLY when something was refused, so a healthy device's log is
     // unchanged. These counts are since boot, and they are the input to any

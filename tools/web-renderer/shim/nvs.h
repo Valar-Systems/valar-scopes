@@ -17,3 +17,7 @@ inline esp_err_t nvs_open(const char*, nvs_open_mode_t, nvs_handle_t* h) { if (h
 inline esp_err_t nvs_set_str(nvs_handle_t, const char*, const char*) { return ESP_OK; }
 inline esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
 inline void nvs_close(nvs_handle_t) {}
+// Logbook asks this only once Preferences has said there is no such key, and the map behind it cannot fail: so "not there".
+typedef int nvs_type_t;
+#define ESP_ERR_NVS_NOT_FOUND 0x1102
+inline esp_err_t nvs_find_key(nvs_handle_t, const char*, nvs_type_t*) { return ESP_ERR_NVS_NOT_FOUND; }
