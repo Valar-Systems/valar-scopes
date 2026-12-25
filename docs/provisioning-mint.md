@@ -35,6 +35,7 @@ Checks run in this order. Each refusal is one JSON error, and none of them mints
 | 5 | the derived id is not on the fake-id allowlist (production) | 403 `fake_device_id`, the same guard as every other route |
 | 6 | the id is not revoked | 403 `revoked`, the same rule as enrolment |
 | 7 | fewer than **120** mints today (UTC) | **429 `daily_cap`**, with the cap and the reset time |
+| 8 | the id is recorded as **activated** under the current key generation (`closeActivation`, since 2026-11-29; [docs/device-activation.md](device-activation.md)) | **503 `activation_write_failed`**: the write failed, so no key was derived or returned, the day counter did not move and nothing was recorded as a mint. **Re-run that board.** If it fails the same way again, stop the batch: KV is failing |
 
 **Token.** `PROVISION_TOKEN` is a Worker secret that Daniel generates and keeps in his
 password manager. The bench reads it from `%USERPROFILE%\.config\valar-flasher\provision-token`,

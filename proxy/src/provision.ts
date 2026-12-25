@@ -1,3 +1,4 @@
+import { closeActivation, keyGeneration } from "./activation";
 import { deriveDeviceKey } from "./deviceauth";
 import { LEADERBOARD_SALT } from "./devicesalt.generated";
 import { refusesFakeId } from "./fakeids";
@@ -106,6 +107,7 @@ async function record(env: Env, evt: "provision_mint" | "provision_refused", f: 
  * 400:    { error: "bad_mac" }
  * 403:    { error: "fake_device_id" } | { error: "revoked" }
  * 429:    { error: "daily_cap", cap, resetsAt }
+ * 503:    { error: "activation_write_failed" }   the id could not be recorded as activated: no key, nothing counted
  */
 export async function handleProvision(
   request: Request,
@@ -154,6 +156,15 @@ export async function handleProvision(
     await record(env, "provision_refused", { reason: "daily_cap", mac_hash, device: deviceId, mints_today: before });
     const resetsAt = new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString();
     return json({ error: "daily_cap", cap: PROVISION_DAILY_CAP, resetsAt }, 429);
+  }
+  // THE MINT CLOSES THE ID FIRST (docs/device-activation.md): the board reads `activated` under the current key
+  // generation before any key exists, so the sign-up page cannot hand the same key out again. No close, no key: a
+  // failed write is refused by name, before the counter moves or the mint is recorded, and the bench re-runs the board.
+  try {
+    await closeActivation(env, deviceId, new Date().toISOString(), await keyGeneration(secret));
+  } catch {
+    await record(env, "provision_refused", { reason: "activation_write_failed", mac_hash, device: deviceId });
+    return json({ error: "activation_write_failed" }, 503);
   }
   const key = await deriveDeviceKey(secret, deviceId);
   const mintsToday = before + 1;
