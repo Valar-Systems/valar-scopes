@@ -3001,6 +3001,27 @@ fi
 )
 note_block $? "OTA install: a refused image never touches flash (OtaInstall.h)"
 
+# v21 (include/OtaCerts.h): the store every OTA connection is verified against, read off the real header -- its ten roots
+# by DER hash, in order -- and the captured chains (test/fixtures/ota_roots/) verified against it by openssl, trust taken
+# only from the store, the clock held at the fixtures' attime. No network. It proves what OpenSSL concludes; the device's
+# mbedTLS is checked on the bench. Its plants (test/host/sabotage_ota_roots.py) run in the drivers' passes above.
+echo
+echo "== OTA roots: the pinned store and the captured chains (OtaCerts.h) =="
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the OTA roots check cannot run. This is the RIG, not the code."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/check_ota_roots.py" "$ROOT" "$OUT"
+w=$?
+if [ "$w" -ge 2 ]; then
+  echo "FAIL: the OTA roots check could not run (exit $w). This is the RIG, not the code."
+  exit 2
+fi
+exit "$w"
+)
+note_block $? "OTA roots: the pinned store and the captured chains (OtaCerts.h)"
+
 echo
 echo "== pre-build patches: which libraries count as declared (docs/prebuild-patches.md, T2) =="
 (
@@ -3975,6 +3996,36 @@ fi
 exit 1
 )
 note_block $? "portal lockdown: the refused setup routes and their wiring"
+
+# H0 (v21): a board finds a new router with the same name and password. The REAL SavedWifi.h, the REAL fast join and the REAL
+# order of the calls around autoConnect (extract_saved_wifi.py), against a made-up driver. Its plants:
+# test/host/sabotage_saved_wifi.py, run by the drivers' passes above. Only the bench proves the closed driver.
+echo
+echo "== a new router with the same name and password (SavedWifi.h) =="
+(
+if ! "$PY" -I -B "$ROOT/test/host/extract_saved_wifi.py" "$ROOT" "$OUT/saved_wifi_real.inc"; then
+  echo "FAIL: the join path could not be cut out. This is the RIG, not the code."
+  exit 2
+fi
+fail=0
+for t in test_saved_wifi test_saved_wifi_p4; do
+  if ! "$CXX" $FLAGS -I"$ROOT/test/host/saved_wifi_shim" -I"$ROOT/test/host/arduino_shim" -I"$ROOT/include" -I"$OUT" \
+        "$ROOT/test/host/$t.cpp" -o "$OUT/$t.exe" 2>"$OUT/build.log"; then
+    echo "FAIL: $t did not compile"
+    cat "$OUT/build.log"
+    exit 2
+  fi
+  "$OUT/$t.exe"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: $t did not run (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+done
+exit "$fail"
+)
+note_block $? "a new router with the same name and password"
 
 echo
 if [ -n "$RIG_BLOCKS$FAILED_BLOCKS" ]; then
