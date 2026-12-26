@@ -198,9 +198,9 @@ private:
     // line, and only when non-zero.
     enum Store : uint8_t { StTypes = 0, StOperators, StCountries, StAirports, StCount };
 
-    // WHAT WAS NOT READ IS NEVER WRITTEN. One bit per store, and bit StCount for the contact count with the three records. A part
-    // whose saved bytes could not be read holds nothing in RAM, and saving that would replace the owner's collection with
-    // it. So until it has been read, a part takes no sightings and no claims, is not saved, and is tried again.
+    // WHAT WAS NOT READ IS NOT WRITTEN OVER WHILE IT IS STILL STORED. One bit per store, StCount for the contacts and records. Until
+    // it has been read, a part takes no sightings and no claims, is not saved, and is tried again. THE LIMIT: NVS itself erases a
+    // value whose checksum is wrong, at the read. That part then looks like one that never was, and the book starts it again.
     static constexpr uint8_t ALL_PARTS   = (1u << (StCount + 1)) - 1;
     static constexpr unsigned long LOAD_RETRY_MS = 10UL * 1000UL;
     uint8_t loadedParts = 0;

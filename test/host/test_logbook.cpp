@@ -127,7 +127,7 @@ int main()
         if (The().kv.count(k) == 0 || !(The().kv.at(k) == good().at(k))) { kept = false; printf("    %s changed\n", k); }
         for (int i = 0; i < 4; ++i) if (std::string(STORES[i]) != k) others = others && The().kv.at(STORES[i]).bytes.size() > good().at(STORES[i]).bytes.size();
     }
-    check("L8", kept, "a part that can never be read is never written over");
+    check("L8", kept, "a part that can't be read but is still stored is never written over (this store never erases one; NVS does, on a wrong checksum)");
     check("L9", others, "CONTROL: the parts that were read are still saved");
     check("L10", told, "the Collection page's document says that part of the book is missing");
     healthy(); The().kv = book("A320|20000|5", "DELTA|20000", "Canada|7", "KSEA|7", PT_STR); The().unreadable = "*";
