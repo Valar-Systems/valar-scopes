@@ -25,6 +25,7 @@
 #include "HeapHealth.h"
 #include "WiFiManagerHelpers.h"
 #include "HostWifiCopyEsp.h"  // REG-WIFI-HOST: the P4 keeps its Wi-Fi across a restart
+#include "SavedWifi.h"  // H0: a new router with the same name and password
 #include "ApStaListWrap.h"    // REG-P4-STALIST: the P4's station count from events, not an RPC
 #include "ConfigurationWebServer.h"
 #include "HttpRequestManager.h"
@@ -39,6 +40,7 @@
 #ifdef BLIPSCOPE_JOIN_DIAG
 #include "JoinDiagScreen.h"   // bench-only Wi-Fi join diagnostic; see the header
 #endif
+#include "ClockBench.h"       // bench only (-DCLOCK_BENCH): a clock that runs ahead, H74
 #include "NightOverride.h"
 #include "DispSpeed.h"        // the screen-speed switch (v20): "disp-speed" -> the display bus clock
 
@@ -782,6 +784,8 @@ void setup()
     // REG-P4-STALIST fix (a): autoConnect re-initialises the driver, which on a P4 wipes the seed; hand WiFiManager
     // the copy itself so its join does not depend on the radio keeping anything. Nothing on every other env.
     hostwifi::PreloadInto(wm);
+    // H0 (SavedWifi.h): take the last router's address out of the saved network, so that a new router is found.
+    savedwifi::ForgetOldRouter();
     connected = wm.autoConnect(WiFiManagerHelpers::WiFiManagerName().c_str());
     // The portal is over: stop the setup screen's watcher BEFORE anything else draws.
     WiFiManagerHelpers::StopSetupWatcher();
@@ -896,6 +900,9 @@ void setup()
 
   // start NTP in UTC; the on-screen clock applies the configured offset, and the
   // solar auto-dim works directly in UTC
+#ifdef CLOCK_BENCH
+  clockbench::Begin();
+#endif
   configTime(0, 0, "pool.ntp.org");
 
   // self-update from the latest GitHub release before normal startup; reboots
@@ -975,6 +982,9 @@ void setup()
 
 void loop()
 {
+#ifdef CLOCK_BENCH
+  clockbench::Poll();
+#endif
 #if !defined(FEATURE_EAM) && !defined(FEATURE_SPACE) && !defined(FEATURE_SEISMIC) && !defined(FEATURE_BIRDING) && !defined(FEATURE_FISHING) && !defined(FEATURE_CLAUDESCOPE) && !defined(FEATURE_SPEED) && !defined(FEATURE_WEATHERSCOPE)
   // Frame-time instrumentation (radar builds): the whole pass -- update, draw,
   // flush -- is one sample; AircraftManager logs avg/p95 + heap every 30 s and

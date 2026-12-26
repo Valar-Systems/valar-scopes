@@ -27,6 +27,8 @@ struct HttpResult {
     size_t bodyBytes = 0;          // response body size (Content-Length, or bytes read)
     unsigned long parseMs = 0;     // JSON deserialize time only, excluding transfer
     unsigned long requestMs = 0;   // whole call: connect + transfer + parse
+    long servedEpoch = 0;          // the reply's Date (HttpDate.h); 0 unless GetJson was asked for it and it is readable
+    unsigned long servedAtMs = 0;  // millis() when that reply's headers arrived; 0 with servedEpoch
 };
 
 class HttpRequestManager
@@ -66,7 +68,7 @@ private:
     // as a DeserializationOption::Filter, so only whitelisted fields are pulled off the stream.
     HttpResult GetJsonImpl(const String& url, JsonDocument& doc, const JsonDocument* filter,
                            const std::vector<std::pair<String, String>>& params,
-                           const std::vector<std::pair<String, String>>& headers);
+                           const std::vector<std::pair<String, String>>& headers, bool wantServedTime);
 
 public:
     HttpRequestManager() = default;
@@ -82,7 +84,9 @@ public:
     // the config web server needs for its send buffer. Chunked/unknown-length replies
     // fall back to the buffered path so parsing stays correct. The decoded doc is
     // written into `doc`; HttpResult.response stays empty.
-    [[nodiscard]] HttpResult GetJson(const String& url, JsonDocument& doc, const std::vector<std::pair<String, String>>& params = {}, const std::vector<std::pair<String, String>>& headers = {});
+    // wantServedTime: also collect the reply's Date into servedEpoch/servedAtMs. Off by default, so every other caller
+    // -- every other edition -- collects exactly the headers it did; only the cloud picture poll asks (H74).
+    [[nodiscard]] HttpResult GetJson(const String& url, JsonDocument& doc, const std::vector<std::pair<String, String>>& params = {}, const std::vector<std::pair<String, String>>& headers = {}, bool wantServedTime = false);
 
     // As above, but deserialize through an ArduinoJson filter so only the whitelisted fields are
     // pulled from a large response (e.g. a busy local dump1090/readsb aircraft.json that lists many
