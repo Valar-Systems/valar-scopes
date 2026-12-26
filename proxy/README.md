@@ -445,7 +445,7 @@ Public, unauthenticated: `{"ok":true,"upstreams":[{id,enabled,state}]}`.
 
 ### Bend site feed: the service-binding entrypoint `BendFeed` (not an HTTP route)
 
-Live aircraft over Bend, Oregon, for valarscopes.com. The design and its checks are in [../docs/bend-site-feed.md](../docs/bend-site-feed.md). The code is all in [src/sitefeed/bend.ts](src/sitefeed/bend.ts), behind one switch, `SITE_FEED_BEND = "on"`.
+Live aircraft over Bend, Oregon, for valarscopes.com. The design and its checks are in [../docs/bend-site-feed.md](../docs/bend-site-feed.md). The code is all in [src/sitefeed/bend.ts](src/sitefeed/bend.ts), behind one switch, `SITE_FEED_BEND = "on"`. A second one, `SITE_FEED_BEND_ASK = "on"`, lets it ask adsb.fi itself while somebody is looking.
 
 **The binding, in the site Worker's config:**
 ```toml
@@ -457,14 +457,15 @@ entrypoint = "BendFeed"
 **The call:** `await env.BLIPSCOPE_BEND.snapshot()`.
 
 **Consumers, each with that same binding:** `valarscopes-site` (valarscopes.com), and since 2026-11-08 `valarscopes-app` (app.valarscopes.com), which reads at most every 10 s in production and every 30 s in previews.
-- **The entrypoint keeps no list of consumers and limits none.** Each call reads the 10 s colo cache, and on a miss the snapshot's Durable Object, so a second consumer adds at most about one Durable Object read per 10 s per colo. It adds no upstream and no device load.
+- **The entrypoint keeps no list of consumers and limits none.** Each call reads the 10 s colo cache, and on a miss the snapshot's Durable Object, so a second consumer adds at most about one Durable Object read per 10 s per colo. It adds no device load, and with `SITE_FEED_BEND_ASK` on, all consumers together still cause at most one upstream request per 10 s.
 - **Whether adsb.fi's operator's permission for valarscopes.com covers app.valarscopes.com is not recorded here.** It is Daniel's to confirm.
 
 - **It isn't a route.** No public request can reach it, and it takes no device credentials.
-- **It never fetches an upstream.** Its data is a snapshot cut from fetches devices already made, kept only when a device's fetched area covers a fixed 30 mi circle around downtown (44.06, -121.31).
+- **Its data** is a snapshot cut from fetches devices already made, kept only when a device's fetched area covers a fixed 30 mi circle around downtown (44.06, -121.31).
+- **With `SITE_FEED_BEND_ASK = "on"` it also asks adsb.fi's Data API itself** (the owner, 2026-12-24): only while somebody reads it, at most once per 10 s for everybody together, and not for 60 s after a 4xx. A reader waits 1.5 s at most, then gets the stored picture with its age. `/healthz` never asks. Anything else, or no line, = it never fetches an upstream. The rules and checks: "Our own ask" in the doc above.
 - **The snapshot carries nothing of the device:** no tile, no radius bucket, no limit.
 - **Writes:** at most once per 10 s (30 s until 2026-11-04), globally (`BendSnapshotDO`, one instance), in `waitUntil`, so they can never slow or fail a device.
-- **Reads:** cached 10 s per colo.
+- **Reads:** cached 10 s per colo; 2 s while `SITE_FEED_BEND_ASK` is on.
 
 **The response:**
 ```json
@@ -485,16 +486,16 @@ entrypoint = "BendFeed"
 - The feed is **Bend only by construction**: one fixed snapshot, and `snapshot()` takes no place (test B12 refuses one).
 - Showing any other location needs adsb.fi's OK first. It is a licensing change before it is a code change.
 
-**Counts** go to Analytics Engine, on index `sitefeed`: `written`, `skipped_not_covered`, `refused_30s`, `refused_older` and `write_error`. They are counts only, with no location. `refused_30s` keeps its original name; it counts refusals by the current 10 s rule. `refused_older` counts a snapshot refused because its upstream data is older than the stored one's (keep the newest, 2026-11-05). `dbflags_bad` is one point per STORED write, including 0: `doubles [bad, n]`, the marked aircraft and all aircraft in that snapshot.
+**Counts** go to Analytics Engine, on index `sitefeed`: `written`, `skipped_not_covered`, `refused_30s`, `refused_older` and `write_error`. They are counts only, with no location. `refused_30s` keeps its original name; it counts refusals by the current 10 s rule. `refused_older` counts a snapshot refused because its upstream data is older than the stored one's (keep the newest, 2026-11-05). `dbflags_bad` is one point per STORED write, including 0: `doubles [bad, n]`, the marked aircraft and all aircraft in that snapshot. With the feed's own ask on, one more point per try: `ask_ok`, `ask_http_<status>`, `ask_shape`, `ask_timeout` or `ask_error`.
 
-**The reader of that count** is `/healthz`'s flat `sitefeed` block (`available`, `stale`, `age_s`, `n`, `dbFlagsBad`, or `available: false` with a `reason`). It is printed as one line by `smoke-prod.sh` (`scripts/sitefeed-line.sh`, information only) and by `scripts/reconcile-fleet.py`, which are where a person already looks.
+**The reader of that count** is `/healthz`'s flat `sitefeed` block (`available`, `stale`, `age_s`, `n`, `dbFlagsBad`, or `available: false` with a `reason`; with the feed's own ask on also `ask` and `ask_s`, how the last try ended and how long ago). It is printed as one line by `smoke-prod.sh` (`scripts/sitefeed-line.sh`, information only) and by `scripts/reconcile-fleet.py`, which are where a person already looks.
 
 **Removing it** (one small PR, once the website moves to the worldwide feed):
-1. Set `SITE_FEED_BEND` to anything but `"on"`. That stops every read and write without a code deploy.
-2. Delete `src/sitefeed/bend.ts` and `test/sitefeed-bend.test.ts`; `scripts/sitefeed-line.sh`, its `.selftest.sh`, its workers.yml step and its smoke-prod.sh call; `sitefeed_lines`/`report_sitefeed` in `../scripts/reconcile-fleet.py` and their P-MF7 rows in its selftest; and the screen's P-MF3/P-MF4 (`test/screen-enrich.test.ts`), which take their input from this feed.
+1. Set `SITE_FEED_BEND` to anything but `"on"`. That stops every read, write and request of its own without a code deploy.
+2. Delete `src/sitefeed/bend.ts`, `test/sitefeed-bend.test.ts` and `test/sitefeed-ask.test.ts`; `scripts/sitefeed-line.sh`, its `.selftest.sh`, its workers.yml step and its smoke-prod.sh call; `sitefeed_lines`/`report_sitefeed` in `../scripts/reconcile-fleet.py` and their P-MF7 rows in its selftest; and the screen's P-MF3/P-MF4 (`test/screen-enrich.test.ts`), which take their input from this feed.
 3. Delete the hook in `src/blips.ts`: the `import` (`bendWriter`, `OnFetched`); the `onFetched` parameter of `buildFresh` and its one call, and of `revalidate`, which passes it on to `buildFresh`; and `siteFeed`, made once in the handler and passed in three places (two `buildFresh` calls and one `revalidate`).
-4. Delete the `export { BendFeed, BendSnapshotDO }` line in `src/index.ts`, its `sitefeedHealth` import and `/healthz`'s `sitefeed` field, and the two `Env` fields in `src/types.ts`.
-5. Delete the three `BEND_SNAPSHOT` bindings and the `SITE_FEED_BEND` vars in `wrangler.toml`.
+4. Delete the `export { BendFeed, BendSnapshotDO }` line in `src/index.ts`, its `sitefeedHealth` import and `/healthz`'s `sitefeed` field, and the three `Env` fields in `src/types.ts`.
+5. Delete the three `BEND_SNAPSHOT` bindings and the `SITE_FEED_BEND` and `SITE_FEED_BEND_ASK` vars in `wrangler.toml`.
 6. **Keep** the `v1-bend-snapshot` migration, because migrations are append-only, and **add** one after it: `tag = "v2-bend-snapshot-removed"`, `deleted_classes = ["BendSnapshotDO"]`. A Durable Object class is removed by a migration, never by deleting lines.
 7. Delete this section, and remove every consumer's `[[services]]` binding: `valarscopes-site`'s and `valarscopes-app`'s.
 
