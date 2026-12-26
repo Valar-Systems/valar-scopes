@@ -50,8 +50,10 @@ THE OWNER, THE 1.28's FAST MEMORY (2026-12-12, the running sum). S18: the candid
 (heap_caps_malloc with MALLOC_CAP_SPIRAM), never a std::vector of candidates: a vector reserved at 2 x MAX_AIRCRAFT was
 960 B, under ALWAYSINTERNAL's 4,096 B, so internal, held for good. S12 now also asks that the block is grown to hold every
 contact the map holds (trackedAircraft.size() > candCap -> std::max(trackedAircraft.size(), ...)).
+S19: the radar's eight per-frame lists take include/PsramAllocator.h (RadarList), none is a plain vector, and that allocator
+asks for MALLOC_CAP_SPIRAM first. Six of them were under 4,096 B each, about 12.8 KB of fast memory held for good.
 
-    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S18 off; 2 the rig (a
+    python -I test/host/check_autocard_open.py <repo root>   exit 0 pass; 1 a forbidden call, or S3 to S19 off; 2 the rig (a
                                                              function or condition not found, a control blind)
 """
 import re
@@ -97,7 +99,8 @@ def main():
         print(__doc__)
         return 2
     text = {}
-    for rel in ("src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "README.md", "docs/autocard.md",
+    for rel in ("src/AircraftManager.cpp", "src/CloudFeed.cpp", "src/ConfigurationWebServer.cpp", "include/AutoCard.h", "include/PsramAllocator.h",
+                "README.md", "docs/autocard.md",
                 "proxy/photos/manifest.json", "proxy/src/photolicense.ts", "proxy/src/enrich.ts"):
         try:
             text[rel] = open(f"{sys.argv[1]}/{rel}", encoding="utf-8").read()
@@ -231,8 +234,24 @@ def main():
              and uac.count("heap_caps_malloc(") == 1 and "std::vector<autocard::Candidate>" not in uac
              and uac.count("static autocard::Candidate* cand = nullptr;") == 1)
     print(f"S18 the candidate list is one PSRAM block, never a vector in fast memory: {psram}")
+    lists = ("gRadarContacts", "gBadgeContacts", "gBadgeAt", "gBadgeOrder", "gBadgeObstacles", "gBadgeLabels", "gBadgeHold",
+             "gBadgeHoldNext")
+    code = strip_comments(src)
+    decl = {m.group(2): m.group(1) for m in re.finditer(r"\nstatic (\w[\w:]*)<[^;\n]*>\s+(g\w+)[^;\n]*;", code)}
+    decl.update({n: m.group(1) for m in re.finditer(r"\nstatic (\w[\w:]*)<[^;\n]*>\s+(g\w+(?:,\s*g\w+)+);", code)
+                 for n in re.split(r",\s*", m.group(2))})
+    missing = [n for n in lists if n not in decl]
+    if missing:
+        print(f"RIG: S19 found no declaration of {', '.join(missing)}")
+        return 2
+    plain = [n for n in lists if decl[n] != "RadarList"]
+    alloc = strip_comments(text["include/PsramAllocator.h"])
+    first = re.search(r"heap_caps_malloc\(([^;]*)\);", alloc)
+    radar = (not plain and code.count("template <typename T> using RadarList = std::vector<T, PsramAllocator<T>>;") == 1
+             and first is not None and "MALLOC_CAP_SPIRAM" in first.group(1))
+    print(f"S19 the radar's {len(lists)} lists live in PSRAM (plain vectors: {', '.join(plain) or 'none'}): {radar}")
     ok = (not hits and spares and asks and line and same and cloud and opens and photo and behind and texts and every
-          and caption and not old and served and decided and one and psram)
+          and caption and not old and served and decided and one and psram and radar)
     return 0 if ok else 1
 
 

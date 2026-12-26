@@ -946,7 +946,7 @@ private:
     // cloud mode's SWR-served stale tiles keep their original t, so the lag is
     // part of the honest total data age. Non-cloud sources leave the lag at 0.
     unsigned long lastGoodDataMs = 0;   // millis() at merge; 0 = no data yet
-    unsigned long dataLagAtMergeMs = 0; // (device epoch - snapshot t) * 1000 at merge
+    unsigned long dataLagAtMergeMs = 0; // (now by the reply's own time - snapshot t) * 1000 at merge
     // The ghosts rule (include/PictureAge.h): the newest snapshot t merged. A picture older than this is refused onto
     // the keep path. Moves only through pictureage::Advance; 0 = nothing merged yet, or no clock to vouch for a t.
     long newestPictureT = 0;

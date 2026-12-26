@@ -46,6 +46,15 @@ export interface NormalizedAircraft {
   vrateFpm: number | null;
   category: number;
   ageS: number | null;
+  squawk: string; // four octal digits, or "" for none, malformed, or a source whose codes are not passed on
+}
+
+// A transponder code is one of a known set, so a value outside it is dropped, never trimmed or padded into a member:
+// half a code is a different code.
+const SQUAWK = /^[0-7]{4}$/;
+
+export function squawkCode(v: unknown): string {
+  return typeof v === "string" && SQUAWK.test(v) ? v : "";
 }
 
 function num(v: unknown): number | null {
@@ -83,10 +92,12 @@ export function normalizeReadsbAc(raw: unknown): NormalizedAircraft | null {
     vrateFpm: vrateFpm === null ? null : Math.round(vrateFpm),
     category: mapCategory(r.category),
     ageS: ageS === null ? null : Math.round(ageS),
+    squawk: squawkCode(r.squawk),
   };
 }
 
-// Row order is the schema: [hex, cs, lat*1e4, lon*1e4, altFt, gsKt, trackDeg, vrateFpm, category, ageS]
+// Row order is the schema: [hex, cs, lat*1e4, lon*1e4, altFt, gsKt, trackDeg, vrateFpm, category, ageS, squawk].
+// squawk was appended 2026-12-23: a board that reads ten fields ignores it, and a body without it means "no code".
 function row(a: NormalizedAircraft): (string | number)[] {
   return [
     a.hex,
@@ -99,6 +110,7 @@ function row(a: NormalizedAircraft): (string | number)[] {
     a.vrateFpm ?? SENTINEL.VRATE_FPM,
     a.category,
     a.ageS ?? SENTINEL.AGE_S,
+    a.squawk,
   ];
 }
 

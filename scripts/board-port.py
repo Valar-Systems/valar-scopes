@@ -16,6 +16,8 @@ Both are matched after removing the colons.
 
 THE SET IS CLOSED (2026-11-22). BOARDS below is every board a command here may name; a board outside
 it is never touched, and the selftest compares the table whole against bench-flash.ps1 and CLAUDE.md.
+REOPENED DELIBERATELY for `blipscope-bench-2` (E1:30, a second bench 1.28) and `pro21b` (BC:A0, the 2.1B), and closed
+again at seven rows.
 
 FOUR BOARDS, TWO OF EACH PRODUCT (Daniel, 2026-10-12). Two Blipscope units and two
 Missileer units sit on the bench, so a product name is not an identity either: COM16
@@ -84,6 +86,10 @@ BOARDS = {
                         'YKUSH port 2: any firmware, flash, power cycle; reserve first, log each (the owner, 2026-11-22)'),
     'blipscope-bench': ('E2:08', 'Blipscope', 'bench',
                         'YKUSH port 3: any firmware, flash, power cycle; reserve first, log each (the owner, 2026-11-22)'),
+    'blipscope-bench-2': ('E1:30', 'Blipscope', 'bench 2',
+                        'not on the YKUSH hub, no power switching: the second bench 1.28, 1.28 envs only; reserve first, log each (the owner, 2026-12-23)'),
+    'pro21b':          ('BC:A0', 'Blipscope', '2.1B bench',
+                        'not on the YKUSH hub, no power switching: `blipscope-pro-s3-21*` envs only; reserve first, log every flash (the owner, 2026-12-07)'),
     'p4-40':           ('74:28', 'Blipscope 4in', 'bench',
                         'the P4 session\'s board: P4 envs only; flashed on the owner\'s go (-DanielApproved); never on E2:08\'s YKUSH'),
 }
@@ -93,8 +99,9 @@ assert len({b[0] for b in BOARDS.values()}) == len(BOARDS), 'a label is register
 # up here and refuses one that is not a row (exit 2), and bench-flash.ps1's -Board set refuses it
 # at parameter binding. So the table is compared WHOLE, never searched for a name it must not
 # hold: a row added here, or there, without the other is a failure, whatever it is called.
-KNOWN_BOARDS = frozenset({'missileer', 'missileer-photo', 'weatherscope', 'blipscope-bench', 'p4-40'})
-KNOWN_LABELS = frozenset({'E9:D8', 'E7:94', '6E:64', 'E2:08', '74:28'})
+KNOWN_BOARDS = frozenset({'missileer', 'missileer-photo', 'weatherscope', 'blipscope-bench',
+                          'blipscope-bench-2', 'pro21b', 'p4-40'})
+KNOWN_LABELS = frozenset({'E9:D8', 'E7:94', '6E:64', 'E2:08', 'E1:30', 'BC:A0', '74:28'})
 assert set(BOARDS) == KNOWN_BOARDS, 'BOARDS is not exactly the known bench boards'
 assert {b[0] for b in BOARDS.values()} == KNOWN_LABELS, 'BOARDS does not carry exactly the known labels'
 
