@@ -126,6 +126,9 @@ BUILD_COMMIT = "\"UNSTAMPED\""
 
 [env.staging.vars]
 SITE_FEED_BEND = "on"                     # Bend site feed switch (docs/bend-site-feed.md); anything else = off
+# The feed's own ask of adsb.fi's Data API while somebody reads it, at most once per 10 s (docs/bend-site-feed.md, "Our
+# own ask"). "on" = asks; anything else, or no line = never. Here first; production has no line until its own change.
+SITE_FEED_BEND_ASK = "on"
 # The activation gate (docs/device-activation.md, "Watch mode"): staging ENFORCES. A missing or unknown value enforces.
 ACTIVATION_GATE = "enforce"
 # Turnstile sitekey for the device-enrolment page (see src/enrollpage.ts).
