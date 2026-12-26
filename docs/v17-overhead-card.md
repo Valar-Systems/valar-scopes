@@ -1,6 +1,12 @@
 # "Overhead now" card (v17)
 
-**Status: spec, not built; decisions recorded from review 2026-10-08.** Builds after v16 is promoted, alongside #379 (time zone) and #377
+**SUPERSEDED 2026-12-07 by the owner's ruling on #427: see [autocard.md](autocard.md).** The card is now the full
+detail card, ON for everyone (its own switch, `lookup-card`, default on), with no "only behind Look up!" condition.
+Kept from this spec: the same trigger (`IsOverhead`), once per pass, a minimum gap, idle only, never over Connect, a
+card, the reset menu or Follow, and emergency/military alerts first (rule 5). This spec's altitude condition (see
+Config) is not built; it is listed for the owner in autocard.md. The text below is the 2026-10-08 record, unchanged.
+
+**Status (2026-10-08): spec, not built; decisions recorded from review 2026-10-08.** Builds after v16 is promoted, alongside #379 (time zone) and #377
 (reboot cap). Line refs at `74866aa`. "AM" = `src/AircraftManager.cpp`.
 
 ## Customer view

@@ -5,6 +5,7 @@
 #include <Preferences.h>
 
 #include "WiFiManagerHelpers.h"  // ForgetFastAp() and the FAST_NS name
+#include "WifiNvsNames.h"        // the join record's namespace, JOIN_NS
 #include "HostWifiCopyEsp.h"     // REG-WIFI-HOST D4: the P4's own copy of the credentials
 
 namespace factoryreset
@@ -93,6 +94,11 @@ namespace factoryreset
         // on a network the device no longer has credentials for.
         WiFiManagerHelpers::ForgetFastAp();
         note(WiFiManagerHelpers::detail::FAST_NS);
+        // The join record is about the network just forgotten too: "lastfail" is what the setup screen's title
+        // names, and "fails" stretches the portal. Left behind, a buyer who mistyped and then reset to start over
+        // was told WRONG PASSWORD again instead of SETUP (REG_RESET_JOIN). Both tiers, like the pinned AP.
+        if (ClearNamespace(wifinvs::JOIN_NS))
+            note(wifinvs::JOIN_NS);
         // REG-WIFI-HOST D4: on a P4 its own copy of the credentials is part of "the network". Left behind, the next
         // boot would seed it straight back into the radio and rejoin the network just forgotten. Nothing on an S3.
         if constexpr (variant::WIFI_CREDS_ON_HOST) {

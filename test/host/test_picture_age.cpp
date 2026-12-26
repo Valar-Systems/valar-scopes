@@ -80,6 +80,24 @@ int main()
     ck(!FreshForAlert(8000u, true), "A5 a fresh arrival, but the board is past Aging (an outage): cannot fire");
     ck(FreshForAlert(0u, false), "A6 lag unknown (no clock), not aging: can, as before");
 
+    std::printf("  ---- the clock a picture is judged by: the server's, from its own reply (H74)\n");
+    {
+        // TRUE is the true time, a picture 10 s old unless said otherwise. The board's clock is wrong by `ahead`; the
+        // reply's Date is right. This is the firmware's order: now, the lag, rule 2, then the alert's limit.
+        const long TRUE = NOW;
+        auto lag = [&](long ahead, long age) { return LagMs(NowFor(TRUE, 0, TRUE + ahead), TRUE - age); };
+        ck(FreshForAlert(lag(51, 10), false), "D1 clock 51 s fast: a 10 s old picture may still alert");
+        ck(!RefuseTooOld(lag(111, 10)), "D2 clock 111 s fast: a 10 s old picture merges");
+        ck(!RefuseTooOld(lag(130, 10)) && lag(130, 10) == 10000u, "D3 clock 130 s fast: it merges, and is 10 s old");
+        ck(!RefuseTooOld(lag(3600, 10)), "D4 clock an hour fast: it merges");
+        ck(RefuseTooOld(lag(130, 1609)), "D5 CONTROL: clock 130 s fast: the 1,609 s old picture is still refused");
+        ck(RefuseTooOld(lag(-130, 1609)), "D6 CONTROL: clock 130 s slow: the 1,609 s old picture is still refused");
+        ck(RefuseTooOld(LagMs(NowFor(TRUE, 0, 0), TRUE - 1609)), "D7 no clock at all: the 1,609 s old picture is refused");
+        ck(NowFor(0, 5000, TRUE + 130) == TRUE + 130, "D8 no Date: the board's own clock decides, as before");
+        ck(NowFor(TRUE, 60999, TRUE + 130) == TRUE + 60, "D9 a minute after the reply, now has moved a minute");
+        ck(Advance(T, TRUE + 31, NowFor(TRUE, 0, TRUE + 3600)) == T, "D10 the mark is held to the server's time too");
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -80,14 +80,15 @@ describe("the gates, seen through the classes (graded in full by check-screen.ts
     expect(await callApp("photo", { tier: "cloud" })).toEqual({ ok: false, reason: "not_built" });
   });
 
-  it("8 a planned method (weather, waits for 20) is not_released while the release reads 19", async () => {
+  // basemap since phase 3 built weather (screen-weather-registration-20261217.md): the planned method with no handler yet.
+  it("8 a planned method (basemap, waits for 20) is not_released while the release reads 19", async () => {
     releaseAnswers("19");
-    expect(await callWebsite("weather", { product: "rain" })).toEqual({ ok: false, reason: "not_released" });
+    expect(await callWebsite("basemap")).toEqual({ ok: false, reason: "not_released" });
   });
 
   it("9 the same method passes the release gate at 20, and meets no handler yet: not_built", async () => {
     releaseAnswers("20");
-    expect(await callWebsite("weather", { product: "rain" })).toEqual({ ok: false, reason: "not_built" });
+    expect(await callWebsite("basemap")).toEqual({ ok: false, reason: "not_built" });
   });
 
   it("10 an unscheduled method (airport) is not_released, and never asks the release (no interceptor is set)", async () => {

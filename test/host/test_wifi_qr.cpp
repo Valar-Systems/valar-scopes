@@ -22,6 +22,13 @@
 // unmanifested 32-bit exe with "setup" in its name, so the MinGW binary refused to
 // start ("Permission denied" from bash) and the rig looked like a failing test.
 //
+// THE TITLE LINE (SetupTitle.h, v21). Every string the chooser can return is swept, not a
+// constant transcribed here: the titles are collected by ASKING setuptitle::Text for every
+// (saved, reason) pair, so a longer wording -- for the can't-reach line or a new failure
+// cause -- is placed against every panel with the name in its real font and fails the
+// build, not the glass. CONTROL: the full sentence first proposed for that line ("Can't
+// reach your Wi-Fi? Scan to choose a new one") is shown to fail on the 1.28".
+//
 // Usage: test_wifi_qr <repo root> <LovyanGFX GFXFF font dir>
 // Exit:  0 ok, 1 a check failed, 2 blind.
 #include <cstdio>
@@ -35,6 +42,7 @@
 #include <string>
 #include <vector>
 #include "../../include/SetupQr.h"
+#include "../../include/SetupTitle.h"
 
 static int failures = 0;
 static void check(bool ok, const std::string& what)
@@ -148,6 +156,46 @@ int main(int argc, char** argv)
     for (int i = 0; i < setupqr::NAME_STYLE_COUNT; ++i)
         check(setupqr::Rank(setupqr::NAME_STYLES[i]) == i, "NAME_STYLES is in enum order");
 
+    // ---- the title chooser (SetupTitle.h) -----------------------------------------
+    // Graded before the fonts are needed, so a BLIND run still grades the choice.
+    {
+        using setuptitle::Kind;
+        const uint8_t typo = joinfail::R_AUTH_FAIL;   // a password rejected at the setup page
+        check(setuptitle::Choose(false, 0) == Kind::Setup, "first setup (nothing saved, no failure) -> SETUP");
+        check(setuptitle::Choose(true, 0) == Kind::CantReach,
+              "saved Wi-Fi, nothing typed at the setup page -> can't reach (it used to say SETUP)");
+        check(setuptitle::Choose(true, typo) == Kind::LastFailure, "saved Wi-Fi + a failure at the setup page -> that failure");
+        check(setuptitle::Choose(false, typo) == Kind::LastFailure, "a failure with nothing saved -> that failure");
+        check(std::string(setuptitle::Text(Kind::Setup, 0)) == "SETUP", "first setup reads SETUP");
+        check(std::string(setuptitle::Text(Kind::CantReach, 0)) == setuptitle::CANT_REACH, "can't reach reads CANT_REACH");
+        check(std::string(setuptitle::Text(setuptitle::Choose(true, typo), typo)) == "WRONG PASSWORD",
+              "saved + a rejected password reads WRONG PASSWORD, not the can't-reach line");
+        check(!setuptitle::Amber(Kind::Setup) && setuptitle::Amber(Kind::CantReach) &&
+              setuptitle::Amber(Kind::LastFailure), "amber whenever something went wrong, green for first setup");
+        // CONTROL: the new line says something. An empty title fits every panel.
+        check(setuptitle::CANT_REACH[0] != '\0', "CONTROL: the can't-reach line is not empty");
+    }
+
+    // ---- the title while the portal is up (SetupTitle.h Current) -------------------------------------
+    // WHEN a failure may be named after a Save, and the wiring, are test_join_failure.cpp's rows.
+    {
+        using setuptitle::Current;
+        using joinfail::Verdict;
+        using joinfail::Why;
+        const Verdict none = { Why::None, 0 };
+        const uint8_t pw = joinfail::R_4WAY_HANDSHAKE_TIMEOUT;   // 15: what a wrong WPA2 password produces
+        auto is = [](const setuptitle::Shown& s, const char* t, bool amber, bool failed) {
+            return std::string(s.title) == t && s.amber == amber && s.failedSinceSave == failed;
+        };
+        check(is(Current(false, 0, false, none), "SETUP", false, false), "W1 CONTROL: nothing happened -> SETUP, green");
+        check(is(Current(true, 0, false, none), setuptitle::CANT_REACH, true, false), "W2 saved Wi-Fi, no Save: CAN'T REACH WI-FI");
+        check(is(Current(true, pw, false, none), "WRONG PASSWORD", true, false), "W3 a failure kept by an earlier boot is shown until a Save");
+        check(is(Current(true, pw, true, none), "JOINING...", false, false), "W4 after a Save, before its verdict: JOINING..., green, whatever was up before");
+        check(is(Current(true, 0, true, Verdict{ Why::RejectedTwice, pw }), "WRONG PASSWORD", true, true), "W5 a verdict: its words, amber");
+        check(is(Current(false, 0, true, Verdict{ Why::TimeLimit, joinfail::R_NOT_SAID }), "COULD NOT CONNECT", true, true),
+              "W6 a verdict with no reason still says something");
+    }
+
     // ---- inputs from the other side ---------------------------------------------
     std::vector<std::string> products;
     {
@@ -175,50 +223,99 @@ int main(int argc, char** argv)
     }
     std::printf("  swept %zu editions x %zu panels\n", products.size(), sizes.size());
 
+    // ---- the titles, from the chooser itself ---------------------------------------------
+    // Every string SetupTitle.h can put on the line, collected by asking the function the
+    // screen uses, for every (saved, reason, Save, verdict) -- not a list typed here, which is how a new wording would
+    // escape the sweep. The 5x7 font is fixed-pitch, 6 px a character at scale 1.
+    std::set<std::string> titles;
+    for (int s = 0; s <= 1; ++s)
+        for (int r = 0; r <= 255; ++r)
+            for (const joinfail::Why why : { joinfail::Why::None, joinfail::Why::TimeLimit })
+                for (const bool saveSeen : { false, true })
+                    titles.insert(setuptitle::Current(s != 0, (uint8_t)r, saveSeen, joinfail::Verdict{ why, (uint8_t)r }).title);
+    size_t widest = 0;
+    for (const std::string& t : titles) widest = std::max(widest, t.size());
+    // CONTROL: the collection saw the lines it exists for.
+    check(titles.size() >= 7 && titles.count("SETUP") && titles.count(setuptitle::JOINING) && titles.count(setuptitle::CANT_REACH) &&
+              titles.count("WRONG PASSWORD"),
+          "CONTROL: the chooser yields SETUP, JOINING..., the can't-reach line and every failure line (" +
+              std::to_string(titles.size()) + " titles)");
+    const int TITLE_H = 8;
+    const int TITLE_W = (int)widest * 6;   // the widest real title; the bench and shipping checks below use it
+    std::printf("  %zu titles, widest %zu characters (%d px)\n", titles.size(), widest, TITLE_W);
+
     // ---- the sweep ------------------------------------------------------------------
-    // The longest advice line the title can carry ("NETWORK NOT FOUND", 17 chars at
-    // scale 1): the placement is proven against it, not against "SETUP".
-    const int TITLE_W = 17 * 6, TITLE_H = 8;
+    // Every title x every edition x every panel: the title above the QR, the name in its
+    // real font under it.
     const int target = setupqr::Rank(setupqr::NAME_STYLE_240);
     int placed = 0, refused = 0, atTarget = 0, glcdOnly = 0;
-    for (const std::string& p : products) {
-        const std::string name = p + "-FFFFFF";                 // a widest-case suffix
-        n = setupqr::WifiPayload(name.c_str(), buf, sizeof(buf));
-        check(VersionFor(n) == 3, name + ": version 3 (" + std::to_string(n) + " B)");
-        for (int size : sizes) {
-            const std::string at = name + " @" + std::to_string(size);
-            const int side = 37 * setupqr::ModulePx(size);        // version 3 + quiet zone
-            check(side <= (int)(size * 0.7071f), at + ": QR inside the inscribed square");
-            const setupqr::Placement pl = setupqr::Place(size, side, TITLE_W, TITLE_H, MeasureOf{name});
-            check(setupqr::CornersOnGlass(size, side, pl.raise), at + ": raised QR keeps its corners on the glass");
-            check(pl.titleY >= 0 && TITLE_W <= discgeom::ChordWidthPx(pl.titleY, TITLE_H, size),
-                  at + ": the title fits above the QR");
-            check(pl.nameY == pl.cy + side / 2 + setupqr::GAP_PX, at + ": the name sits under the QR");
-            if (pl.nameRank >= 0) ++placed; else ++refused;
-            if (pl.nameRank >= 0 && pl.nameRank <= target) ++atTarget;
-            if (pl.nameRank >= setupqr::Rank(setupqr::NameStyle::Glcd175)) {
-                ++glcdOnly;
-                std::printf("  note: %s falls back to %s\n", at.c_str(),
-                            setupqr::StyleName(setupqr::NAME_STYLES[pl.nameRank]));
+    std::set<std::string> noted;
+    for (const std::string& title : titles) {
+        const int tw = (int)title.size() * 6;
+        for (const std::string& p : products) {
+            const std::string name = p + "-FFFFFF";                 // a widest-case suffix
+            n = setupqr::WifiPayload(name.c_str(), buf, sizeof(buf));
+            check(VersionFor(n) == 3, name + ": version 3 (" + std::to_string(n) + " B)");
+            for (int size : sizes) {
+                const std::string at = name + " @" + std::to_string(size);
+                const std::string tat = "\"" + title + "\" + " + at;
+                const int side = 37 * setupqr::ModulePx(size);        // version 3 + quiet zone
+                check(side <= (int)(size * 0.7071f), at + ": QR inside the inscribed square");
+                const setupqr::Placement pl = setupqr::Place(size, side, tw, TITLE_H, MeasureOf{name});
+                check(setupqr::CornersOnGlass(size, side, pl.raise), tat + ": raised QR keeps its corners on the glass");
+                check(pl.titleY >= 0 && tw <= discgeom::ChordWidthPx(pl.titleY, TITLE_H, size),
+                      tat + ": the title fits above the QR");
+                check(pl.nameY == pl.cy + side / 2 + setupqr::GAP_PX, tat + ": the name sits under the QR");
+                if (pl.nameRank >= 0) ++placed; else ++refused;
+                if (pl.nameRank >= 0 && pl.nameRank <= target) ++atTarget;
+                if (pl.nameRank >= setupqr::Rank(setupqr::NameStyle::Glcd175)) {
+                    ++glcdOnly;
+                    const std::string note = at + " falls back to " +
+                                             setupqr::StyleName(setupqr::NAME_STYLES[pl.nameRank]);
+                    if (noted.insert(note).second) std::printf("  note: %s\n", note.c_str());
+                }
+                check(pl.nameRank >= 0, tat + ": the name fits under the QR");
+                // The fallback screen: the title two 5x7 lines (+10 px each) above the
+                // centre, the name at the centre row. Both must fit there too.
+                const int fallbackTitleY = size / 2 - 2 * (TITLE_H + 10);
+                check(tw <= discgeom::ChordWidthPx(fallbackTitleY, TITLE_H, size),
+                      tat + ": the title fits on the fallback screen");
+                check(setupqr::PickNameRank(MeasureOf{name}, size / 2, size) >= 0,
+                      at + ": the name fits on the fallback screen");
             }
-            check(pl.nameRank >= 0, at + ": the name fits under the QR");
-            // The fallback screen puts the name at the centre row: it must fit there too.
-            check(setupqr::PickNameRank(MeasureOf{name}, size / 2, size) >= 0,
-                  at + ": the name fits on the fallback screen");
         }
     }
-    std::printf("  names placed %d, refused %d; at %s or better: %d; on a 5x7 rung: %d\n",
+    std::printf("  title x name placements %d, refused %d; at %s or better: %d; on a 5x7 rung: %d\n",
                 placed, refused, setupqr::StyleName(setupqr::NAME_STYLE_240), atTarget, glcdOnly);
 
     // ---- the shipping pairs: every edition that exists on the 240 panel ------------
     // Blipscope and Missileer ship on the 1.28" board; both must get a REAL font there,
-    // because the 5x7 font's 'c' and 'o' differ by one pixel.
+    // because the 5x7 font's 'c' and 'o' differ by one pixel. Under EVERY title.
     const int side240 = 37 * setupqr::ModulePx(240);
-    for (const char* p : { "Blipscope", "Missileer" }) {
-        const std::string name = std::string(p) + "-FFFFFF";
-        const setupqr::Placement pl = setupqr::Place(240, side240, TITLE_W, TITLE_H, MeasureOf{name});
-        check(pl.nameRank >= 0 && pl.nameRank <= target, name + " @240: in " +
-              setupqr::StyleName(setupqr::NAME_STYLE_240) + " or better, never the 5x7 font");
+    for (const std::string& title : titles) {
+        for (const char* p : { "Blipscope", "Missileer" }) {
+            const std::string name = std::string(p) + "-FFFFFF";
+            const setupqr::Placement pl =
+                setupqr::Place(240, side240, (int)title.size() * 6, TITLE_H, MeasureOf{name});
+            check(pl.nameRank >= 0 && pl.nameRank <= target, "\"" + title + "\" + " + name + " @240: in " +
+                  setupqr::StyleName(setupqr::NAME_STYLE_240) + " or better, never the 5x7 font");
+        }
+    }
+
+    // CONTROL: the sweep can refuse a title. The full sentence first proposed for the
+    // can't-reach line, on the 1.28" with the Blipscope name: it must FAIL one of the
+    // checks the sweep makes, or the sweep would pass any wording at all.
+    {
+        const std::string sentence = "Can't reach your Wi-Fi? Scan to choose a new one";
+        const int sw = (int)sentence.size() * 6;
+        const std::string name = std::string("Blipscope") + "-FFFFFF";   // built, as the sweep builds it
+        const setupqr::Placement pl = setupqr::Place(240, side240, sw, TITLE_H, MeasureOf{name});
+        const bool fitsAbove = pl.titleY >= 0 && sw <= discgeom::ChordWidthPx(pl.titleY, TITLE_H, 240);
+        const bool nameOk = pl.nameRank >= 0 && pl.nameRank <= target;
+        std::printf("  control: the %zu-character sentence is %d px; fits above the QR @240: %s; name in %s or better: %s\n",
+                    sentence.size(), sw, fitsAbove ? "yes" : "no",
+                    setupqr::StyleName(setupqr::NAME_STYLE_240), nameOk ? "yes" : "no");
+        check(!(fitsAbove && nameOk), "CONTROL: the full sentence fails the 1.28\" (the sweep can say no)");
     }
 
     // ---- the unit on the bench -------------------------------------------------------

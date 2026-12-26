@@ -22,7 +22,7 @@ const dayKey = (day: string): string => `prov:day:${day}`;
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store, no-transform" },
   });
 }
 

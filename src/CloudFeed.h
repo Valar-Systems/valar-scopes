@@ -129,7 +129,7 @@ String LeaderboardUrl(const String& base);
 
 // Parsers for the payloads. Each returns false on a schema-version
 // mismatch or a shape that isn't the endpoint's (e.g. an error body).
-bool ParseBlips(JsonDocument& doc, std::vector<Aircraft>& out, long& dataEpoch);
+bool ParseBlips(JsonDocument& doc, std::vector<Aircraft>& out, long& dataEpoch, long nowEpoch);
 bool ParseEnrich(JsonDocument& doc, Enrichment& out);
 bool ParseConfig(JsonDocument& doc, Config& out);
 bool ParseAirports(JsonDocument& doc, std::vector<CloudAirport>& out);

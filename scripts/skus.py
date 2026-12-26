@@ -169,6 +169,8 @@ ALLOWED_MENTIONS = {
     "docs/prebuild-patches.md",          # the pre-build patch audit; names the workflow in prose, parses nothing
     "scripts/check_workflow_concurrency.py",  # reads every workflow's on: and concurrency blocks, never the matrix
     "docs/blipscope-map-client-steps.md",  # prose: the release flip's record quotes the ruling and names the step it replaces; it parses no matrix
+    "scripts/ci_changes.py",             # G2: names the workflow as an always-shared PATH; takes the matrix as JSON from skus.py, parses no workflow
+    "scripts/check_ci_classes.py",       # G2: reads build's matrix/if lines, the skus call, cache ifs and trigger blocks as text -- never the matrix rows
 }
 
 SKIP_DIRS = (".git", ".pio", "node_modules", "bench-logs", ".venv")

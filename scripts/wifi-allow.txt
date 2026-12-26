@@ -17,3 +17,5 @@ scripts/redact-vectors.txt	42189bbeb721f337335c32d1443671f1d7e4119f48049673cd47b
 scripts/wifi-join-capture.ps1	6d501725d765cdc12bff6fc4679f42bd5220cb4862fc6dd92e300e00d474a02c	name: a usage example
 include/WiFiManagerHelpers.h	1fb35d0f4c8cb8d54b53a9be715250a7e563b93a49bf80a84e9bbd41e07ee446	name: a comment showing the scan entry's HTML
 src/AircraftManager.cpp	67deab6f1ed39c9d7af1cbd885d1947f389b5cb66b185ce8a7533a65fcce52c4	name: UI copy for an absent SSID, not a network
+proxy/pages/support.html	d1bc670f8a32241d1e59b3f83aeec838068802345dcbe48d064dddbccce29946	lan: the made-up example address on the support page
+proxy/src/pages.generated.ts	d1bc670f8a32241d1e59b3f83aeec838068802345dcbe48d064dddbccce29946	lan: the made-up example address on the support page

@@ -1,4 +1,4 @@
-# The Bend site feed: live aircraft for valarscopes.com, from what the proxy already fetches
+# The Bend site feed: live aircraft for valarscopes.com
 
 **Asked by Daniel, 2026-10-21.** valarscopes.com shows live aircraft over Bend, Oregon. Its Worker (`valarscopes-site`, in the same Cloudflare account) calls the proxy through a **service binding**. The requirements:
 - serve only the Bend area;
@@ -10,6 +10,10 @@
 
 **Changed 2026-11-04 (Daniel): the writer rule is now 10 s, not 30 s.** See "The 10 s writer throttle" at the end.
 The sections below are the original design and its records, and they keep the 30 s they were written with.
+
+**Changed 2026-12-24 (the owner): the feed may ask adsb.fi itself, while somebody is looking.** See "Our own ask" at the
+end. It replaces "never trigger an upstream fetch" and "add no upstream load" in the list above, and check B8 for a
+person's read. It has a switch of its own, and with that switch off everything here still holds as written.
 
 **His decisions (2026-10-21):**
 1. **A durable snapshot, in a Durable Object.** KV's worst-case visible age is about 100 s, and KV can't enforce once-per-30 s strictly across colos.
@@ -48,7 +52,7 @@ This document freezes the design and the predictions **before any code**.
 2. On a miss it reads the Durable Object and puts the result in the colo cache for 10 s.
 3. It computes `age_s = now − t`. **Over 120 s, `aircraft` is `[]` and `stale` is `true`,** decided on the server, so no site can show old planes.
 4. **No snapshot** gives `{ available: false, reason: "empty" }`, the equivalent of a 503.
-- `bend.ts` imports nothing from `upstreams/`.
+- `bend.ts` imports nothing from `upstreams/`. (Until 2026-12-24: it now takes adsb.fi's address and headers from there, see "Our own ask".)
 - **It isn't an HTTP route at all.** Public requests reach the default `fetch` handler, which has no path to it. A named entrypoint is reachable only through a service binding that names it.
 
 **The binding, for `valarscopes-site`:**
@@ -396,7 +400,7 @@ under the 30 s writer throttle. With the site's own hold added, its radar crosse
 **The change: one constant.** `WRITE_MIN_INTERVAL_MS` goes from `30_000` to `10_000` in `src/sitefeed/bend.ts`.
 - It sets three things: the per-isolate send guard, the Durable Object's global rule (read against the stored row's
   own `writtenAt`), and the period of the `skipped_not_covered` count.
-- **No new upstream load.** `bend.ts` fetches nothing and imports nothing from `../upstreams`. The feeder already
+- **No new upstream load.** (True of this change; since 2026-12-24 see "Our own ask".) `bend.ts` fetches nothing and imports nothing from `../upstreams`. The feeder already
   polls every 5 s; this changes only how often the snapshot is saved.
 - **The event keeps its name, `refused_30s`,** so its readers and its series continue. It now counts refusals by the
   10 s rule. This is proposed for the reviewer: the alternative, a rename, starts a new series.
@@ -792,3 +796,64 @@ and no consumer can hide one without hiding the other. This feed is the last sta
 The tests are P-MF1 to P-MF7 and P-MF5s (`test/sitefeed-bend.test.ts`, `test/screen-enrich.test.ts`,
 `scripts/sitefeed-line.selftest.sh`, `../scripts/reconcile-fleet.selftest.py`). They were red on main before the
 code, and each has a sabotage that turns exactly its own rows red.
+
+## Our own ask (the owner, 2026-12-24)
+
+**Why.** Until now the picture existed only while some Blipscope near Bend happened to fetch an area that covers the
+whole circle. **The owner's rule:** our server asks for Bend itself, at most once every 10 seconds, and only while
+someone is looking.
+
+**The switch:** `SITE_FEED_BEND_ASK = "on"`. Anything else, or no line, never asks. It also needs `SITE_FEED_BEND`,
+adsb.fi switched on, and adsb.fi's Data API with its key (`UPSTREAM_ADSB_FI_DATA_BASE`, `ADSBFI_API_KEY`). Without any one
+of them the feed does exactly what it did before. The test server has it first; production has no line until its own change.
+
+**How it works.**
+1. **A reader triggers it, nothing else.** There is no timer. `snapshot()` asks the Durable Object with `?ask=1`; nobody
+   reading means no request. `/healthz` reads without it, from a cache entry of its own, so a health check never asks.
+2. **At most one request per 10 s, for everybody together.** The one Durable Object is the only caller. It stores the
+   time of each try **before** the request leaves, so the limit holds across restarts and after a failed try, and it
+   counts from the START of a request. Readers at the same moment share one request.
+3. **After any 4xx it pauses for 60 s.** The devices have the same rule for adsb.fi, but theirs lives in each isolate's
+   memory. The two are separate on purpose: ours can't pause the devices, nor theirs us.
+4. **A reader waits 1.5 s at most,** in all. Then they get the stored picture with its age, and the request runs on for
+   the next reader. The limit is short because the screen service reads this feed before every plane card, and the website
+   gives such a card 3 s. A reader who comes up to 1 s before the next request is due waits for it within the same 1.5 s;
+   otherwise readers on a 10 s rhythm of their own would get a new picture only every second time.
+5. **The colo cache holds a picture for 2 s** instead of 10 s while the ask is on, and never keeps an old picture that was
+   handed out while a request was running.
+6. **The request** goes to the devices' own adsb.fi address, by the devices' own code (`adsbFi.pointUrl`, `headers`):
+   the circle's centre, 29 nautical miles. Redirects are not followed. It gives up after 8 s.
+7. **What counts as an answer:** a list of aircraft and a clock in milliseconds that is not more than 60 s ahead of ours.
+   Anything else is a failure and the stored picture stays; it is never read as an empty sky. A proper answer without
+   aircraft is an empty sky, and is stored.
+8. **The picture is cut by the same code as a device's** (`extractRaw`), so the fields, the circle and the privacy marks
+   (`dbFlags`, `dbFlagsBad`) are the same. Devices' fetches keep filling the picture too, and the newest one wins.
+9. **On failure nothing new appears to a visitor:** the last picture with its age, and no aircraft past 120 s.
+
+**Counts and logs.** Index `sitefeed`, one point per try: `ask_ok`, `ask_http_<status>`, `ask_shape` (no list or no usable
+clock), `ask_timeout`, `ask_error`. Its numbers: `[1, ms, age_s, n, mil, pia, ladd, bad]`, or `[1, ms]` for a failed try. One log line per try, `evt: "sitefeed_ask"`: outcome, duration, age, and how many aircraft
+carry which mark. No address, no key, no aircraft. A stored picture still writes its `dbflags_bad` point.
+
+**The reader of those counts:** `/healthz`'s `sitefeed` block gains `ask` (how the last try ended) and `ask_s` (how long
+ago), only while the ask is on. `scripts/sitefeed-line.sh` prints them as `ask=<outcome>/<seconds>s`. An old picture there is
+normal when nobody is looking; `ask` tells that apart from a request that fails.
+
+**The load:** at most 360 requests an hour.
+
+**The checks** are T1 to T17 in `test/sitefeed-ask.test.ts`, plus cases F to H of `scripts/sitefeed-line.selftest.sh`:
+
+| # | What must hold |
+|---|---|
+| T1, T2 | the switch missing, or any other word, or any needed setting missing: no request, nothing stored about a try, and the answer and the cache entry are what they were |
+| T3, T4 | 50 readers at once: 1 request. A second reader after 8.9 s: none; after 9.2 s: waits, then 1. 20 readers after 9.2 s: 1. Never two starts within 10 s. A stored try from the future never blocks |
+| T5-T7 | a failed try counts as a try, also on a new instance; a 4xx pauses for 60 s; the devices' feed is neither held nor broken by it, nor ours by theirs |
+| T8 | a slow answer: the reader gets the old picture after 1.5 s, no cache keeps it, the next reader gets the new one |
+| T9, T10 | a malformed answer is a failure, never an empty sky; a proper empty answer is one |
+| T11 | an older picture never replaces a newer one |
+| T12 | the same records, fetched by a device and by us, are stored identically, privacy marks included; a record without a mark key is served as before |
+| T13 | `/healthz` never asks, and never fills the visitors' cache |
+| T14, T15 | the key is in its one header and nowhere else: no log, count or stored row |
+| T16 | a device's write goes in while a request is running |
+| T17 | the settings: on for the test server, no line for production |
+
+Each check was seen red once, against a mistake planted for it.

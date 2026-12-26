@@ -73,7 +73,7 @@ function json(body: unknown, status = 200): Response {
       "content-type": "application/json; charset=utf-8",
       // The enrol PAGE is same-origin with this endpoint, so no CORS grant is
       // needed and none is given. A cross-origin caller cannot read the reply.
-      "cache-control": "no-store",
+      "cache-control": "no-store, no-transform",
     },
   });
 }

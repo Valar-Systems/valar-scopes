@@ -12,7 +12,7 @@ would ship a broken product without any visual difference:
    0xFE=1 from the factory — **but `AutoSleepTime` (0xF9) is still armed at 2 s underneath it**.
    A batch with 0xFE=0 reverts to the C3's failure class. See [[touch-wedge-v4-regression]] and
    the C3 constraints section of [CLAUDE.md](CLAUDE.md).
-2. **A chip-antenna (`SOLDER_TERMINATION`) RF build.** Measured on our sample: the chip antenna
+2. **An RF build linked to the on-board chip antenna (R10 fitted).** Measured on our sample: the chip antenna
    loses association entirely (see [RF](#4-rf-configuration--100)).
 
 Both are caught below. **Run this before the boards go anywhere near production firmware.**
@@ -21,9 +21,9 @@ Both are caught below. **Run this before the boards go anywhere near production 
 
 ## 0. Before you start — three gotchas that look like faults
 
-- **The left-side POWER LATCH button must be LONG-PRESSED to power the SoC.** USB alone does
-  *not* boot it. A flashing red LED is the charger reporting "no battery" — **that is normal**,
-  not a fault. Expect to think the first board is DOA. It isn't.
+- **A production 1.28 board turns on by itself when USB power is plugged in** (the owner,
+  2026-12-22). A flashing red LED is the charger reporting "no battery" — **that is normal**,
+  not a fault.
 - **`esptool` STUB bulk-reads die on this board's USB-JTAG** ("Packet content transfer stopped")
   at any baud. Use `--no-stub` for `read_flash`. Stub **writes** are fine and fast — normal
   flashing needs no workaround.
@@ -160,20 +160,24 @@ C3's DOA class, where the no-sleep insurance cannot be applied at all.
 
 ## 4. RF configuration — 100%
 
-The board carries **both** a 0603-size ceramic chip antenna **and** a u.FL/IPEX socket, selected
-by a 0-ohm link the schematic names `SOLDER_TERMINATION` (chip) vs `FEED_TERMINATION` (u.FL) at
-`ANT1`/`RF1`.
+The board carries **both** a 0603-size ceramic chip antenna (`ANT1`) **and** a u.FL/IPEX socket
+(`RF1`). A 0-ohm link selects one, and it sits in one of two places. On the vendor's schematic **R31**
+joins the u.FL socket to the radio, and **R10** joins the chip antenna.
 
-**Required: `FEED_TERMINATION` (u.FL leg) + a YF0026-class FPC antenna fitted.**
+**Required: R31 fitted, R10 empty, and a YF0026-class FPC antenna connected.**
+
+(Until 2026-12-23 this section named the two positions `FEED_TERMINATION` and `SOLDER_TERMINATION`.
+Both are pins of the chip antenna `ANT1`, so neither name selects the u.FL socket. Do not use them
+in an order.)
 
 > **This section runs in two halves, and the second one cannot happen here.** The probe from §1
 > does no networking at all, so there is no `[WiFi]` line on the console while §1–§5 are running.
-> Do the **visual** check now — link on the u.FL leg, antenna connected — and take the RSSI and
+> Do the **visual** check now — R31 fitted, R10 empty, antenna connected — and take the RSSI and
 > reason-204 evidence from the **§6 boot**, which is the first time production firmware brings up
 > the radio. Reading §4 as a single step in document order leaves an inspector waiting for output
 > that build cannot produce.
 
-Verify visually that the link sits on the u.FL leg and the antenna is connected. Then, on the §6
+Verify visually that R31 is fitted, R10 is empty, and the antenna is connected. Then, on the §6
 boot, confirm on serial at bench distance from the AP:
 
 ```
@@ -182,8 +186,8 @@ boot, confirm on serial at bench distance from the AP:
 
 | Config | RSSI | Association | Verdict |
 |---|---|---|---|
-| Chip antenna (`SOLDER_TERMINATION`) | −64 dBm | ≥1 reason-204 retry **every** association; 17 timeouts in 35 min → **total loss** | **REJECT** |
-| Quectel YF0026 (`FEED_TERMINATION`) | −62 dBm | 2.4 s, **zero** reason-204 | **ACCEPT** |
+| Chip antenna (the R10 path) | −64 dBm | ≥1 reason-204 retry **every** association; 17 timeouts in 35 min → **total loss** | **REJECT** |
+| Quectel YF0026 on the u.FL socket (the R31 path) | −62 dBm | 2.4 s, **zero** reason-204 | **ACCEPT** |
 | C3 reference (same desk) | −61 dBm | — | baseline |
 
 The near-identical RSSI across all three is the point: **RX was never the problem.** The chip
@@ -567,7 +571,7 @@ A batch is **accepted** only when, across the sampled boards:
 1. Identity quad = **B6/02/02/04** (100% of boards)
 2. `DisAutoSleep` 0xFE = **1**, and `write=ok` / `readback=1` (100%)
 3. `IrqCtl` 0xFA = **0x60** (100%)
-4. RF = `FEED_TERMINATION` + YF0026-class antenna, **zero reason-204** (100%)
+4. RF = R31 fitted, R10 empty, YF0026-class antenna connected, **zero reason-204** (100%)
 5. Touch INT/RST behave per §5 (first 5, then spot-check)
 6. First-run per §7: portal provisioning completes, `curl http://<ip>/` returns **200** on the
    first boot after setup with no power cycle, the boot touch-to-forget reaches

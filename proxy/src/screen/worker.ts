@@ -28,6 +28,7 @@ import { installLogGuard } from "./logguard";
 import { type MethodName, type MethodRow, RELEASE_URL, WEBSITE_TIERS, mapCounts, methodRows } from "./map";
 import { type Caller, countError, countRequest } from "./metrics";
 import { releaseMemo, releasedVersion } from "./release";
+import { readOnlyR2, weatherAnswer, weatherPlace } from "./weather";
 
 export type { Answer, Refusal } from "./answer";
 // TEST SEAMS ONLY, re-exported so a test reaches them through this module; no RPC method calls either.
@@ -57,6 +58,8 @@ export interface ScreenEnv {
   /** The per-location shield (D8): a Workers rate-limit binding, keyed by the caller's class. Coarse and approximate;
    *  the strict limit is the DO's. miniflare cannot emulate it, so it is optional, like the boards' RL_IP. */
   RL_SCREEN?: { limit(o: { key: string }): Promise<{ success: boolean }> };
+  /** The boards' radar bucket (phase 3, weather), held only through readOnlyR2 (src/screen/weather.ts; check-screen P-W2). */
+  WX?: R2Bucket;
 }
 
 type Handler = (env: ScreenEnv, args: unknown[], caller: Caller) => Promise<Counted>;
@@ -93,6 +96,14 @@ const HANDLERS: Partial<Record<MethodName, Handler>> = {
     if (!isHex6(hex)) return refusal("not_in_snapshot"); // a hex of no possible shape cannot be in the snapshot
     if (!(await shieldAllows(env, caller))) return refusal("limited");
     return (await detailsObject(env).serve({ method: "enrich", caller, model, hex })) as Counted;
+  },
+  // Phase 3, weather (screen-weather-registration-20261217.md): the boards' /wx/cref crop, read-only, nothing logged.
+  // The place first (0 reads, no shield call), then the shield, then the bucket.
+  async weather(env, [raw], caller) {
+    if (!weatherPlace(argsOf(raw).place)) return refusal("place_not_allowed");
+    if (!(await shieldAllows(env, caller))) return refusal("limited");
+    if (!env.WX) return refusal("error");
+    return weatherAnswer(readOnlyR2(env.WX), raw);
   },
 };
 const BUILT: Readonly<Partial<Record<MethodName, Handler>>> = { ...HANDLERS };

@@ -6,7 +6,9 @@
 Code sabotages (S-W4N, S-W4B, S-W4L, S-W4P, S-W4D, S-W5G, S-W5J, S-W5K, S-W2PORTAL) are in-memory edits of
 scripts/check_wifi.py's source, each asserted to apply exactly once and exec'd as its own module; the file on disk is
 hashed before and after. Each is read three ways: W3 (main on the real tree), full (the selftest as CI runs it) and
-rows (the selftest without its precheck). A crash is an INSTRUMENT FAILURE, never a red.
+rows (the selftest without its precheck). A crash is an INSTRUMENT FAILURE, never a red. S-W5G's W3 and full exits
+are not fixed: they follow from how many allowlist entries share a line hash, counted here from the file itself
+(shared_hashes, w5g_pred; docs/wifi-scrub.md, "S-W5G's prediction comes from the allowlist").
 
 S-W3 restores one scrubbed log from BASE in place, and puts it back from a byte copy with its sha256 checked. S-W7 runs
 the scrub with --everywhere over BASE in memory. W8 compares the selftest's planted values with the real ones at BASE,
@@ -30,6 +32,7 @@ import check_wifi as C  # noqa: E402
 import wifi_scrub as S  # noqa: E402
 
 ROOT, SRC, BASE = C.ROOT, os.path.join(HERE, "check_wifi.py"), "892fe2b"
+ALLOW_FILE = os.path.join(HERE, "wifi-allow.txt")
 S_W3_FILE = "bench-logs/bindctl-2026-08-07-2023.log"
 LABELS = ["(a)", "(b)", "(c)", "(d)", "(e)", "(f) one", "(f) counts", "the placeholders pass", "the real allowed line",
           "(g)", "(h)", "(i)", "(j)", "(l)", "(m)", "(k)", "(n)", "(o)"]
@@ -56,11 +59,43 @@ PRED = {
     "S-WPATH": (0, 1, {"(m)"}),
     "S-W4P": (1, 2, {"the placeholders pass"}),
     "S-W4D": (1, 2, {"(n)"}),
-    "S-W5G": (0, 1, {"(g)"}),
+    "S-W5G": None,  # from the allowlist at run time: w5g_pred(shared_hashes(ALLOW_FILE))
     "S-W5J": (0, 1, {"(j)"}),
     "S-W5K": (0, 1, {"(k)"}),
     "S-W2PORTAL": (0, 1, {"(l)"}),
 }
+
+
+def shared_hashes(path):
+    """How many allowlist entries share their line hash with another entry: distinct (path, hash) entries minus
+    distinct hashes. Read with its own split, not check_wifi.read_allow, so S-W5G's prediction does not come from the
+    code under test. None if the file cannot be read or a line is not path<TAB>hash<TAB>why."""
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        return None
+    pairs = set()
+    for raw in text.splitlines():
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        parts = raw.split("\t")
+        if len(parts) != 3:
+            return None
+        pairs.add((parts[0], parts[1]))
+    return len(pairs) - len({h for _, h in pairs})
+
+
+def w5g_pred(n):
+    """S-W5G keys an entry on its hash alone, so every entry whose hash another entry holds first matches no line: n
+    entries read stale, W3 exits 1 and the full selftest's precheck 2. With n == 0 the real tree is untouched (W3 0,
+    full 1). Row (g) is red either way: that is what the sabotage exists to prove. (W3 exit, full exit, rows red,
+    W3 stale)."""
+    return (1, 2, {"(g)"}, n) if n else (0, 1, {"(g)"}, 0)
+
+
+def stale_of(summary):
+    m = re.search(r"\bstale (\d+)", summary)
+    return int(m.group(1)) if m else None
 
 
 def load(text, tag):
@@ -98,6 +133,9 @@ def main(argv=()):
     code_only = "--code-only" in argv
     if not code_only and subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{BASE}^{{commit}}"]).returncode != 0:
         print(f"RIG: {BASE} is not in this clone (S-W3, S-W7 and W8 need it)"); return 2
+    n_shared = shared_hashes(ALLOW_FILE)
+    if n_shared is None:
+        print("RIG: cannot read the allowlist, or a line is not path<TAB>hash<TAB>why"); return 2
     source = open(SRC, encoding="utf-8").read()
     before = hashlib.sha256(open(SRC, "rb").read()).hexdigest()
     bad = 0
@@ -116,13 +154,17 @@ def main(argv=()):
                 return 2
             text = text.replace(old, new)
         w3, summary, full, rc, rows = read3(load(text, name))
-        want = PRED[name]
+        w5g = name == "S-W5G"
+        want = w5g_pred(n_shared) if w5g else PRED[name]
         crashed = [x for x in (w3, full, rc) if isinstance(x, str)]
-        ok = not crashed and (w3, full, red_rows(rows)) == want
+        ok = not crashed and (w3, full, red_rows(rows)) == want[:3] and (not w5g or stale_of(summary) == want[3])
         bad += not ok
         verdict = "INSTRUMENT FAILURE" if crashed else ("as registered" if ok else "NOT AS REGISTERED")
         print(f"{name}: {verdict}\n   W3 exit {w3} (want {want[0]}): {summary[summary.find('findings'):]}\n"
               f"   full exit {full} (want {want[1]})\n   rows exit {rc}; red {sorted(red_rows(rows))} (want {sorted(want[2])})")
+        if w5g:
+            print(f"   stale {stale_of(summary)} (want {want[3]}: {n_shared} allowlist entr{'y shares' if n_shared == 1 else 'ies share'} "
+                  f"a line hash with another entry)")
 
     if code_only:
         after = hashlib.sha256(open(SRC, "rb").read()).hexdigest()

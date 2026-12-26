@@ -1,0 +1,118 @@
+name: ci-derive
+
+# G2'S PROOF FOR NARROWING: which files of this repository does each build row actually READ? A directory may be
+# skipped by the pull-request classifier (scripts/ci_changes.py, NO_INPUT_DIRS) only once this shows no row reads
+# anything in it, and a planted real input there has been seen to flip it.
+#
+# It runs ONLY on a pull request whose branch starts with g2-derive, never on push and never on a release, and it
+# publishes nothing but traces and compiler sets. Each row's NORMAL `pio run` -- no build flag is added anywhere:
+# the factory image's keylessness rests on no workflow setting one -- runs under strace, then `pio run -t compiledb`,
+# then its compile commands re-run with -M outside strace (the compiler set, for BOARD_FILES); the host tests run
+# under strace once. Rows come from scripts/skus.py at run time, so no env is named here. scripts/ci_derive.py turns
+# each trace into an input list, checks its controls (C-D1, C-D2) and sums every row per directory.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rows:
+    if: startsWith(github.head_ref, 'g2-derive')
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The parser must be able to refuse
+        run: python3 scripts/ci_derive.py --selftest
+      - id: gen
+        name: Every row CI builds
+        run: echo "matrix=$(python3 scripts/skus.py --matrix-json)" >> "$GITHUB_OUTPUT"
+
+  derive:
+    needs: rows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.rows.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PlatformIO and strace
+        run: |
+          pip install --upgrade platformio
+          command -v strace >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
+          strace -V | head -1
+      - name: Build under strace (the row's normal build, nothing added)
+        run: strace -f -qq -y -e trace=openat,open,execve,chdir,fchdir,clone,clone3,fork,vfork -o "$RUNNER_TEMP/trace.txt" pio run -e "${{ matrix.env }}"
+      - name: Compile database
+        run: pio run -e "${{ matrix.env }}" -t compiledb
+      - name: Inputs and controls
+        run: |
+          mkdir -p derive
+          python3 scripts/ci_derive.py --row "${{ matrix.env }}" --trace "$RUNNER_TEMP/trace.txt" \
+            --compiledb compile_commands.json --root "$GITHUB_WORKSPACE" --out "derive/${{ matrix.env }}.json"
+      # The COMPILER set (fe's ruling c): each of the row's own compile commands re-run with -M -MF, preprocessor
+      # only, outside strace. It decides BOARD_FILES; the opened set above stays the proof for directories. No build
+      # flag is set and no workflow variable is touched: it reads compile_commands.json and writes only derive/.
+      - name: Compiler set (-M)
+        if: always()
+        run: |
+          mkdir -p derive
+          python3 scripts/ci_derive.py --deps --row "${{ matrix.env }}" --compiledb compile_commands.json \
+            --root "$GITHUB_WORKSPACE" --out "derive/${{ matrix.env }}-deps.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: derive-${{ matrix.env }}
+          path: derive/
+
+  host:
+    needs: rows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PlatformIO, the host tests' pins, and strace
+        run: |
+          pip install --upgrade platformio pillow==12.3.0 pyelftools==0.33
+          command -v strace >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
+      - name: The build the host tests read (toolchain and fonts)
+        run: pio run -e blipscope-s3-128
+      - name: Host tests under strace
+        run: strace -f -qq -y -e trace=openat,open,execve,chdir,fchdir,clone,clone3,fork,vfork -o "$RUNNER_TEMP/trace.txt" bash test/host/run.sh
+      - name: Inputs
+        if: always()
+        run: |
+          mkdir -p derive
+          python3 scripts/ci_derive.py --host --trace "$RUNNER_TEMP/trace.txt" --root "$GITHUB_WORKSPACE" --out derive/host-tests.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: derive-host-tests
+          path: derive/
+
+  summary:
+    needs: [rows, derive, host]
+    if: always() && needs.rows.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: derive-*
+          path: all
+          merge-multiple: true
+      - name: Per directory, every row
+        run: python3 scripts/ci_derive.py --summarize all

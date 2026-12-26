@@ -133,6 +133,42 @@ def list_esp_ports() -> list[str]:
         return []
 
 
+_excluded: set[str] = set()
+
+
+def bench_filter(ports: list[str]) -> list[str]:
+    """Discovery sees EVERY Espressif board on this PC, bench boards included. Drop each
+    port the bench-board guard refuses (pd.bench_refusal: one reader of one fact), with
+    no waiting -- the watch loop must never stall on an unlisted port. Each refusal is
+    said ONCE per port, and a port is forgotten when it leaves the list (as busy is)."""
+    global _excluded
+    keep, refused = [], {}
+    for p in ports:
+        why = pd.bench_refusal(p, wait=0)
+        if why:
+            refused[p] = why
+        else:
+            keep.append(p)
+    _excluded &= set(refused)
+    for p in sorted(set(refused) - _excluded):
+        say(f"  [{p}] excluded: {refused[p]}")
+    _excluded |= set(refused)
+    return keep
+
+
+def poll(busy: set[str]) -> list[str]:
+    """One pass of the watch loop's discovery: the ports to submit now. `busy` follows the
+    UNFILTERED port list, so a port in flight stays busy even in a poll where the guard
+    refuses it (an unreadable registry refuses every port); only the ports to submit go
+    through bench_filter. Otherwise a refused poll would drop a board in flight from busy,
+    and the next poll would hand it to a second worker, whose read_mac resets it mid-write."""
+    ports = set(list_esp_ports())
+    busy &= ports
+    new = bench_filter(sorted(ports - busy))
+    busy |= set(new)
+    return new
+
+
 def already_done(log_path: Path) -> set[str]:
     """MACs already provisioned, from the manufacturing record. Survives restarts,
     so an interrupted batch resumes instead of re-burning what it finished."""
@@ -151,12 +187,22 @@ verify = po.verify  # kept importable under its old name
 def provision_one(port: str, cfg, state) -> tuple[str, str, str]:
     """Returns (port, status, detail). Never raises: a board that fails must not
     take the batch down with it."""
+    # (b) again, right before read_mac resets the chip: the port may have waited in the
+    # queue, or its COM number been reused, since discovery screened it.
+    why = pd.bench_refusal(port)
+    if why:
+        return port, "FAIL", why
     try:
         mac = pd.read_mac(cfg.esptool_cmd, cfg.dashed, port)
     except SystemExit:
         return port, "FAIL", "could not read MAC (bad cable, or hold BOOT + tap RESET)"
     except Exception as e:
         return port, "FAIL", f"could not read MAC: {e}"
+    # (c): the MAC the chip just gave, before it is printed, and before the factory
+    # write and the mint.
+    why = pd.bench_refusal(port, mac)
+    if why:
+        return port, "FAIL", why
 
     with state.lock:
         if mac in state.done and not cfg.force:
@@ -244,6 +290,7 @@ def main() -> None:
     print(f"provision token present: {token is not None}")   # a boolean, never the value
     if not token:
         pd.die(f"no provisioning token at {args.token_file} -- set it once from the password manager")
+    pd.require_bench_list()   # the bench-board guard's list must be usable before any board is seen
 
     print(f"\n=== batch provisioning [{args.env}] ===")
     salt = pd.salt_from_sources(args.env)
@@ -284,12 +331,11 @@ def main() -> None:
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             futures = {}
             while True:
-                ports = set(list_esp_ports())
                 # A vanished port frees its slot: COM numbers are recycled, so the
                 # next board to appear there must be read fresh, not assumed done.
-                busy &= ports
-                for port in sorted(ports - busy):
-                    busy.add(port)
+                # Bench boards are never submitted (poll -> bench_filter).
+                new = poll(busy)
+                for port in new:
                     futures[pool.submit(provision_one, port, cfg, state)] = port
 
                 for fut in [f for f in futures if f.done()]:
@@ -306,7 +352,7 @@ def main() -> None:
                 if cfg.count and newly >= cfg.count:
                     say(f"\n  reached --count {cfg.count}")
                     break
-                if args.once and not futures and not (ports - busy):
+                if args.once and not futures and not new:
                     break
                 time.sleep(2)
     except KeyboardInterrupt:

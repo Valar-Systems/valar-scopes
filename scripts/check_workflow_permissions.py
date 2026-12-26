@@ -21,6 +21,9 @@ TOP = None   # the key for a workflow's top-level block
 REGISTERED = {
     "account-budget": {TOP: {"contents": "read"}},
     "bench-tools": {TOP: {"contents": "read"}},
+    # pull_request only, on g2-derive* branches. Its artifacts are this run's own, moved with the runtime token,
+    # so nothing needs actions: read; nothing writes.
+    "ci-derive": {TOP: {"contents": "read"}},
     "device-ids": {TOP: {"contents": "read"}},
     "firmware": {
         TOP: {"contents": "read"},

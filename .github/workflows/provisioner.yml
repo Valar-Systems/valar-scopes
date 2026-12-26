@@ -14,12 +14,18 @@ on:
       - 'scripts/provision*'
       - 'scripts/fake_esptool.py'
       - 'scripts/test_provision_one.py'
+      - 'scripts/test_provision_guard.py'
+      - 'scripts/board-port.py'
+      - 'test/fixtures/provision_one_flasher_argv.golden.txt'
       - '.github/workflows/provisioner.yml'
   pull_request:
     paths:
       - 'scripts/provision*'
       - 'scripts/fake_esptool.py'
       - 'scripts/test_provision_one.py'
+      - 'scripts/test_provision_guard.py'
+      - 'scripts/board-port.py'
+      - 'test/fixtures/provision_one_flasher_argv.golden.txt'
       - '.github/workflows/provisioner.yml'
 
 permissions:
@@ -40,6 +46,8 @@ jobs:
           python-version: '3.12'
       - name: provision_one + provision-batch against a fake esptool
         run: python3 scripts/test_provision_one.py
+      - name: The bench-board guard (REG-PROVISION-GUARD), planted registry and port list
+        run: python3 scripts/test_provision_guard.py
       - name: The batch's usage names an env that exists
         run: |
           env=$(python3 scripts/provision-batch.py --help | grep -oE 'blipscope-[a-z0-9-]+' | head -1)

@@ -198,13 +198,13 @@ acceptance criterion is zero, and its documented reject case failed this test at
 bench distance *while still connecting* — which is exactly COM6's behaviour at the
 friend's house.
 
-**Before powering either board: visual on the ANT1/RF1 0-ohm link and the u.FL
-seat, photographed.** If the link is on `SOLDER_TERMINATION` or the u.FL is not
-fully clicked, the answer is in hand without running anything.
+**Before powering either board: visual on the antenna's 0-ohm link and the u.FL
+seat, photographed.** R31 fitted and R10 empty is right. If R10 is fitted, or the
+u.FL is not fully clicked, the answer is in hand without running anything.
 
 | COM6 | control | verdict |
 |---|---|---|
-| non-zero | zero | **HARDWARE.** Check the ANT1/RF1 0-ohm link and the u.FL seat. **No trip.** Also an INSPECTION FINDING: a board in this state reached a customer-facing test |
+| non-zero | zero | **HARDWARE.** Check the 0-ohm link (R31 fitted, R10 empty) and the u.FL seat. **No trip.** Also an INSPECTION FINDING: a board in this state reached a customer-facing test |
 | zero | zero | COM6's RF path is clean at this range. **The antenna hypothesis is dead** and the trip is back on, with the network hypotheses |
 | non-zero | non-zero | **STOP AND REPORT.** Either the control is not good either, or the AP is the common factor. Do not proceed to a trip on a broken baseline |
 
