@@ -1224,7 +1224,7 @@ note_block $? "follow privacy (spec 17)"
 
 # No badge over another aircraft's badges, or under the screen's fixed boxes (BadgePlace.h's neighbour step, ChromeBox.h;
 # registration REG_BADGES). The full sweep, then that DrawRadar really goes through it: the wiring check on the tree, and
-# its two plants on copies. The sweep is the longest single test here, so its time is printed. Its sabotages (a sparse
+# its five plants on copies. The sweep is the longest single test here, so its time is printed. Its sabotages (a sparse
 # sweep per plant): python -I test/host/sabotage_badge_neighbour.py
 echo
 echo "== radar badges clear of each other and of the clock, dots and banners (BadgePlace.h, ChromeBox.h) =="

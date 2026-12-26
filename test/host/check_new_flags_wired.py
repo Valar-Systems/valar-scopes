@@ -5,7 +5,8 @@ it, read from the source by brace matching.
   W1  ONE flag. rc.claimFlag is set once, from newflags::Has. The word's width, the word and the gold ring all hang on
       it, and DrawRadar reads `claimable` once: in the pass that asks the rule.
   W2  The pass hands newflags::Qualifies the four real values (logbookEnabled, the contact's claimable and onGround, and
-      ZoomCulled, the test the drawing loop culls by) and offers the shared distance with the contact's address.
+      the view: ZoomCulled, the test the drawing loop culls by, and MarkerOnGlass, so an aircraft past the edge never
+      takes one of the three places) and offers the shared distance with the contact's address.
   W3  NEAR and NEW cannot name different aircraft as the nearest: both measure with centreD2, and nothing else in
       DrawRadar measures a distance.
 
@@ -48,7 +49,7 @@ def main():
           and len(re.findall(r"\bclaimable\b", d)) == 1)
     w2 = (d.count("if (newflags::Qualifies(logbookEnabled, t.claimable, t.state.onGround, [&] { "
                   "auto [la, lo] = RadarBlipPosition(t); auto [bx, by] = ProjectCoordinateToScreen(la, lo); "
-                  "return !ZoomCulled(bx, by); })) newflags::Offer(nearestNew, centreD2(t), e.first.c_str());") == 1
+                  "return !ZoomCulled(bx, by) && badgeplace::MarkerOnGlass(bx, by, discC, discR); })) newflags::Offer(nearestNew, centreD2(t), e.first.c_str());") == 1
           and d.count("newflags::Qualifies(") == 1 and d.count("newflags::Offer(") == 1)
     w3 = (d.count("auto centreD2 = [&](const TrackedAircraft& t)") == 1 and d.count("const float d2 = centreD2(t);") == 1
           and d.count("centreD2(t)") == 2 and d.count("* clat") == 1)

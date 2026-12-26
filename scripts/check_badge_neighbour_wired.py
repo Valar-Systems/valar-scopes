@@ -15,6 +15,8 @@ comments removed, brace-matched from its definition:
       gBadgeAt[...].p.
   W3  The draw loop calls no RadarBlipPosition, AircraftLabelBox or PlaceAll, and none of its textWidth calls measures
       a badge (tags[...], SpecialAircraft::Tag(...), "NEW").
+  W4  Only an aircraft on the glass has badges: DrawRadar's onGlass is badgeplace::MarkerOnGlass at the position it draws,
+      it alone lets rc.sc and the highlight tags be set, and the pass that chooses NEW asks MarkerOnGlass too.
   K1  DrawClock calls chromebox::ClockShown( and chromebox::ClockBox(, draws at cbox.x0 / cbox.y0, and has no
       "SCREEN_SIZE -" arithmetic.
   K2  DrawScreenIndicator calls chromebox::DotsRowY( and chromebox::DotX(, uses DOT_R_ACTIVE and DOT_R_IDLE, and has
@@ -31,7 +33,8 @@ Exit 0 when every row passes, 1 when any fails, 2 on a usage or setup error.
 
 --plants DIR: first the tree itself must pass every row (the anchor); then each plant is applied to a COPY under DIR
 and must turn EXACTLY its row red: S-KO-TWICE (BadgeKeepOuts computes the clock rect itself) -> K4, S-KO-SPELL
-(DrawStats' row spelled SCREEN_SIZE - UI_PX(30)) -> K3. A plant that does not apply, or turns any other row, fails.
+(DrawStats' row spelled SCREEN_SIZE - UI_PX(30)) -> K3, S-GLASS-TAG, -SPECIAL and -NEW (each kind of badge given to an
+aircraft past the edge again) -> W4. A plant that does not apply, or turns any other row, fails.
 """
 import argparse
 import os
@@ -190,6 +193,17 @@ def rows(root):
         measured = [a for a in re.findall(r"textWidth\(\s*([^)]*)\)", lb)
                     if re.match(r"(rc\.)?tags\[|SpecialAircraft::Tag\(|\"NEW\"", a.strip())]
         put("W3", not bad and not measured, "loop calls %s, badge widths measured %d" % (bad or "none", len(measured)))
+    # W4
+    if dr is None:
+        unreadable("W4", "no DrawRadar")
+    else:
+        f = re.sub(r"\s+", " ", dr)
+        one = f.count("const bool onGlass = badgeplace::MarkerOnGlass(x, y, discC, discR);") == 1
+        special = re.findall(r"\brc\.sc = ([^;]*);", f) == ["onGlass ? SpecialClassOf(tracked) : SpecialAircraft::Class::None"]
+        tags = (f.count("if (displayHighlight && onGlass) { if (e.first == nearestIcao) rc.tags") == 1
+                and len(re.findall(r"rc\.tags\[rc\.n\+\+\]", f)) == 3)
+        new = f.count("return !ZoomCulled(bx, by) && badgeplace::MarkerOnGlass(bx, by, discC, discR);") == 1
+        put("W4", one and special and tags and new, "onGlass %s, special %s, highlight %s, NEW %s" % (one, special, tags, new))
     # K1
     dc = member(code, "DrawClock")
     if dc is None:
@@ -251,7 +265,7 @@ def rows(root):
     return res
 
 
-ORDER = ["W0", "W1", "W2", "W3", "K1", "K2", "K3", "K4", "K5", "K6"]
+ORDER = ["W0", "W1", "W2", "W3", "W4", "K1", "K2", "K3", "K4", "K5", "K6"]
 
 PLANTS = [
     # (name, file, old, new, the one row it must turn red)
@@ -264,6 +278,11 @@ PLANTS = [
      "const int clockRow = chromebox::ClockRowY(SCREEN_SIZE);",
      "const int clockRow = SCREEN_SIZE - UI_PX(30);",
      "K3"),
+    ("S-GLASS-TAG", CPP, "if (displayHighlight && onGlass) {", "if (displayHighlight) {", "W4"),
+    ("S-GLASS-SPECIAL", CPP, "rc.sc = onGlass ? SpecialClassOf(tracked) : SpecialAircraft::Class::None;",
+     "rc.sc = SpecialClassOf(tracked);", "W4"),
+    ("S-GLASS-NEW", CPP, "return !ZoomCulled(bx, by) && badgeplace::MarkerOnGlass(bx, by, discC, discR);",
+     "return !ZoomCulled(bx, by);", "W4"),
 ]
 
 
