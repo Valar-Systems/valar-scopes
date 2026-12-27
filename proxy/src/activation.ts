@@ -122,6 +122,20 @@ export async function claimActivation(env: Env, id: string, nowIso: string, gen:
   return "listed";
 }
 
+/**
+ * THE BENCH MINT CLOSES THE ID IT MINTS (docs/device-activation.md). Called by `POST /blipscope/provision` before it
+ * returns a key, so a board keyed at the bench reads `activated` under `gen` and the sign-up page answers it as it
+ * answers any activated board. Whatever the row was -- none, listed, or activated under an earlier generation -- it
+ * ends activated under `gen`; `listedAt` and `resets` are kept. A row already activated under `gen` is left exactly as
+ * it is, so the bench can re-provision a board as often as it needs. A failed write throws: the mint then returns no key.
+ */
+export async function closeActivation(env: Env, id: string, nowIso: string, gen: string): Promise<void> {
+  const row = await readStamped(env, id, gen);
+  if (row !== null && effectiveState(row, gen) === "activated") return;
+  const next: ActivationRow = { ...(row ?? { v: 1 as const, listedAt: nowIso, resets: 0 }), state: "activated", activatedAt: nowIso, gen };
+  await env.ENRICH_KV.put(actKey(id), JSON.stringify(next));
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,

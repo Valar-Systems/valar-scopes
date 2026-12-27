@@ -103,6 +103,24 @@ npx tsx scripts/activation.ts import <file> [--staging]   # MACs, one per line, 
 - **It prints counts and states, never an id,** including the ids it read from a file. A line in
   an import file that is not a MAC is reported by its line number only.
 
+### The bench mint closes the id it mints (2026-11-29)
+
+**What changed:** `POST /blipscope/provision` now records the board as **activated** under the current key generation
+before it returns the key (`closeActivation`, `src/activation.ts`). So a board keyed at the bench is answered by the
+enrol page as any activated board is: 409 `already_activated`, with the support route.
+
+- **Whatever the row was** (none, listed, or activated under an earlier generation), it ends activated under the
+  current one. `listedAt` and `resets` are kept.
+- **A row already activated under the current generation is left exactly as it is,** so the bench can re-provision a
+  board as often as it needs. The key it returns is the same.
+- **No close, no key.** If the write fails, the mint answers **503 `activation_write_failed`**, before any key is
+  derived, the day counter moves, or a mint is recorded. The bench re-runs that board
+  ([docs/provisioning-mint.md](provisioning-mint.md), check 8).
+- **A refused mint writes nothing** (token, MAC, fake id, revoked, the cap).
+- **Not covered here:** boards keyed BEFORE this change. They are closed by seeding the list from the enrolment ledger,
+  which is a separate, one-time step.
+- Pinned by `test/provision-close.test.ts`.
+
 ## Facts found while designing, for the reviewer
 
 1. **Enrolment has no numeric cap today.**
