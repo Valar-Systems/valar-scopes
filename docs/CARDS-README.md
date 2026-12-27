@@ -2,21 +2,17 @@
 
 **The card design lives in Canva; the cards in this repo (`docs/*card*.html`) are the fallback and the source of truth for the wording only** — `scripts/check-print-cards.mjs` asserts two sentences **exactly** in CI — the data note, and step 2's join instruction (*"Point your phone's camera at the screen and tap Join. No prompt? Join the Wi-Fi network named on the screen. After you tap Join, the setup page takes a few seconds to appear."*, since v15's Wi-Fi QR setup screen) — so Canva and the repo cannot drift on copy.
 
-## Pending: v16 (not on any printed card yet)
+## The Quick Start card since December 2026
 
-- **Zoom:** *"Swipe up on the radar to zoom in; swipe down to zoom out."* Swipe-to-zoom ships in
-  v16 (PR #374). The Canva edit is made **when v16 is promoted, not before**: the 50 units ship on
-  v15, whose firmware has no zoom, so a card that mentioned it would describe a feature the unit
-  in the box does not have.
-
-## Pending: v17 (ships in v17; not on any card yet)
-
-The Canva edit is made **when v17 is promoted, not before**, together with any v16 line still
-pending: units shipped before then run firmware without it.
-
-- **Long-press zoom** (`docs/v17-long-press-zoom.md`; PRs #388 and #411; replaced double-tap,
-  Daniel 2026-10-09): *"Press and hold the radar to zoom in close; again to zoom back out."* While
-  you hold, a band fills around the edge of the screen, not under your finger.
+- **Black only**, for a black-and-white printer: no green line, no grays, black dots.
+- **Zoom, on the front:** *"Swipe up on the radar to zoom in, down to zoom out. Press and hold it to zoom in close, and
+  again to zoom back out."* Swipe zoom came with v16 (PR #374), press and hold with v17
+  (`docs/v17-long-press-zoom.md`). This replaces the two lines that were pending here.
+- **The QR code is real** (valarsystems.com/blipscope) instead of an empty box. Scan it from a paper proof before a print
+  run.
+- **"Then redo step 2, and step 3 if you moved."** is its own paragraph in the file, run on in the same line:
+  `scripts/check-card-gestures.mjs` compares the reset sentence before it with the firmware, word for word.
+- The Canva design needs the same changes before anything is printed from it.
 
 ## Pending: next release (specs only; not built, not on any card)
 
