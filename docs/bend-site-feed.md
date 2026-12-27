@@ -805,7 +805,7 @@ someone is looking.
 
 **The switch:** `SITE_FEED_BEND_ASK = "on"`. Anything else, or no line, never asks. It also needs `SITE_FEED_BEND`,
 adsb.fi switched on, and adsb.fi's Data API with its key (`UPSTREAM_ADSB_FI_DATA_BASE`, `ADSBFI_API_KEY`). Without any one
-of them the feed does exactly what it did before. The test server has it first; production has no line until its own change.
+of them the feed does exactly what it did before. The test server had it first, then production.
 
 **How it works.**
 1. **A reader triggers it, nothing else.** There is no timer. `snapshot()` asks the Durable Object with `?ask=1`; nobody
@@ -854,6 +854,27 @@ normal when nobody is looking; `ask` tells that apart from a request that fails.
 | T13 | `/healthz` never asks, and never fills the visitors' cache |
 | T14, T15 | the key is in its one header and nowhere else: no log, count or stored row |
 | T16 | a device's write goes in while a request is running |
-| T17 | the settings: on for the test server, no line for production |
+| T17 | the settings: on for the test server and for production |
 
 Each check was seen red once, against a mistake planted for it.
+
+## A mark is kept for an hour
+
+The Durable Object keeps a list beside the picture (`MarkStore`, the storage row `marks`): which aircraft had a LADD or PIA
+mark. It applies the mark to every picture it hands out, whichever source sent it, until 60 minutes after the aircraft was
+last seen in any picture.
+
+- **Per aircraft: its address, which mark, when last seen.** No callsign, no position. It is in no log and in no answer.
+- **No longer used 60 minutes after the aircraft was last seen.** The object's own alarm then takes the entry off the list,
+  whether anybody is looking or not. Cloudflare can set this storage back to any point of the last 30 days.
+- **Every picture that arrives counts,** a device's or our own ask's, also one that is then refused as too soon or older.
+- **It only hides.** It adds the two bits to an aircraft that is in the picture. It never adds or removes an aircraft and
+  changes no other field. The stored picture stays as its source sent it.
+- **Only a readable mark is remembered.** A damaged one (`dbFlagsBad`) hides its row in its own picture, as before.
+- **The marks are stored before the picture.** If that fails, the picture is not stored either and the old one stays.
+- **At most 10,000 addresses.** Beyond that the one last seen longest ago goes, and a `marks_full` point is written.
+- **The devices' path is untouched:** a board's answer never passes through here.
+- **A way back** to a version before this one: the row `marks` stays in storage, and Cloudflare
+  reports a failing alarm. The next version that has the list takes off what is due.
+
+**The checks** are M1 to M14 in `test/sitefeed-marks.test.ts`.
