@@ -22,6 +22,7 @@
 //   writer (device path)    -> per-isolate 10 s guard -> waitUntil(DO PUT)   [never awaited by the device]
 //   BendSnapshotDO          -> refuses a write within 10 s of the STORED row's own time (global by construction),
 //                              then one whose data is OLDER than the stored row's (keep the newest)
+//   ... on the way out      -> a LADD or PIA mark is kept until 60 min after its aircraft was last seen (MarkStore)
 //   BendFeed.snapshot()     -> colo cache (10 s; 2 s with the ask on) -> DO GET -> no planes past 120 s
 //   ... with the ask on     -> DO GET ?ask=1 -> BendAsker -> adsb.fi; the reader waits 1.5 s at most, then gets what is stored
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
@@ -64,6 +65,13 @@ export const ASK_COLO_CACHE_MS = 2_000;
 /** A clock may be this far ahead of ours. Further = a failure: such a picture would read "0 s old" and, being "the
  *  newest", would keep every later one out. */
 export const CLOCK_AHEAD_MS = 60_000;
+
+/** A LADD or PIA mark is kept this long after its aircraft was last seen, whichever source sent the picture. */
+export const MARK_HOLD_MS = 60 * 60_000;
+/** At most this many addresses. An hour over Bend has far fewer aircraft, so reaching it means a broken source. */
+export const MARKS_MAX = 10_000;
+/** The two bits that hide an aircraft's details: PIA (4) and LADD (8). */
+const HIDING_BITS = 4 | 8;
 
 const CACHE_KEY = "https://sitefeed.internal/bend/v1";
 const DO_BASE = "https://bend-snapshot.internal";
@@ -342,6 +350,87 @@ export class BendStore {
   }
 }
 
+/** What MarkStore needs beyond SnapStorage. */
+export interface MarkStorage extends SnapStorage {
+  delete(key: string): Promise<boolean>;
+  getAlarm(): Promise<number | null>;
+  setAlarm(at: number): Promise<void>;
+}
+type Marks = Map<string, { bits: number; seen: number }>;
+
+/**
+ * Which aircraft a picture showed as LADD or PIA, kept beside the last picture and applied to every picture handed out.
+ *   - PER AIRCRAFT: its address, which mark, when last seen. Nothing else, and it is in no log and no answer.
+ *   - NO LONGER USED holdMs after the aircraft was last seen in ANY picture; the object's own alarm takes it off the list,
+ *     nobody has to be looking.
+ *   - IT ONLY HIDES: it adds the two bits to an aircraft that IS in the picture, and takes nothing away.
+ *   - ONLY A READABLE MARK is remembered. A damaged one (dbFlagsBad) hides its own picture's row, as before, and no more.
+ *     Nothing else about an aircraft is ever a reason.
+ */
+export class MarkStore {
+  constructor(
+    private readonly storage: MarkStorage,
+    private readonly holdMs: number = MARK_HOLD_MS,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Every picture that arrives, a refused one too, BEFORE it is stored. Returns how many had to go: the list was full.
+   *  Between load and save only storage calls: a fetch or a timer there would let a second writer in between. */
+  async note(snap: Snapshot): Promise<number> {
+    const seen = Math.min(snap.t * 1000, this.now());
+    if (this.now() - seen >= this.holdMs) return 0;
+    const marks = await this.load();
+    let touched = false;
+    for (const a of snap.aircraft) {
+      if (typeof a?.hex !== "string" || a.hex === "") continue;
+      const bits = typeof a.dbFlags === "number" ? a.dbFlags & HIDING_BITS : 0;
+      const old = marks.get(a.hex);
+      if (bits === 0 && !old) continue;
+      marks.set(a.hex, { bits: bits | (old?.bits ?? 0), seen: Math.max(seen, old?.seen ?? 0) });
+      touched = true;
+    }
+    if (!touched) return 0;
+    const over = [...marks].sort((x, y) => x[1].seen - y[1].seen).slice(0, Math.max(0, marks.size - MARKS_MAX));
+    for (const [hex] of over) marks.delete(hex);
+    await this.save(marks);
+    return over.length;
+  }
+
+  /** The picture with the marks applied. None to apply = the same object. */
+  async apply(snap: Snapshot): Promise<Snapshot> {
+    const marks = await this.load();
+    if (!snap.aircraft.some((a) => marks.has(a.hex))) return snap;
+    return {
+      ...snap,
+      aircraft: snap.aircraft.map((a) => {
+        const m = marks.get(a.hex);
+        return m ? { ...a, dbFlags: (a.dbFlags ?? 0) | m.bits } : a;
+      }),
+    };
+  }
+
+  /** The object's alarm: what is due comes off the list, and the alarm is set for the next. */
+  async expire(): Promise<void> {
+    await this.save(await this.load());
+  }
+
+  private async load(): Promise<Marks> {
+    const all = (await this.storage.get<Marks>("marks")) ?? [];
+    return new Map([...all].filter(([, m]) => this.now() - m.seen < this.holdMs));
+  }
+
+  private async save(marks: Marks): Promise<void> {
+    if (marks.size === 0) {
+      await this.storage.delete("marks");
+      return;
+    }
+    await this.storage.put<Marks>("marks", marks);
+    const due = Math.min(...[...marks.values()].map((m) => m.seen)) + this.holdMs;
+    const alarm = await this.storage.getAlarm();
+    if (alarm === null || alarm > due) await this.storage.setAlarm(due);
+  }
+}
+
 /** The last try of our own ask, as stored. `outcome` is a short word, never an address, a header or an error text. */
 export interface AskRow {
   at: number;
@@ -395,6 +484,8 @@ export class BendAsker {
     private readonly storage: SnapStorage,
     private readonly now: () => number = Date.now,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+    /** Every picture we got, before it is stored or refused. */
+    private readonly onPicture: (snap: Snapshot) => Promise<void> = async () => {},
   ) {}
 
   /** Ends when the picture is as fresh as the rule allows. It never throws. */
@@ -424,6 +515,7 @@ export class BendAsker {
     const { outcome, snap } = await askOnce(this.env, this.now);
     const refused = /^http_4/.test(outcome);
     await this.storage.put<AskRow>("ask", { at, pausedUntil: refused ? this.now() + ASK_PAUSE_4XX_MS : 0, outcome });
+    if (snap) await this.onPicture(snap);
     if (snap && (await new BendStore(this.storage, this.now).writeOwn(snap)) === "written") countFlags(this.env, snap.aircraft);
     recordAsk(this.env, outcome, this.now() - at, snap, this.now());
   }
@@ -443,6 +535,20 @@ function validSnapshot(x: unknown): x is Snapshot {
  *  GET /get?ask=1 (a reader, never /healthz) asks adsb.fi first if it is due, and waits READER_WAIT_MS at most. */
 export class BendSnapshotDO extends DurableObject<Env> {
   private asker?: BendAsker;
+  /** A field, so that a test program can shorten it. */
+  protected readonly markHoldMs: number = MARK_HOLD_MS;
+
+  private marks(): MarkStore {
+    return new MarkStore(this.ctx.storage, this.markHoldMs);
+  }
+
+  private async noteMarks(snap: Snapshot): Promise<void> {
+    if ((await this.marks().note(snap)) > 0) count(this.env, "marks_full");
+  }
+
+  async alarm(): Promise<void> {
+    await this.marks().expire();
+  }
 
   async fetch(request: Request): Promise<Response> {
     const store = new BendStore(this.ctx.storage);
@@ -455,13 +561,14 @@ export class BendSnapshotDO extends DurableObject<Env> {
         return new Response(null, { status: 400 });
       }
       if (!validSnapshot(body)) return new Response(null, { status: 400 });
+      await this.noteMarks(body); // first: if this fails, the picture is not stored either, and the old one stays
       const r = await store.write({ t: body.t, source: body.source, aircraft: body.aircraft });
       return new Response(null, { status: r === "written" ? 204 : r === "refused_30s" ? 409 : 412 });
     }
     if (request.method === "GET" && path === "/get") {
       const headers: Record<string, string> = {};
       if (askEnabled(this.env)) {
-        this.asker ??= new BendAsker(this.env, this.ctx.storage);
+        this.asker ??= new BendAsker(this.env, this.ctx.storage, undefined, undefined, (snap) => this.noteMarks(snap));
         if (searchParams.has("ask")) {
           const asked = this.asker.ask().then(() => true);
           this.ctx.waitUntil(asked); // it runs on for the next reader
@@ -472,7 +579,7 @@ export class BendSnapshotDO extends DurableObject<Env> {
         if (last) headers["X-Ask"] = `${last.outcome} ${last.at}`;
       }
       const s = await store.read();
-      return s ? Response.json(s, { headers }) : new Response(null, { status: 404, headers });
+      return s ? Response.json(await this.marks().apply(s), { headers }) : new Response(null, { status: 404, headers });
     }
     return new Response(null, { status: 405 });
   }
