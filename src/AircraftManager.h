@@ -950,6 +950,7 @@ private:
     // The ghosts rule (include/PictureAge.h): the newest snapshot t merged. A picture older than this is refused onto
     // the keep path. Moves only through pictureage::Advance; 0 = nothing merged yet, or no clock to vouch for a t.
     long newestPictureT = 0;
+    uint32_t emergencyMark = 0;         // the last merged picture's mark, any source: one picture counts once (EmergencyCode.h)
 #ifdef FEATURE_CLOUD_FEED
     long mergedEpoch = 0;               // the last merged tile's t; 0 = none since Initialise (StaleLook.h, rule 6)
     // Whose the two marks above are (pictureage::MarkFor). Initialise() runs on every settings save and moves placeSeq
