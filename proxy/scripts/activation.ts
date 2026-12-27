@@ -2,7 +2,7 @@
  * activation.ts -- Daniel's one-liner for the activation allowlist (docs/device-activation.md).
  *
  *   npx tsx scripts/activation.ts add    <16-hex id> [--staging]
- *   npx tsx scripts/activation.ts reset  <16-hex id> [--staging]
+ *   npx tsx scripts/activation.ts reset  <16-hex id> [--for 45m|2h] [--staging]   re-opened for a window (30 min default)
  *   npx tsx scripts/activation.ts status <16-hex id> [--staging]
  *   npx tsx scripts/activation.ts import <file>      [--staging]   MACs one per line, or esptool logs
  *   npx tsx scripts/activation.ts seed   <file>      [--staging] [--state listed|activated]   BEFORE #548 deploys
@@ -34,8 +34,8 @@ import { fileURLToPath } from "node:url";
 import { ACTIVATION_ID_RE, actKey, MAX_BATCH } from "../src/activation";
 import { deviceIdFromMac } from "../src/provision";
 import {
-  chunk, errorCode, failureText, parseImport, parseRecords, seedWith, sumAdd, summarize, summarizeSeed, summarizeSweep,
-  sweepCounts,
+  chunk, errorCode, failureText, parseImport, parseRecords, parseWindow, seedWith, sumAdd, summarize, summarizeSeed,
+  summarizeSweep, sweepCounts,
   type SeedState, type SeedStore,
 } from "./activation-lib";
 import { bulkGet, kvTargetFromWranglerToml } from "./kv-rest";
@@ -57,17 +57,22 @@ function refuse(msg: string): never {
 
 const args = process.argv.slice(2);
 const env = args.includes("--staging") ? "staging" : "production";
-// --state and --token-ids take a value; --ledger and --staging are flags. Everything else is positional.
+// --state, --token-ids and --for take a value; --ledger and --staging are flags. Everything else is positional.
 const valueOf = (flag: string): string | undefined => {
   const i = args.indexOf(flag);
   return i >= 0 ? args[i + 1] : undefined;
 };
 const seedState = valueOf("--state") ?? "listed";
 const tokenIds = valueOf("--token-ids");
+const forArg = valueOf("--for");
 const fromLedger = args.includes("--ledger");
-const rest = args.filter((a, i) => !["--staging", "--ledger", "--state", "--token-ids"].includes(a)
-  && !["--state", "--token-ids"].includes(args[i - 1] ?? ""));
+const rest = args.filter((a, i) => !["--staging", "--ledger", "--state", "--token-ids", "--for"].includes(a)
+  && !["--state", "--token-ids", "--for"].includes(args[i - 1] ?? ""));
 const [op, target] = rest;
+// A reset's window: 1 to 1440 minutes, or the route's default when --for is absent.
+const windowMin = forArg === undefined ? null : parseWindow(forArg);
+if (forArg !== undefined && op !== "reset") usage("--for is a reset's window; it goes with reset only");
+if (forArg !== undefined && windowMin === null) usage("--for takes minutes or hours, from 1 to 1440 minutes (45, 45m, 2h)");
 const seedFromStore = (op === "seed" || op === "sweep") && (fromLedger || tokenIds !== undefined);
 if (seedFromStore ? rest.length !== 1 : rest.length !== 2 || !target) usage("expected an operation and one argument");
 if (!op) usage("expected an operation");
@@ -262,7 +267,7 @@ async function main(): Promise<void> {
   }
   const id = target!.trim().toLowerCase();
   if (!ACTIVATION_ID_RE.test(id)) usage("the id must be exactly 16 hex characters");
-  const answer = await post({ op, ids: [id] }, token());
+  const answer = await post({ op, ids: [id], ...(windowMin === null ? {} : { forMinutes: windowMin }) }, token());
   const line = summarize(op as "add" | "reset" | "status", answer);
   if (!line) refuse("the answer was not the shape expected");
   console.log(`${env}: ${line}`);

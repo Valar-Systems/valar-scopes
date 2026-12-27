@@ -83,7 +83,16 @@ export function summarize(op: "add" | "reset" | "status", body: Record<string, u
   }
   const [a, b, c] = [count(body.reopened), count(body.already_open), count(body.not_listed)];
   if ([a, b, c].some(Number.isNaN)) return null;
-  return `reset: ${a} re-opened, ${b} already open, ${c} not on the list (reset never lists)`;
+  const w = count(body.window_minutes); // the reset's window, from the route; an answer without one prints as before
+  return `reset: ${a} re-opened${Number.isNaN(w) ? "" : ` for ${w} min`}, ${b} already open, ${c} not on the list (reset never lists)`;
+}
+
+/** A reset's --for window: "45" or "45m" minutes, "2h" hours, from 1 to 1440 minutes; anything else is null. */
+export function parseWindow(s: string): number | null {
+  const m = /^(\d{1,4})(m|h)?$/.exec(s.trim());
+  if (!m) return null;
+  const minutes = Number(m[1]) * (m[2] === "h" ? 60 : 1);
+  return minutes >= 1 && minutes <= 1440 ? minutes : null;
 }
 
 /** Sum add answers across batches. */
