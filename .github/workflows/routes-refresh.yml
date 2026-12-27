@@ -18,8 +18,8 @@ on:
         type: choice
         options: [staging, both]
         default: staging
-  # schedule:
-  #   - cron: "47 5 * * 2"   # Tuesday 05:47Z. A scheduled time is not a start time; the freeze reads the actual start.
+  schedule:
+    - cron: "47 5 * * 2"   # Tuesday 05:47Z. A scheduled time is not a start time; the freeze reads the actual start.
 
 permissions:
   contents: read
