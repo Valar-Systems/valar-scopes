@@ -19,9 +19,17 @@ beforeAll(() => {
   fetchMock.disableNetConnect();
 });
 beforeEach(() => __resetBreakersForTests());
-afterEach(() => {
+// fetchMock is cleared once per FILE. A reply left over by a red test is used up here, so that it does not turn the
+// tests after it red too; the test that left it still fails.
+afterEach(async () => {
   vi.restoreAllMocks();
+  const left = fetchMock.pendingInterceptors().map((p) => `${p.origin}${p.path}`);
+  for (let i = 0; i < 20 && fetchMock.pendingInterceptors().length > 0; i++) {
+    const [p] = fetchMock.pendingInterceptors();
+    await fetch(`${p.origin}${p.path}`);
+  }
   fetchMock.assertNoPendingInterceptors();
+  expect(left).toEqual([]);
 });
 
 const lolTile = (lat: number) => `/v2/lat/${lat}.00/lon/100.00/dist/24`;
