@@ -52,9 +52,21 @@ describe("adsb.fi upstream adapter", () => {
     expect(adsbFiB.hexUrl(e, "a835af")).toBe("https://relay-b.valarsystems.com/fi/v2/hex/a835af");
   });
 
-  it("carries the relay key only when one is configured", () => {
+  // RENAMED AND CORRECTED (2026-12-22). This was "carries the relay key only when one
+  // is configured", and its second line expected X-Relay-Key "k" from an env with
+  // RELAY_KEY and NO relay base: adsb_fi on opendata.adsb.fi DIRECT. That line
+  // asserted the leak itself -- the relay key sent to adsb.fi, with no relay in the
+  // path to strip it -- so it was a test of the bug, passing. The key now goes only
+  // through a relay (adsb_lol.ts relayHeaders; test/relay-key.test.ts T1 and T2):
+  // the key alone sends nothing, and the "k" case names its relay base.
+  it("carries the relay key only through a relay", () => {
     expect(adsbFi.headers(env())["X-Relay-Key"]).toBeUndefined();
-    expect(adsbFi.headers(env({ RELAY_KEY: "k" }))["X-Relay-Key"]).toBe("k");
+    expect(adsbFi.headers(env({ RELAY_KEY: "k" }))["X-Relay-Key"]).toBeUndefined();
+    expect(
+      adsbFi.headers(env({ RELAY_KEY: "k", UPSTREAM_ADSB_FI_BASE: "https://relay-a.valarsystems.com/fi" }))[
+        "X-Relay-Key"
+      ],
+    ).toBe("k");
     // Every upstream must be identifiable by the operator.
     expect(adsbFi.headers(env())["User-Agent"]).toContain("Blipscope");
   });

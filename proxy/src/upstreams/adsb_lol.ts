@@ -16,17 +16,24 @@ import { USER_AGENT, type UpstreamAircraftFeed } from "./types";
 // DIRECT (dev/test + the pre-relay path) and the secondary feed is simply
 // disabled, so nothing changes until the relay URLs are configured.
 const DIRECT = "https://api.adsb.lol";
-const baseA = (env: Env): string => env.UPSTREAM_ADSB_LOL_BASE || DIRECT;
-const baseB = (env: Env): string => env.UPSTREAM_ADSB_LOL_BASE_B || "";
+const relayA = (env: Env): string => env.UPSTREAM_ADSB_LOL_BASE || "";
+const relayB = (env: Env): string => env.UPSTREAM_ADSB_LOL_BASE_B || "";
+const baseA = (env: Env): string => relayA(env) || DIRECT;
+const baseB = relayB;
 
 // --- Auth hop 1: Worker -> our relay ----------------------------------------
 // X-Relay-Key authenticates the Worker to the relay's nginx (which 403s anything
-// else). The relay STRIPS this header before forwarding upstream, so it never
-// reaches adsb.lol. Empty on the direct dev path (no relay -> no key needed).
+// else). The relay STRIPS this header before forwarding upstream -- a claim about
+// the RELAY, true only while a relay is in the path. So the header goes ONLY on a
+// request whose base came from a relay setting (viaRelay). On a DIRECT base there
+// is nothing to strip it, and it would reach adsb.lol (or opendata.adsb.fi) itself:
+// RELAY_KEY being set says nothing about which path a request takes.
+// test/relay-key.test.ts holds both directions (T1 direct: no header; T2 relay
+// base: the header, as before).
 // Exported: adsb.fi rides the SAME relays (under a /fi path prefix), so it needs
 // the identical hop-1 credential. One definition, one place to rotate it.
-export function relayHeaders(env: Env): Record<string, string> {
-  return env.RELAY_KEY ? { "X-Relay-Key": env.RELAY_KEY } : {};
+export function relayHeaders(env: Env, viaRelay: boolean): Record<string, string> {
+  return viaRelay && env.RELAY_KEY ? { "X-Relay-Key": env.RELAY_KEY } : {};
 }
 
 // --- Auth hop 2: relay -> adsb.lol (feeder key) -- SCHEME UNVERIFIED ---------
@@ -63,10 +70,11 @@ function authQuery(env: Env): string {
 }
 
 // One adapter shape, two instances differing only by base URL + id. Nothing else
-// differs: both carry the relay key (hop 1) and the inert feeder key (hop 2), and
-// a feed is enabled only when its base URL resolves (primary always does via the
-// DIRECT fallback; secondary only when UPSTREAM_ADSB_LOL_BASE_B is set).
-function makeFeed(id: string, base: (env: Env) => string): UpstreamAircraftFeed {
+// differs: both carry the relay key (hop 1) when their base is a relay, and the
+// inert feeder key (hop 2); a feed is enabled only when its base URL resolves
+// (primary always does via the DIRECT fallback; secondary only when
+// UPSTREAM_ADSB_LOL_BASE_B is set).
+function makeFeed(id: string, relay: (env: Env) => string, base: (env: Env) => string): UpstreamAircraftFeed {
   return {
     id,
     enabled: (env) => base(env).length > 0,
@@ -75,14 +83,14 @@ function makeFeed(id: string, base: (env: Env) => string): UpstreamAircraftFeed 
     hexUrl: (env, hex) => `${base(env)}/v2/hex/${hex}${authQuery(env)}`,
     headers: (env) => ({
       "User-Agent": USER_AGENT,
-      ...relayHeaders(env),
+      ...relayHeaders(env, relay(env).length > 0),
       ...authHeaders(env),
     }),
   };
 }
 
-export const adsbLol = makeFeed("adsb_lol", baseA); // relay-a (or direct when unset)
-export const adsbLolB = makeFeed("adsb_lol_b", baseB); // relay-b (disabled unless set)
+export const adsbLol = makeFeed("adsb_lol", relayA, baseA); // relay-a (or direct when unset)
+export const adsbLolB = makeFeed("adsb_lol_b", relayB, baseB); // relay-b (disabled unless set)
 
 // Callsign -> route via adsb.lol's tar1090-style routeset API (their
 // vrs-standing-data route DB). adsb.lol-only: the other feeds don't carry routes,
@@ -102,7 +110,7 @@ export function routesetRequest(
       headers: {
         "User-Agent": USER_AGENT,
         "Content-Type": "application/json",
-        ...relayHeaders(env),
+        ...relayHeaders(env, relayA(env).length > 0),
         ...authHeaders(env),
       },
       // lat/lng feed the API's plausibility check (callsigns get reused across

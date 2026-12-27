@@ -45,9 +45,13 @@ export const ADSBFI_HOLD_MS = 60_000;
 
 // Base URLs are per-env vars, mirroring adsb_lol.ts. Unset -> the primary falls
 // back to opendata.adsb.fi DIRECT (dev/test only) and the secondary is disabled.
+// Except in an env that names a Data API: that never falls to the open API direct
+// (see enabled in makeFeed).
 const DIRECT = "https://opendata.adsb.fi/api";
-const baseA = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE || DIRECT;
-const baseB = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE_B || "";
+const relayA = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE || "";
+const relayB = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE_B || "";
+const baseA = (env: Env): string => relayA(env) || DIRECT;
+const baseB = relayB;
 
 // ---- THE PAID DATA API (the owner, 2026-12-17) -----------------------------------
 // adsb.fi enabled our two lookups (near-a-point and hex) on its paid Data API, under
@@ -55,7 +59,8 @@ const baseB = (env: Env): string => env.UPSTREAM_ADSB_FI_BASE_B || "";
 // halves are present on the Worker: the per-env var UPSTREAM_ADSB_FI_DATA_BASE (the
 // address lives in per-env settings, never as a default here) and the secret
 // ADSBFI_API_KEY. Either one missing -> relay mode, byte-identical to before
-// (test/adsbfi-data.test.ts holds both directions).
+// (test/adsbfi-data.test.ts holds both directions) -- where a relay base is set.
+// The address set with no key and no relay base -> adsb_fi is OFF (enabled below).
 //
 // In data mode:
 //   - adsb_fi goes STRAIGHT from the Worker to the Data API, not through the relays,
@@ -88,13 +93,28 @@ export function adsbFiDataMode(env: Env): boolean {
 // default-OFF (dev/test fall back to the direct URL) -- not because of any licence
 // doubt, but because an upstream that reaches a third party should never turn
 // itself on from an unset variable.
-function makeFeed(id: string, base: (env: Env) => string, primary: boolean): UpstreamAircraftFeed {
+function makeFeed(
+  id: string,
+  relay: (env: Env) => string,
+  base: (env: Env) => string,
+  primary: boolean,
+): UpstreamAircraftFeed {
   // Data mode applies to the primary alone; the secondary is simply off in it.
   const data = (env: Env): boolean => primary && adsbFiDataMode(env);
   return {
     id,
-    enabled: (env) =>
-      env.UPSTREAM_ADSB_FI_ENABLED === "true" && (adsbFiDataMode(env) ? primary : base(env).length > 0),
+    enabled: (env) => {
+      if (env.UPSTREAM_ADSB_FI_ENABLED !== "true") return false;
+      if (adsbFiDataMode(env)) return primary;
+      // An env that names a Data API never falls to the OPEN API direct. With the
+      // address set but no key and no relay base, the fallback would be
+      // opendata.adsb.fi from Cloudflare's shared addresses, where its 4xx counting
+      // (the README quote above) lands on those addresses. So a lost key takes
+      // adsb_fi out and the chain answers from adsb.lol. Dev/test (no Data API
+      // named) is unchanged. test/relay-key.test.ts T3 holds the four cases.
+      if (dataBase(env).length > 0 && relay(env).length === 0) return false;
+      return base(env).length > 0;
+    },
     // POSITIONS ON THE OPEN API (relay mode): /v3, NOT /v2. THIS PIN IS THE OPEN API'S
     // ONLY. In data mode the paid Data API's /v2 near-a-point is correct and answers the
     // /v3 format (see "THE PAID DATA API" above); leave that route on /v2.
@@ -119,10 +139,10 @@ function makeFeed(id: string, base: (env: Env) => string, primary: boolean): Ups
     headers: (env): Record<string, string> =>
       data(env)
         ? { "User-Agent": USER_AGENT, Authorization: `Key ${env.ADSBFI_API_KEY}` }
-        : { "User-Agent": USER_AGENT, ...relayHeaders(env) },
+        : { "User-Agent": USER_AGENT, ...relayHeaders(env, relay(env).length > 0) },
     holdOn4xxMs: ADSBFI_HOLD_MS,
   };
 }
 
-export const adsbFi = makeFeed("adsb_fi", baseA, true); // the Data API in data mode; else via relay-a (or direct when unset)
-export const adsbFiB = makeFeed("adsb_fi_b", baseB, false); // via relay-b (disabled unless set, and in data mode)
+export const adsbFi = makeFeed("adsb_fi", relayA, baseA, true); // the Data API in data mode; else via relay-a (or direct when unset)
+export const adsbFiB = makeFeed("adsb_fi_b", relayB, baseB, false); // via relay-b (disabled unless set, and in data mode)
