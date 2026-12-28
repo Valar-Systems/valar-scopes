@@ -53,9 +53,26 @@ const DEFAULT_SERVE_DEADLINE_MS = 3500;
 // still takes the cheap background path.
 const DEFAULT_STALE_SERVE_MS = 12000;
 
-// One background revalidation per cache key per isolate; a poll storm on a
-// popular tile must not fan out into a poll storm on the upstream.
-const inflightRevalidations = new Set<string>();
+// One revalidation per cache key per isolate; a poll storm on a popular tile must
+// not fan out into a poll storm on the upstream. The value is when it started.
+//
+// A MARK CAN OUTLIVE ITS REFRESH: when Cloudflare ends the request that carries the
+// refresh, no `finally` runs. Until 2026-12 such a mark stayed as long as the isolate,
+// and every poll of that tile got the old picture and then 503 "no_fresh_picture",
+// until the entry evicted at SWR_MAX_AGE_S. So a mark counts for MARK_MAX_MS only. No
+// refresh can still be running by then: it lives at most the serve deadline (3.5 s)
+// plus the 30 s ctx.waitUntil allows.
+const MARK_MAX_MS = 40_000;
+const inflightRevalidations = new Map<string, number>();
+
+/** Marks the key as being refreshed and returns the mark, or null while another refresh holds it. */
+function takeMark(key: string): number | null {
+  const now = Date.now();
+  const since = inflightRevalidations.get(key);
+  if (since !== undefined && now - since < MARK_MAX_MS) return null;
+  inflightRevalidations.set(key, now);
+  return now;
+}
 
 // The sources whose transponder codes go out to boards. An allow-list on purpose: adsb.lol's codes are never sent, and a
 // source added later sends none until its id is written here. Every other source's planes go out with a blank code.
@@ -142,22 +159,18 @@ async function served(
   return jsonResponse(await addTo(body), 200, { "X-Cache": cacheState, "X-Upstream": upstream });
 }
 
-async function revalidate(
-  env: Env,
-  cacheKey: Request,
-  latQ: string,
-  lonQ: string,
-  bucketKm: number,
-  limit: number,
-  onFetched?: OnFetched,
-): Promise<void> {
+/** The one refresh of a stored tile: build, store, take the mark away. A refresh that lost its mark to a newer one
+ *  stores nothing and leaves the newer mark alone, so an old picture never replaces a newer one. */
+async function revalidate(cacheKey: Request, mark: number, build: Promise<BuiltTile | null>): Promise<BuiltTile | null> {
+  const mine = (): boolean => inflightRevalidations.get(cacheKey.url) === mark;
   try {
-    const built = await buildFresh(env, latQ, lonQ, bucketKm, limit, undefined, onFetched);
-    if (built) await caches.default.put(cacheKey, built.stored);
+    const built = await build;
+    if (built && mine()) await caches.default.put(cacheKey, built.stored);
     // On failure the stale entry stays until SWR_MAX_AGE_S, and is served only while
     // its picture is inside the age ceiling (served()).
+    return built;
   } finally {
-    inflightRevalidations.delete(cacheKey.url);
+    if (mine()) inflightRevalidations.delete(cacheKey.url);
   }
 }
 
@@ -211,31 +224,22 @@ export async function handleBlips(
     }
 
     // Very stale: the background path isn't keeping up (see DEFAULT_STALE_SERVE_MS).
-    // Refresh IN the request path, bounded by the serve deadline: start the build,
-    // race the deadline, and if it lands write cache INLINE (guaranteed to run, unlike
-    // a recycled waitUntil) and serve the fresh body. If the deadline wins, serve the
-    // stale body and let the already in-flight build finish under waitUntil.
-    if (age > staleServeMs && !inflightRevalidations.has(cacheKey.url)) {
-      inflightRevalidations.add(cacheKey.url);
-      const buildPromise = buildFresh(env, latQ, lonQ, bucketKm, limit, meta, siteFeed);
+    // Refresh IN the request path, bounded by the serve deadline. The refresh goes to
+    // waitUntil BEFORE the race, so a board that hangs up while it waits does not end
+    // it. If it lands in time, serve the fresh body; if the deadline wins, serve the
+    // stale body while the refresh finishes.
+    const mark = age > staleServeMs ? takeMark(cacheKey.url) : null;
+    if (mark !== null) {
+      const refresh = revalidate(cacheKey, mark, buildFresh(env, latQ, lonQ, bucketKm, limit, meta, siteFeed));
+      ctx.waitUntil(refresh.catch(() => {}));
       const winner = await Promise.race([
-        buildPromise,
+        refresh,
         new Promise<"deadline">((resolve) => setTimeout(() => resolve("deadline"), deadlineMs)),
       ]);
       if (winner && winner !== "deadline") {
-        await caches.default.put(cacheKey, winner.stored);
-        inflightRevalidations.delete(cacheKey.url);
         meta.cache = "MISS";
         return serve(winner.body, "MISS", winner.stored.headers.get("X-Upstream") ?? upstream);
       }
-      ctx.waitUntil(
-        buildPromise
-          .then(async (built) => {
-            if (built) await caches.default.put(cacheKey, built.stored);
-          })
-          .catch(() => {})
-          .finally(() => inflightRevalidations.delete(cacheKey.url)),
-      );
       meta.cache = "STALE";
       return serve(body, "STALE", upstream);
     }
@@ -244,9 +248,9 @@ export async function handleBlips(
     // carries the ORIGINAL `t`, so the device's stale indicator stays honest, and
     // served() refuses it once that `t` is past the age ceiling -- and refresh in
     // the background.
-    if (!inflightRevalidations.has(cacheKey.url)) {
-      inflightRevalidations.add(cacheKey.url);
-      ctx.waitUntil(revalidate(env, cacheKey, latQ, lonQ, bucketKm, limit, siteFeed));
+    const quiet = takeMark(cacheKey.url);
+    if (quiet !== null) {
+      ctx.waitUntil(revalidate(cacheKey, quiet, buildFresh(env, latQ, lonQ, bucketKm, limit, undefined, siteFeed)));
     }
     meta.cache = "STALE";
     return serve(body, "STALE", upstream);
