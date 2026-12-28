@@ -419,6 +419,39 @@ int main()
         std::printf("  Q   the absent: 4 cases\n");
     }
 
+    // V: A SLOW SOURCE (rule 3, docs/slow-poll-hold.md). OpenSky with no account is asked every 217.6 s.
+    {
+        const unsigned long AG = AGING_S * 1000UL, SLOW = 217600UL, LATE = 326400UL;
+        ck(!stalelook::HoldsSky(false, 10000UL, 5000UL, AG), "V1 the sweep turns: no hold");
+        bool fast = true;
+        for (unsigned long poll : { 1000UL, 5000UL, 15000UL, 22000UL, 60000UL, 75000UL })
+            fast = fast && stalelook::HoldsSky(true, AG, poll, AG);
+        ck(fast, "V2 a poll of 75 s or faster: held as soon as the sweep stops");
+        ck(!stalelook::HoldsSky(true, 217000UL, SLOW, AG), "V3 a 217.6 s poll, 217 s old: not held");
+        ck(!stalelook::HoldsSky(true, LATE - 1, SLOW, AG), "V4 1 ms before one and a half polls: not held");
+        ck(stalelook::HoldsSky(true, LATE, SLOW, AG), "V5 at one and a half polls: held");
+
+        // Frames every 100 ms. The answers merge 5, 2, 9 and 4 s after their asks, as real ones vary; then one ask is never
+        // answered and the next is.
+        const unsigned long merges[5] = { 5000UL, SLOW + 2000UL, 2 * SLOW + 9000UL, 3 * SLOW + 4000UL, 5 * SLOW + 5000UL };
+        stalelook::Hold h;
+        unsigned long heldInGood = 0, began = 0, last = merges[0];
+        bool releasedAt = false;
+        int k = 0;
+        for (unsigned long now = merges[0]; now <= merges[4]; now += 100UL) {
+            if (k < 4 && now >= merges[k + 1]) { ++k; last = merges[k]; }
+            const unsigned long age = now - last;
+            stalelook::StepHold(h, stalelook::HoldsSky(age >= AG, age, SLOW, AG), now);
+            if (now < merges[3] && h.on) ++heldInGood;
+            if (now >= merges[3] && h.on && began == 0) began = age;
+            if (now == merges[4]) releasedAt = !h.on;
+        }
+        std::printf("  V   a slow source: held frames over three good polls %lu; after a missed one the hold begins at %lu ms\n",
+                    heldInGood, began);
+        ck(heldInGood == 0 && k == 4, "V6 three polls answered in turn: no frame is held");
+        ck(began == LATE && releasedAt, "V7 a missed poll: held from one and a half polls, released by the next answer");
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

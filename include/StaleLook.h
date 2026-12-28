@@ -27,6 +27,10 @@
 //    them." JumpOnRelease() is true on the frame the hold releases, for a contact whose fix merged after the stop;
 //    AircraftManager::Update completes that contact's blend there, so it is drawn at its fix projected to now. A
 //    contact with no fix since the stop is left as it was (REG-OPT1's registered default).
+//    A SLOW SOURCE (the owner, 2026-12-23: "no-account planes: keep moving, with the STALE line showing as in v20.";
+//    docs/slow-poll-hold.md). OpenSky with no account is polled every 217.6 s, so its sweep is hidden for most of every
+//    poll with nothing wrong. HoldsSky() is the one test: a source polled no slower than the ladder's Aging time holds
+//    from the frame the sweep stops, as above; a slower one only once its picture is one and a half polls old.
 //
 // 4. THE BOX HOLDS ITS PLACE ("STALE box: d", the owner, 2026-12-08 23:01Z). "STALE DATA and STALE Nm share STALE
 //    DATA's place at one fixed width, so nothing moves when the sweep stops. NO DATA keeps its own lower place and
@@ -170,10 +174,19 @@ struct Hold {
     unsigned long atMs = 0;   // millis() on the first frame the sweep was hidden
 };
 
-// Once a frame, on the loop task, before anything reads a position. sweepHidden: the frame's SweepSuppressed().
-inline void StepHold(Hold& h, bool sweepHidden, unsigned long nowMs)
+// Does the sky hold still (rule 3)? sweepHidden: SweepSuppressed(). ageMs: the picture's age. pollMs: the source's
+// current interval. agingMs: the age that hides the sweep.
+inline bool HoldsSky(bool sweepHidden, unsigned long ageMs, unsigned long pollMs, unsigned long agingMs)
 {
-    if (!sweepHidden) { h.on = false; return; }
+    if (!sweepHidden) return false;
+    if (pollMs <= agingMs) return true;
+    return ageMs >= pollMs + pollMs / 2;
+}
+
+// Once a frame, on the loop task, before anything reads a position. holds: the frame's HoldsSky().
+inline void StepHold(Hold& h, bool holds, unsigned long nowMs)
+{
+    if (!holds) { h.on = false; return; }
     if (!h.on) { h.on = true; h.atMs = nowMs; }
 }
 
