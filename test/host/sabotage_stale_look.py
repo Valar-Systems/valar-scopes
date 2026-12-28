@@ -45,8 +45,13 @@ FLOOR = "        constexpr float floor = stalelook::kPaintFloor;\n"
 BELOW = "            belowY = strip.y + strip.h + STALE_STRIP_GAP;\n"
 PROJECT = "    if (!h.on) return nowMs - fixMs;\n"
 LATCH = "    if (!h.on) { h.on = true; h.atMs = nowMs; }\n"
-RELEASE = "    if (!sweepHidden) { h.on = false; return; }\n"
-STEP = "    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);\n"
+RELEASE = "    if (!holds) { h.on = false; return; }\n"
+STEP = "    stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);\n"
+# rule 3 on a slow source (docs/slow-poll-hold.md)
+HIDDEN_ONLY = "    if (!sweepHidden) return false;\n    if (pollMs <= agingMs) return true;\n"
+FAST = "    if (pollMs <= agingMs) return true;\n"
+LATE = "    return ageMs >= pollMs + pollMs / 2;\n"
+HOLD_ASKS = "DataAgeMs(), CurrentPollIntervalMs(), STALE_AGING_MS); }"
 CLOCK = "        float localElapsed = stalelook::ProjectMs(skyHold, millis(), lastSeen) / 1000.0f;\n"
 NODATA_WIDEST = '        case Family::NoData: return "NO DATA - 00m";\n'
 STALE_WIDEST = '        case Family::Stale:  return "STALE DATA";\n'
@@ -79,7 +84,7 @@ RUNS_ON = "        if (nothingNew) dataLagAtMergeMs = ageMs;\n        else      
 SKIPS = "        if (nothingNew) {\n            delete res;\n            return;\n        }\n"
 FORGETS = "    mergedEpoch = 0;\n"
 OTHER_PLACE = "    mergedEpoch = pictureage::MarkFor(mergedEpoch, mergedPlace, res->place);\n"
-ENDS = "        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();\n"
+ENDS = "        const bool endsHold = TrackedAircraft::skyHold.on && !HoldsSky();\n"
 # rule 7, no picture since the start (docs/no-first-picture.md)
 WAITS = "    if (merged || !placed || askedMs == 0) return false;\n"
 LASTS = "    return (uint32_t)(nowMs - askedMs) >= limitMs;\n"
@@ -124,8 +129,9 @@ PLANTS = [
      "test", {"H1", "H4", "H5"}),
     ("S-RELATCH the hold re-latches every stopped frame", HEADER, [(LATCH, "    h.on = true; h.atMs = nowMs;\n")],
      "test", {"H1", "H4"}),
-    ("S-STUCK fresh data does not release the hold", HEADER, [(RELEASE, "    if (!sweepHidden) return;\n")],
-     "test", {"H3"}),
+    # {H3, V7}: V7 added after its first run (docs/slow-poll-hold.md, amendment 1)
+    ("S-STUCK fresh data does not release the hold", HEADER, [(RELEASE, "    if (!holds) return;\n")],
+     "test", {"H3", "V7"}),
     # {W9, W13}: POST-HOC (REG-OPT1 17:40Z, fe ruling) -- W13 orders StepHold before the jump, so deleting it reds both
     ("S-UNSTEPPED Update never steps the hold", SOURCE, [(STEP, "")], "wired", {"W9", "W13"}),
     ("S-LIVECLOCK the position reads the live clock", TRACKED,
@@ -232,11 +238,23 @@ PLANTS = [
     ("S-REMEMBERS a settings save keeps the last answer", SOURCE, [(FORGET8, "")], "wired", {"W18"}),
     ("S-PAGE the settings page is told too", MANAGER,
      [(LATCH_ONLY, "    bool NeedsReverify() const { return cloudAuthLatched || cloudKey.isEmpty(); }\n")], "wired", {"W18"}),
+    # RULE 3 ON A SLOW SOURCE (docs/slow-poll-hold.md; V rows, W9, W13, W16).
+    ("S-SWEEPONLY the hold follows the sweep on every source", HEADER, [(LATE, "    (void)ageMs; return true;\n")], "test",
+     {"V3", "V4", "V6", "V7"}),
+    ("S-ONEPOLL late means one poll", HEADER, [(LATE, "    return ageMs >= pollMs;\n")], "test", {"V4", "V6", "V7"}),
+    ("S-ALLWAIT the fast sources wait too", HEADER, [(FAST, "    (void)agingMs;\n")], "test", {"V2"}),
+    ("S-NOSWEEP the hold ignores the sweep", HEADER, [(HIDDEN_ONLY, "    (void)sweepHidden;\n" + FAST)], "test", {"V1"}),
+    ("S-STEPSWEEP Update steps the hold by the sweep", SOURCE, [(STEP, STEP.replace("HoldsSky()", "SweepSuppressed()"))],
+     "wired", {"W9", "W13"}),
+    ("S-ENDSWEEP the prune ends the hold by the sweep", SOURCE,
+     [(ENDS, ENDS.replace("HoldsSky()", "SweepSuppressed()"))], "wired", {"W16"}),
+    ("S-SEEDPOLL the rule is given the seed interval", MANAGER,
+     [(HOLD_ASKS, HOLD_ASKS.replace("CurrentPollIntervalMs()", "fetchInterval"))], "wired", {"W9"}),
 ]
 
 TEST = os.path.join("test", "host", "test_stale_look.cpp")
 WIRED = os.path.join("test", "host", "check_stale_look_wired.py")
-TEST_COUNT = 60
+TEST_COUNT = 67
 WIRED_READS = (SOURCE, MANAGER, TRACKED, HEADER)
 
 
@@ -255,7 +273,7 @@ def deps(rel, seen=None):
 
 
 def test_red(output):
-    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNPQRU]\d+[a-z]?)\s", output, re.M)}
+    return {m.group(1) for m in re.finditer(r"^\s*FAIL\s+([FGHNPQRUV]\d+[a-z]?)\s", output, re.M)}
 
 
 def wired_red(output):

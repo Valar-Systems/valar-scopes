@@ -857,13 +857,20 @@ void setup()
   // restart is exactly what loses it. After a join, never at the portal's save callback, which fires before the
   // join is tried. Writes only when the pair changed. Empty on every S3.
   if (connected) hostwifi::KeepIfJoined();
+  // H1: the same moment on an S3. A network typed over a saved one has been in RAM until now; the restart below would
+  // lose it. Asked of every join, not only of a Save that had a name in it.
+  const bool wifiSaved = !connected || wifikeep::AfterJoinNow();
   if (WiFiManagerHelpers::PortalProvisioned()) {
     // THE JOIN IS RECORDED HERE TOO. This restart comes before the line further down that records it, so a unit whose first
     // tries were rejected kept a stored WRONG PASSWORD about a password that worked, for its next setup screen to show.
+    if (connected) wifikeep::MarkOldKept(!wifiSaved);
     if (connected) WiFiManagerHelpers::RecordJoinOutcome(true);
     Serial.println("[WiFi] provisioned via the portal -- restarting so the config server can bind :80");
-    DrawSplash(tft, backbuffer, "Wi-Fi saved", "Starting up...");
-    delay(1200);
+    // NOT SAVED: the unit goes back to the network it had, and this is the only sign of it, so it stands long enough to read.
+    const char* const line = wifiSaved ? "Wi-Fi saved" : "Wi-Fi not saved";
+    Serial.printf("[WiFi] screen: %s\n", line);
+    DrawSplash(tft, backbuffer, line, "Starting up...");
+    delay(wifiSaved ? 1200 : 4000);
     ESP.restart();
   }
 

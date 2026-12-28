@@ -7,7 +7,7 @@ touched: the three files' sha256 are read before and after, and a change is the 
   S2  the merge out from under res->ok                 -> check_truncated_body_wired.py T2
   S3  the gate calls a cut body (IncompleteInput) a success -> test_blips_truncated P1s P2s P1t P2t (the parser's
       codes, P3, come from ArduinoJson, not the gate, and stay green)
-  S4  a whole body loses its rows (a row needs 11 fields) -> test_blips_truncated C1s C1t R1-R5 (E1 stays green: t
+  S4  a whole body loses its rows (a row needs 11 fields) -> test_blips_truncated C1s C1t Q1-Q7 R1-R5 (E1 stays green: t
       is read before the rows)
 
     python -I sabotage_truncated_body.py [<repo-root> <c++ compiler>]   exit 0 every sabotage as predicted, 1 otherwise,
@@ -68,7 +68,7 @@ PLANTS = [
              '            result.errorMessage = err.c_str();')],
      {"P1s", "P2s", "P1t", "P2t"}),
     ("S4 a whole body loses its rows", FEED, [(ROW, '        if (row.size() < 11)')],
-     {"C1s", "C1t", "R1", "R2", "R3", "R4", "R5", "V1", "V2"}),
+     {"C1s", "C1t", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "R1", "R2", "R3", "R4", "R5", "V1", "V2"}),
 ]
 
 TEST = os.path.join("test", "host", "test_blips_truncated.cpp")
@@ -76,7 +76,7 @@ SHIM = os.path.join("test", "host", "arduino_shim")
 EXTRACT = os.path.join("test", "host", "extract_blips_parse.py")
 WIRED = os.path.join("test", "host", "check_truncated_body_wired.py")
 INC = "blips_parse_real.inc"
-TEST_COUNT = 17
+TEST_COUNT = 24
 
 
 def ajson():

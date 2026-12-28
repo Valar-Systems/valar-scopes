@@ -39,6 +39,8 @@ The original Valar Scope: a small flight radar that sits on your desk and shows 
 | <img src="docs/images/blipscope-radar-closeup.jpg" alt="Radar screen with a military contact flagged MIL and nearest/highest/fastest highlights" width="260"> | <img src="docs/images/blipscope-photo-card.jpg" alt="Aircraft photo card for a military Beech King Air" width="260"> | <img src="docs/images/blipscope-detail-card.jpg" alt="Detail card: type, operator, distance, registration and altitude" width="260"> |
 | | <img src="docs/images/blipscope-route-map.jpg" alt="Route map tracking a flight from Los Angeles to Vancouver" width="260"> | |
 
+Aircraft photo on the card: [Beechcraft Super King Air 200 N888HT](https://commons.wikimedia.org/wiki/File:Beechcraft_Super_King_Air_200_N888HT_C-N_BB444_%285470180368%29.jpg) by Tomás Del Coro, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/), cropped and darkened. All photo credits: [scopes.valarsystems.com/credits](https://scopes.valarsystems.com/credits).
+
 - **Live radar view** — aircraft plotted around your location, with fading trails, type-aware heading markers (helicopters, gliders, and heavies each draw differently), and altitude-based colour coding.
 - **Tap to inspect** — touch an aircraft to open a detail card with callsign, type, operator, registration, route, altitude, speed, and a photo. Pin one to keep tracking it.
 - **List & stats screens** — swipe between the radar, a list of everything in range, and at-a-glance statistics.
@@ -238,10 +240,9 @@ If the hotspot doesn't appear straight away, give it a moment. If it still hasn'
 
 ### Moving it, or a router that comes back slowly
 
-Your scope remembers your Wi-Fi. If it boots and your network isn't there yet —
-after a power cut, a router reboot, or because you've carried it to another room
-or another house — it does **not** forget your details and it does **not** need
-setting up again.
+Your scope remembers your Wi-Fi. If it boots and your network isn't there yet,
+after a power cut or a router reboot, it does **not** forget your details and it
+does **not** need setting up again.
 
 It falls back to showing its setup hotspot, but it keeps retrying your saved
 network in the background, roughly every five minutes. As soon as your network
@@ -249,8 +250,16 @@ is back it joins on its own, with nothing for you to do.
 
 **So if you plug it in somewhere and it shows the setup screen, give it up to
 five minutes before doing anything.** Most of the time it sorts itself out.
-Only go through setup again if you're genuinely moving it to a *different*
-network with a different name or password.
+
+**Do you have a new router, did you replace or remove one unit of a mesh system,
+or have you taken your scope to another house?** Then don't wait, even if the
+network name and password are the same. Unplug your scope and plug it back in. Within
+about two minutes its setup hotspot comes up: connect to it and enter your Wi-Fi
+again. If the hotspot goes away before you connect, wait about two minutes and it
+comes back.
+
+You also need to go through setup again if your Wi-Fi has a new name or a new
+password.
 
 ### Configuration
 
@@ -327,11 +336,11 @@ Blipscope Cloud collects **operational telemetry and feature-use counts**, both 
 
 **This is a change, and we would rather say so than reword it quietly.** Earlier firmware collected none of this, and this section used to say we never would. We changed our minds: at fleet scale we could not tell a feature nobody wanted from a feature nobody could find, and asking ten owners does not scale past ten. What has not changed, and will not, is the line between counting *that* a feature was used and recording *what* it was used on. If you would rather send us nothing at all, run the device against your own receiver with **Aircraft details** set to **Off** — then it never talks to us.
 
-What we *can* see is the shape of the traffic a cloud device has to send anyway — that it checked in, from which model, on which firmware. We use that to notice a device that has stopped talking or a firmware update that didn't land. That is a consequence of serving you data, not a measurement of you. Our server also keeps request logs, so we can tell a regional network fault from a problem with the service. A logged request may include the identifier of the device that sent it or a short label derived from it, its model and firmware version, which Cloudflare data centre answered, and the request itself, including exactly what it asked for: for the radar, the area it asked about, rounded to about 1 km; for a detail card, the aircraft's code, its callsign, its position at the time (rounded the same way) and the direction it was heading; for a photo, which photo. It does not include the network address it came from. Activating a Blipscope no longer records the country or network Cloudflare reports. Those recorded before this change stay in the request log for up to seven days, and a Blipscope last activated before it still has them in our records until we delete them. Requests logged before this changed on 23 November also held the address and Cloudflare's estimate of its location, and the last of those are deleted by 1 December. Your browser's visits to our pages are logged too. Cloudflare keeps these logs for up to seven days, the [Workers Logs retention](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) on our plan. The traffic records above also name the device, and are kept for three months, the [Analytics Engine retention](https://developers.cloudflare.com/analytics/analytics-engine/limits/). Neither ever holds the device's key. When we have no details for an aircraft, we keep its code for three months so the gap can be filled, never with your Blipscope's identifier. When we don't have its route yet, we ask adsb.lol, sending its callsign and position and nothing about your Blipscope.
+What we *can* see is the shape of the traffic a cloud device has to send anyway — that it checked in, from which model, on which firmware. We use that to notice a device that has stopped talking or a firmware update that didn't land. That is a consequence of serving you data, not a measurement of you. Our server also keeps request logs, so we can tell a regional network fault from a problem with the service. A logged request may include the identifier of the device that sent it or a short label derived from it, its model and firmware version, which Cloudflare data centre answered, and the request itself, including exactly what it asked for: for the radar, the area it asked about, rounded to about 1 km; for an aircraft's details, the aircraft's code, its callsign, its position at the time (rounded the same way) and the direction it was heading; for a photo, which photo. It does not include the network address it came from. Activating a Blipscope no longer records the country or network Cloudflare reports. Those recorded before this change stay in the request log for up to seven days, and a Blipscope last activated before it still has them in our records until we delete them. Requests logged before this changed on 23 November also held the address and Cloudflare's estimate of its location, and the last of those are deleted by 1 December. Your browser's visits to our pages are logged too. Cloudflare keeps these logs for up to seven days, the [Workers Logs retention](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) on our plan. The traffic records above also name the device, and are kept for three months, the [Analytics Engine retention](https://developers.cloudflare.com/analytics/analytics-engine/limits/). Neither ever holds the device's key. When we have no details for an aircraft, we keep its code for three months so the gap can be filled, never with your Blipscope's identifier. When we don't have its route yet, we ask adsb.lol, sending its callsign and position and nothing about your Blipscope.
 
 **The opt-out is architectural, not a toggle — with one thing to know if you run your own receiver.** If you run Blipscope against **your own ADS-B receiver** (above) or your own self-hosted proxy, the radar itself never talks to our servers: every aircraft position comes off your hardware, and that isn't a setting we promise to honour, it's a mode where the path doesn't exist.
 
-**Where your location goes.** To draw the radar, a Blipscope Cloud device asks for the aircraft around it (and the airports nearby), and those requests carry its location **rounded to two decimal places — about 1 km**, so they name a neighbourhood, not a house. The device keeps the precise value (four decimal places, about 11 m) for its own maths — the radar, the "Look up!" overhead alert — and never sends it. When you tap an aircraft, its position is rounded the same way. With OpenSky, the search box sent to OpenSky is built from that same rounded location. With your own receiver, the radar sends no location at all. And **"Use my location"** on the config page hands your browser's position to your device's settings page only — it never reaches us. *(Since firmware 15.)*
+**Where your location goes.** To draw the radar, a Blipscope Cloud device asks for the aircraft around it (and the airports nearby), and those requests carry its location **rounded to two decimal places — about 1 km**, so they name a neighbourhood, not a house. The device keeps the precise value (four decimal places, about 11 m) for its own maths — the radar, the "Look up!" overhead alert — and never sends it. When you tap an aircraft, its position is rounded the same way. A Blipscope Cloud device also looks up details such as type and airline for the aircraft in view, without you opening a card, and rounds their positions the same way too. From firmware 21, when an aircraft passes close to you, it also fetches a photo of that aircraft's type by itself, unless you turn off **Open the card by itself**. With OpenSky, the search box sent to OpenSky is built from that same rounded location. With your own receiver, the radar sends no location at all. And **"Use my location"** on the config page hands your browser's position to your device's settings page only — it never reaches us. *(Since firmware 15.)*
 
 **Detail cards are the exception, and you choose — there's no default.** Your receiver reports positions, but not what an aircraft *is* — type, airline, route, photo. That has to come from somewhere, so local-receiver setups make you pick an **Aircraft details** setting up front. It ships unselected, and until you choose, details stay off. We don't change this setting for you, with one exception that we should have told you about at the time (see "If you chose adsbdb direct", below):
 

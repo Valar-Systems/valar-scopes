@@ -13,8 +13,10 @@
 //   J3 "fails" is gone after both tiers
 //   J4 a Wi-Fi reset leaves "config" and the logbook alone
 //   J5 the audit line's cleared= list names wifi-join, both tiers
+//   J7 "oldkept", the settings page's mark for a unit that went back to its old Wi-Fi, is gone after both tiers
+//   J6 the Wi-Fi driver was put on flash, once, BEFORE the credentials were forgotten, both tiers (H1)
 //
-// Last line "8 checks, <f> failures"; a failure prints "  FAIL <id> ...". Exit 1 on any failure.
+// Last line "10 checks, <f> failures"; a failure prints "  FAIL <id> ...". Exit 1 on any failure.
 #include <Arduino.h>
 #include <Preferences.h>
 
@@ -25,6 +27,7 @@
 #include "FactoryReset.h"
 #include "JoinFailure.h"
 #include "SetupTitle.h"
+#include "WifiKeepEsp.h"
 #include "WifiNvsNames.h"
 
 namespace
@@ -51,6 +54,7 @@ namespace
         p.begin(wifinvs::JOIN_NS, false);
         p.putUChar("lastfail", WRONG_PASSWORD);
         p.putUChar("fails", 3);
+        p.putUChar("oldkept", 1);
         p.end();
         p.begin(wifinvs::FAST_NS, false);
         p.putUChar("ch", 6);
@@ -77,6 +81,7 @@ namespace
     {
         int forgets;
         std::string said;
+        int flashFirst;   // BeforeForget() calls seen at the moment of forgetting
     };
 
     Run ResetAs(factoryreset::Tier tier)
@@ -84,8 +89,13 @@ namespace
         Seed();
         TheResetSerial().said.clear();
         int forgets = 0;
-        factoryreset::Perform(tier, [&forgets]() { ++forgets; });
-        return Run{forgets, TheResetSerial().said};
+        int flashFirst = 0;
+        wifikeep::BeforeForgetCalls() = 0;
+        factoryreset::Perform(tier, [&forgets, &flashFirst]() {
+            ++forgets;
+            flashFirst = wifikeep::BeforeForgetCalls();
+        });
+        return Run{forgets, TheResetSerial().said, flashFirst};
     }
 
     /// The audit line's cleared= list: the text after "cleared=" up to a space or the end of the line.
@@ -145,6 +155,8 @@ int main()
     const bool wifiConfig = fakeprefs::Has("config", "example-key");
     const bool wifiLog = fakeprefs::Has(factoryreset::LogbookNamespace(), "count");
 
+    const bool wifiMark = fakeprefs::Has(wifinvs::JOIN_NS, "oldkept");
+
     const Run factory = ResetAs(factoryreset::Tier::Factory);
     const bool factoryLastfail = fakeprefs::Has(wifinvs::JOIN_NS, "lastfail");
     const bool factoryFails = fakeprefs::Has(wifinvs::JOIN_NS, "fails");
@@ -168,6 +180,11 @@ int main()
     const std::string wl = ClearedList(wifi.said), fl = ClearedList(factory.said);
     check(Names(wl, wifinvs::JOIN_NS) && Names(fl, wifinvs::JOIN_NS), "J5",
           "cleared= lists: wifi \"" + wl + "\", factory \"" + fl + "\"");
+
+    check(wifi.flashFirst == 1 && factory.flashFirst == 1, "J6",
+          "driver put on flash before forgetting: wifi " + Num(wifi.flashFirst) + ", factory " + Num(factory.flashFirst));
+
+    check(!wifiMark && !fakeprefs::Has(wifinvs::JOIN_NS, "oldkept"), "J7", "a reset left the went-back mark");
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
