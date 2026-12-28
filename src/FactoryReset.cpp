@@ -7,6 +7,7 @@
 #include "WiFiManagerHelpers.h"  // ForgetFastAp() and the FAST_NS name
 #include "WifiNvsNames.h"        // the join record's namespace, JOIN_NS
 #include "HostWifiCopyEsp.h"     // REG-WIFI-HOST D4: the P4's own copy of the credentials
+#include "WifiKeepEsp.h"         // H1: the erase has to reach flash
 
 namespace factoryreset
 {
@@ -86,6 +87,7 @@ namespace factoryreset
 
         // ---- both tiers: the network -------------------------------------
         if (forgetWifiCredentials) {
+            wifikeep::BeforeForget();   // H1: or a driver on RAM forgets only the RAM copy
             forgetWifiCredentials();
             note("wifi");  // WiFiManager's own store, not a Preferences namespace
         }
