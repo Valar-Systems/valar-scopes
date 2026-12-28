@@ -2500,6 +2500,43 @@ fi
 )
 note_block $? "the ghosts rule: picture age"
 
+# Emergency codes (include/EmergencyCode.h): an alert needs two reports in a row, at most 5 minutes apart. The test holds the rule;
+# check_emergency_wired.py proves every place that acts on an emergency asks it and nothing reads the code itself; the
+# sabotages (test/host/sabotage_emergency_code.py) break each part once and must see exactly the named cases go red.
+echo
+echo "== emergency codes: two reports in a row (EmergencyCode.h) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_emergency_code.cpp" -o "$OUT/test_emergency_code.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the emergency code tests did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_emergency_code.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the emergency code tests did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the two-report rule's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_emergency_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_emergency_code.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "emergency codes: two reports in a row"
+
 # The gold NEW (include/NewFlags.h): only the three nearest aircraft that qualify carry it. The test holds the rule;
 # check_new_flags_wired.py proves DrawRadar asks it, and that NEAR measures with the same distance; the sabotages
 # (test/host/sabotage_new_flags.py) break each part once and must see exactly the named cases go red.
@@ -2829,6 +2866,32 @@ exit "$rc"
 )
 note_block $? "Reset: a Wi-Fi or factory reset clears the join failure"
 
+# v21, H1: a Save that fails does not cost the Wi-Fi that worked. The REAL include/WifiKeep.h against a made-up driver with
+# its own RAM and flash, then its call sites read from the source. Its plants: test/host/sabotage_wifi_keep.py, run by the
+# sabotage passes.
+echo
+echo "== Wi-Fi: a Save that fails keeps the network that worked (WifiKeep.h) =="
+(
+if ! "$CXX" $FLAGS "$ROOT/test/host/test_wifi_keep.cpp" -o "$OUT/test_wifi_keep.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: the Wi-Fi keep test did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_wifi_keep.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: the Wi-Fi keep test did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the wiring check cannot run."
+  exit 2
+fi
+"$PY" -I "$ROOT/test/host/check_wifi_keep_wired.py" "$ROOT" || exit 1
+exit "$rc"
+)
+note_block $? "Wi-Fi: a Save that fails keeps the network that worked"
+
 echo
 echo "== the auto card (#427): a silent open, the idle close spares it, and the v20 fixture =="
 (
@@ -3000,6 +3063,27 @@ fi
   exit "$fail"
 )
 note_block $? "OTA install: a refused image never touches flash (OtaInstall.h)"
+
+# v21 (include/OtaCerts.h): the store every OTA connection is verified against, read off the real header -- its ten roots
+# by DER hash, in order -- and the captured chains (test/fixtures/ota_roots/) verified against it by openssl, trust taken
+# only from the store, the clock held at the fixtures' attime. No network. It proves what OpenSSL concludes; the device's
+# mbedTLS is checked on the bench. Its plants (test/host/sabotage_ota_roots.py) run in the drivers' passes above.
+echo
+echo "== OTA roots: the pinned store and the captured chains (OtaCerts.h) =="
+(
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the OTA roots check cannot run. This is the RIG, not the code."
+  exit 2
+fi
+"$PY" -I -B "$ROOT/test/host/check_ota_roots.py" "$ROOT" "$OUT"
+w=$?
+if [ "$w" -ge 2 ]; then
+  echo "FAIL: the OTA roots check could not run (exit $w). This is the RIG, not the code."
+  exit 2
+fi
+exit "$w"
+)
+note_block $? "OTA roots: the pinned store and the captured chains (OtaCerts.h)"
 
 echo
 echo "== pre-build patches: which libraries count as declared (docs/prebuild-patches.md, T2) =="
@@ -3975,6 +4059,74 @@ fi
 exit 1
 )
 note_block $? "portal lockdown: the refused setup routes and their wiring"
+
+# The owner's collection (src/Logbook.cpp, compiled as it ships, on test/host/logbook_shim): read and saved as it always was, and
+# never replaced by a short one when it could not be read or memory ran out. C++14: the logbook uses it, and the
+# format warning is about a date that cannot be out of range. check_logbook_wired.py: the leaderboard and the page know too.
+echo
+echo "== The spotting logbook: a saved collection is never lost (Logbook.cpp) =="
+(
+  fail=0
+if ! "$CXX" $FLAGS -std=gnu++14 -Wno-format-truncation -I"$ROOT/test/host/logbook_shim" -I"$ROOT/src" -I"$ROOT/include" \
+      "$ROOT/test/host/test_logbook.cpp" "$ROOT/src/Logbook.cpp" -o "$OUT/test_logbook.exe" 2>"$OUT/build.log"; then
+  echo "FAIL: test_logbook did not compile"
+  cat "$OUT/build.log"
+  exit 2
+fi
+"$OUT/test_logbook.exe"
+rc=$?
+if [ "$rc" -eq 127 ] || [ "$rc" -ge 2 ]; then
+  echo "FAIL: test_logbook did not run (exit $rc). This is the RIG, not the code."
+  exit 2
+fi
+[ "$rc" -ne 0 ] && fail=1
+if [ -z "$PY" ]; then
+  echo "FAIL: no WORKING python found; the logbook's wiring check and sabotages cannot run."
+  fail=1
+else
+  "$PY" "$ROOT/test/host/check_logbook_wired.py" "$ROOT"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: the wiring check could not read the source (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+  "$PY" "$ROOT/test/host/sabotage_logbook.py" "$ROOT" "$CXX"
+  [ "$?" -ne 0 ] && fail=1
+fi
+  exit "$fail"
+)
+note_block $? "The spotting logbook: a saved collection is never lost (Logbook.cpp)"
+
+# H0 (v21): a board finds a new router with the same name and password. The REAL SavedWifi.h, the REAL fast join and the REAL
+# order of the calls around autoConnect (extract_saved_wifi.py), against a made-up driver. Its plants:
+# test/host/sabotage_saved_wifi.py, run by the drivers' passes above. Only the bench proves the closed driver.
+echo
+echo "== a new router with the same name and password (SavedWifi.h) =="
+(
+if ! "$PY" -I -B "$ROOT/test/host/extract_saved_wifi.py" "$ROOT" "$OUT/saved_wifi_real.inc"; then
+  echo "FAIL: the join path could not be cut out. This is the RIG, not the code."
+  exit 2
+fi
+fail=0
+for t in test_saved_wifi test_saved_wifi_p4; do
+  if ! "$CXX" $FLAGS -I"$ROOT/test/host/saved_wifi_shim" -I"$ROOT/test/host/arduino_shim" -I"$ROOT/include" -I"$OUT" \
+        "$ROOT/test/host/$t.cpp" -o "$OUT/$t.exe" 2>"$OUT/build.log"; then
+    echo "FAIL: $t did not compile"
+    cat "$OUT/build.log"
+    exit 2
+  fi
+  "$OUT/$t.exe"
+  rc=$?
+  if [ "$rc" -ge 2 ]; then
+    echo "FAIL: $t did not run (exit $rc). This is the RIG, not the code."
+    exit 2
+  fi
+  [ "$rc" -ne 0 ] && fail=1
+done
+exit "$fail"
+)
+note_block $? "a new router with the same name and password"
 
 echo
 if [ -n "$RIG_BLOCKS$FAILED_BLOCKS" ]; then
