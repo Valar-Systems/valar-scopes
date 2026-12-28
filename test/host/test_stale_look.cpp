@@ -419,6 +419,96 @@ int main()
         std::printf("  Q   the absent: 4 cases\n");
     }
 
+    // U: RULE 7, no picture since the start (docs/no-first-picture.md).
+    {
+        const unsigned long L = AGING_S * 1000UL, T = 9000UL;   // asked 9 s after the start
+        const uint32_t top = 0xFFFFFF00u;                       // asked just before millis() wraps
+        ck(!stalelook::NoPictureYet(true, true, T, T + 10 * L, L), "U1 a picture was merged: never");
+        ck(!stalelook::NoPictureYet(false, true, 0, 10 * L, L), "U2 nothing asked for yet: never");
+        ck(!stalelook::NoPictureYet(false, false, T, T + 10 * L, L), "U3 no location saved: never");
+        ck(!stalelook::NoPictureYet(false, true, T, T + L - 1, L), "U4 1 ms before the limit: still starting up");
+        ck(stalelook::NoPictureYet(false, true, T, T + L, L), "U5 at the limit: no picture");
+        ck(stalelook::NoPictureYet(false, true, top, (uint32_t)(top + L), L), "U6 at the limit, across the wrap");
+        char b[24];
+        const stalelook::Family f = stalelook::NoPictureLine(b);
+        ck(f == stalelook::Family::NoData && std::string(b) == "NO DATA", "U7 the line: NO DATA, no age, in NO DATA's box");
+        std::printf("  U   no picture since the start: 7 cases\n");
+    }
+
+    // U8-U12: RULE 8, a board with no key (docs/no-first-picture.md, amendment 2). The glass second by second: a request
+    // every 15 s, its answer 1 s later. 'n' nothing, 'D' NO DATA, 'V' NEEDS VERIFY.
+    {
+        enum Answer { Refused, NoNetwork, Picture };
+        const unsigned long L = AGING_S * 1000UL;
+        struct Glass {
+            bool cloud, haveKey;
+            unsigned long asked = 0;
+            bool merged = false, refusedLast = false;
+            Glass(bool c, bool k) : cloud(c), haveKey(k) {}
+            char At(unsigned long nowMs, Answer a, unsigned long limit)
+            {
+                const unsigned long s = nowMs / 1000UL;
+                if (s % 15 == 1 && asked == 0) asked = nowMs;
+                if (s % 15 == 2) { refusedLast = a == Refused; if (a == Picture) merged = true; }
+                const bool late = stalelook::NoPictureYet(merged, true, asked, nowMs, limit);
+                if (stalelook::NeedsFirstKey(cloud, haveKey, refusedLast, late)) return 'V';
+                return late ? 'D' : 'n';
+            }
+        };
+        auto all = [&](bool cloud, bool haveKey, Answer a, char after) {
+            Glass g(cloud, haveKey);
+            for (unsigned long s = 1; s <= 14 * 60; ++s)
+                if (g.At(s * 1000UL, a, L) != (s * 1000UL >= 1000UL + L ? after : 'n')) return false;
+            return true;
+        };
+        ck(all(true, false, Refused, 'V'), "U8 no key, refused: NEEDS VERIFY from 75 s, never NO DATA before it");
+        ck(all(true, true, Refused, 'D'), "U9 a key that is refused: not by this rule");
+        ck(all(true, false, NoNetwork, 'D'), "U10 no key and no network: NO DATA");
+        ck(all(false, false, Refused, 'D'), "U11 own receiver or OpenSky: never");
+        Glass g(true, false);
+        bool ok = true;
+        for (unsigned long s = 1; s <= 480; ++s) {
+            const Answer a = s < 120 ? Refused : s < 240 ? NoNetwork : s < 360 ? Refused : Picture;
+            const char want = s < 76 ? 'n' : s < 122 ? 'V' : s < 242 ? 'D' : s < 362 ? 'V' : 'n';
+            ok = ok && g.At(s * 1000UL, a, L) == want;
+        }
+        ck(ok, "U12 the network goes and comes back, then a picture");
+        std::printf("  U   a board with no key: 5 cases\n");
+    }
+
+    // V: A SLOW SOURCE (rule 3, docs/slow-poll-hold.md). OpenSky with no account is asked every 217.6 s.
+    {
+        const unsigned long AG = AGING_S * 1000UL, SLOW = 217600UL, LATE = 326400UL;
+        ck(!stalelook::HoldsSky(false, 10000UL, 5000UL, AG), "V1 the sweep turns: no hold");
+        bool fast = true;
+        for (unsigned long poll : { 1000UL, 5000UL, 15000UL, 22000UL, 60000UL, 75000UL })
+            fast = fast && stalelook::HoldsSky(true, AG, poll, AG);
+        ck(fast, "V2 a poll of 75 s or faster: held as soon as the sweep stops");
+        ck(!stalelook::HoldsSky(true, 217000UL, SLOW, AG), "V3 a 217.6 s poll, 217 s old: not held");
+        ck(!stalelook::HoldsSky(true, LATE - 1, SLOW, AG), "V4 1 ms before one and a half polls: not held");
+        ck(stalelook::HoldsSky(true, LATE, SLOW, AG), "V5 at one and a half polls: held");
+
+        // Frames every 100 ms. The answers merge 5, 2, 9 and 4 s after their asks, as real ones vary; then one ask is never
+        // answered and the next is.
+        const unsigned long merges[5] = { 5000UL, SLOW + 2000UL, 2 * SLOW + 9000UL, 3 * SLOW + 4000UL, 5 * SLOW + 5000UL };
+        stalelook::Hold h;
+        unsigned long heldInGood = 0, began = 0, last = merges[0];
+        bool releasedAt = false;
+        int k = 0;
+        for (unsigned long now = merges[0]; now <= merges[4]; now += 100UL) {
+            if (k < 4 && now >= merges[k + 1]) { ++k; last = merges[k]; }
+            const unsigned long age = now - last;
+            stalelook::StepHold(h, stalelook::HoldsSky(age >= AG, age, SLOW, AG), now);
+            if (now < merges[3] && h.on) ++heldInGood;
+            if (now >= merges[3] && h.on && began == 0) began = age;
+            if (now == merges[4]) releasedAt = !h.on;
+        }
+        std::printf("  V   a slow source: held frames over three good polls %lu; after a missed one the hold begins at %lu ms\n",
+                    heldInGood, began);
+        ck(heldInGood == 0 && k == 4, "V6 three polls answered in turn: no frame is held");
+        ck(began == LATE && releasedAt, "V7 a missed poll: held from one and a half polls, released by the next answer");
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

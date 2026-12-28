@@ -27,6 +27,10 @@
 //    them." JumpOnRelease() is true on the frame the hold releases, for a contact whose fix merged after the stop;
 //    AircraftManager::Update completes that contact's blend there, so it is drawn at its fix projected to now. A
 //    contact with no fix since the stop is left as it was (REG-OPT1's registered default).
+//    A SLOW SOURCE (the owner, 2026-12-23: "no-account planes: keep moving, with the STALE line showing as in v20.";
+//    docs/slow-poll-hold.md). OpenSky with no account is polled every 217.6 s, so its sweep is hidden for most of every
+//    poll with nothing wrong. HoldsSky() is the one test: a source polled no slower than the ladder's Aging time holds
+//    from the frame the sweep stops, as above; a slower one only once its picture is one and a half polls old.
 //
 // 4. THE BOX HOLDS ITS PLACE ("STALE box: d", the owner, 2026-12-08 23:01Z). "STALE DATA and STALE Nm share STALE
 //    DATA's place at one fixed width, so nothing moves when the sweep stops. NO DATA keeps its own lower place and
@@ -52,6 +56,11 @@
 //       each of them counting as seen. And only when it is NOT NEWER: a newer tile is news even if it is itself old, or a
 //       feed that ran steadily late would freeze the sky for good.
 //    b. At the merge that ends the hold, a contact that is not in the snapshot is dropped with no grace (DropAbsent).
+//
+// 7. NO PICTURE SINCE THE START (docs/no-first-picture.md). A board that restarted during an outage showed a turning sweep
+//    over empty rings for as long as the outage lasted, which reads as "no planes nearby". Starting up now ends when the
+//    ladder's own Aging time has passed since the board first asked for a picture: from then on it is NO DATA, with no age,
+//    because there has been no picture to give the age of. A board with no location has its own screen and never says it.
 //
 // Header-only, including only DiscGeometry.h (itself pure), <cmath>, <cstdint> and <cstdio>, so
 // test/host/test_stale_look.cpp compiles it as is.
@@ -170,10 +179,19 @@ struct Hold {
     unsigned long atMs = 0;   // millis() on the first frame the sweep was hidden
 };
 
-// Once a frame, on the loop task, before anything reads a position. sweepHidden: the frame's SweepSuppressed().
-inline void StepHold(Hold& h, bool sweepHidden, unsigned long nowMs)
+// Does the sky hold still (rule 3)? sweepHidden: SweepSuppressed(). ageMs: the picture's age. pollMs: the source's
+// current interval. agingMs: the age that hides the sweep.
+inline bool HoldsSky(bool sweepHidden, unsigned long ageMs, unsigned long pollMs, unsigned long agingMs)
 {
-    if (!sweepHidden) { h.on = false; return; }
+    if (!sweepHidden) return false;
+    if (pollMs <= agingMs) return true;
+    return ageMs >= pollMs + pollMs / 2;
+}
+
+// Once a frame, on the loop task, before anything reads a position. holds: the frame's HoldsSky().
+inline void StepHold(Hold& h, bool holds, unsigned long nowMs)
+{
+    if (!holds) { h.on = false; return; }
     if (!h.on) { h.on = true; h.atMs = nowMs; }
 }
 
@@ -220,6 +238,29 @@ inline bool NothingNew(const Hold& h, long snapshotT, long mergedT)
 inline bool DropAbsent(bool endsHold, unsigned long sinceSeenMs, unsigned long graceMs)
 {
     return endsHold || sinceSeenMs > graceMs;
+}
+
+// RULE 7. merged: a picture has been merged since the start. placed: a location is saved. askedMs: millis() at the first
+// request, 0 = none yet. The difference is taken in 32 bits, as millis() wraps.
+inline bool NoPictureYet(bool merged, bool placed, unsigned long askedMs, unsigned long nowMs, unsigned long limitMs)
+{
+    if (merged || !placed || askedMs == 0) return false;
+    return (uint32_t)(nowMs - askedMs) >= limitMs;
+}
+
+// Rule 7's line, in NO DATA's own box.
+inline Family NoPictureLine(char (&buf)[24])
+{
+    std::snprintf(buf, sizeof(buf), "NO DATA");
+    return Family::NoData;
+}
+
+// RULE 8 (docs/no-first-picture.md, amendment 2). A board with no key at all, refused by the cloud: the cure is the Verify
+// button, not the network, so the line is NEEDS VERIFY. refusedLast: the last picture request was answered 401 or 403, so
+// with no network the line stays NO DATA. late: the ladder is at 75 s or beyond, or rule 7 has fired.
+inline bool NeedsFirstKey(bool cloud, bool haveKey, bool refusedLast, bool late)
+{
+    return cloud && !haveKey && refusedLast && late;
 }
 
 }  // namespace stalelook

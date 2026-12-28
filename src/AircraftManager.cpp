@@ -1682,8 +1682,11 @@ void AircraftManager::Initialise()
     // a full interval; subtracting the interval (unsigned millis() wraparound)
     // makes the next "now - lastFetch >= fetchInterval" check true at any uptime.
     lastFetch = millis() - fetchInterval;
+    // Nothing merged yet: what was just saved may be the cure, so it gets its own full time (docs/no-first-picture.md).
+    if (lastGoodDataMs == 0) pictureAskedMs = 0;
     pollOwn = pollcadence::OwnNumber(DeviceIdentity::LeaderboardId().c_str());
 #ifdef FEATURE_CLOUD_FEED
+    cloudRefusedLast = false;   // rule 8 of StaleLook.h: that answer was to the old settings
     // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
     mergedEpoch = 0;
     ++placeSeq;   // and no picture of the old one, even one still on its way, sets a mark for it (PictureAge.h)
@@ -1724,7 +1727,7 @@ void AircraftManager::Update()
     // THE HOLD (include/StaleLook.h, rule 3): before the sweep advances and before anything below reads a position, so
     // every reader this frame -- the sweep's paint, the merge's blend, the radar, the list, a tap -- sees one sky.
     const stalelook::Hold holdBefore = TrackedAircraft::skyHold;
-    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);
+    stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);
     // THE JUMP (StaleLook.h, rule 3): on the frame the hold releases, every contact with a fix since the stop
     // finishes its blend, so it is drawn at its new place on this frame -- no slide from where it was held.
     if (holdBefore.on && !TrackedAircraft::skyHold.on)
@@ -2106,7 +2109,7 @@ unsigned long AircraftManager::CurrentPollIntervalMs() const
 bool AircraftManager::IsDataStale() const
 {
     if (lastGoodDataMs == 0)
-        return false; // nothing merged yet: that's "starting up", not "stale"
+        return NoPictureYet(); // nothing merged yet: that's "starting up", not "stale", for the first 75 s
     const unsigned long ageMs = (millis() - lastGoodDataMs) + dataLagAtMergeMs;
     unsigned long thresholdMs = 3UL * CurrentPollIntervalMs();
 #ifdef FEATURE_CLOUD_FEED
@@ -2128,10 +2131,27 @@ unsigned long AircraftManager::DataAgeMs() const
     return (millis() - lastGoodDataMs) + dataLagAtMergeMs;
 }
 
+// Rule 7 of StaleLook.h (docs/no-first-picture.md): "starting up" has an end.
+bool AircraftManager::NoPictureYet() const
+{
+    return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);
+}
+
+// Rule 8 of StaleLook.h (docs/no-first-picture.md, amendment 2). It holds only at 75 s or beyond, so StaleLineShows is true.
+bool AircraftManager::NeedsVerifyLine() const
+{
+#ifdef FEATURE_CLOUD_FEED
+    return NeedsReverify() || stalelook::NeedsFirstKey(useCloudSource, !cloudKey.isEmpty(), cloudRefusedLast,
+                                                       SweepSuppressed());
+#else
+    return false;
+#endif
+}
+
 AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
 {
     if (lastGoodDataMs == 0)
-        return StaleStage::Live; // starting up, not stale
+        return NoPictureYet() ? StaleStage::NoData : StaleStage::Live; // starting up, not stale, until rule 7 ends it
 
     // Escalate once the picture is old enough that a passing glance must not read
     // it as live. 75 s is deliberately well past a few missed polls (which are
@@ -2179,7 +2199,7 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
     // useless: it points the owner at their network, their router, their wifi,
     // anywhere except the one thing that fixes it. The most specific true statement
     // available is the one to show.
-    if (NeedsReverify()) {
+    if (NeedsVerifyLine()) {
         colour = lgfx::color888(255, 64, 48);
         // Deliberately not "unauthorized", "rejected" or "invalid key": a fleet-wide
         // credential rotation lights this on every board at once, and the owner did
@@ -2196,7 +2216,7 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
                                    : stage == StaleStage::Aging   ? stalelook::Rung::Aging
                                                                   : stalelook::Rung::NoData;
         colour = rung == stalelook::Rung::NoData ? lgfx::color888(255, 64, 48) : lgfx::color888(255, 176, 40);
-        family = stalelook::Wording(rung, ageS, buf);
+        family = NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf);
     }
 
     // LARGER, ON ITS OWN BOX (the owner, 2026-12-08): Font0 at twice its size -- 14 px capitals on the 1.28, the zoom
@@ -2265,7 +2285,7 @@ bool AircraftManager::StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, 
                                   stalelook::Remedy& rr) const
 {
 #ifdef FEATURE_CLOUD_FEED
-    if (!NeedsReverify()) return false;
+    if (!NeedsVerifyLine()) return false;
     const IPAddress ip = WiFi.localIP();
     if (ip != IPAddress((uint32_t)0)) {
         c.setTextSize(1);
@@ -3542,6 +3562,9 @@ void AircraftManager::RunFetchTask()
 
 void AircraftManager::RequestFetch()
 {
+    const unsigned long now = millis();
+    if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;   // rule 7's clock (docs/no-first-picture.md)
+
     FetchRequest* req = new FetchRequest();
     req->lat = lat; req->lon = lon; req->radLat = radLat; req->radLon = radLon;
     req->local = useLocalSource;
@@ -4398,6 +4421,7 @@ void AircraftManager::ConsumeFetchResult()
     // must be instant and unconditional, because the fix (a re-verify) is only
     // observable to the customer through this indicator going away.
     if (res->kind == FetchKind::Feed && useCloudSource) {
+        cloudRefusedLast = res->cloudAuthRejected;
         constexpr uint8_t   REVERIFY_MIN_STREAK = 5;
         constexpr unsigned long REVERIFY_MIN_MS = 15UL * 60UL * 1000UL; // 15 min
 
@@ -4644,7 +4668,7 @@ void AircraftManager::ConsumeFetchResult()
         // EXCEPT at the merge that ends the hold (StaleLook.h, rule 6b; the owner, 2026-12-09): the sky has stood still
         // for a while, so a plane this snapshot does not report is hidden until one does. If it reports again at the
         // next poll it comes back as a new contact, with the repeats listed above.
-        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();
+        const bool endsHold = TrackedAircraft::skyHold.on && !HoldsSky();
         const unsigned long graceMs = constrain(2UL * CurrentPollIntervalMs(), 5000UL, 30000UL);
         for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
             const bool present = std::any_of(res->aircraft.begin(), res->aircraft.end(),
@@ -7624,7 +7648,7 @@ void AircraftManager::PollAlertBench()
             StepZoom(ch == '+' ? -1 : +1, ch == '+' ? "bench in" : "bench out");
         } else if (ch == 'k') {
             // Exactly what a touched sample does to the idle clock (HandleTouch).
-            lastTouchActivityMs = millis();
+            NoteTouch(millis());
             Serial.printf("[alert-bench] t=%lu touch stamped\n", now);
         }
     }
@@ -10659,11 +10683,19 @@ void AircraftManager::HandleTouch()
 #endif
 }
 
+// A finger is on the glass. The only thing that makes an auto card the owner's (docs/autocard-save.md): Initialise() stamps
+// the same clock at every settings save, to rest the lookups, so the clock alone cannot say that somebody touched the card.
+void AircraftManager::NoteTouch(unsigned long now)
+{
+    lastTouchActivityMs = now; // proof the controller is alive
+    if (autoCardOpen) autoCardGlass = true;
+}
+
 void AircraftManager::ProcessTouchSample(bool touched, int32_t tx, int32_t ty)
 {
     const unsigned long now = millis();
     if (touched) {
-        lastTouchActivityMs = now; // proof the controller is alive
+        NoteTouch(now);
         // Reset 1 of the touch-wedge cap: the controller answered, so the chain is broken.
         if constexpr (variant::TOUCH_WATCHDOG)
             touchCap.OnRealTouch(touchwedge::Device());
@@ -12024,9 +12056,10 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
             lastAutoCardEndMs = now;
             return;
         }
-        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touch sample after it opened (lastTouchActivityMs is the one
-        // touch clock). The logbook claim a tap would have made at open is made now; nothing here closes it again.
-        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {
+        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touched sample after it opened (NoteTouch's mark, not the touch clock:
+        // a settings save stamps that too). The logbook claim a tap would have made at open is made now; nothing here closes
+        // it again.
+        if (!autoCard.touched && autoCardGlass) {
             autoCard.touched = true;
             Serial.println("[autocard] touched: now the owner's card");
             auto sel = trackedAircraft.find(selectedIcao);
@@ -12149,6 +12182,7 @@ void AircraftManager::AutoOpenCard(TrackedAircraft& tracked, const String& icao,
     detailPage = 0;
     autoCardOpen = true;
     autoCard = autocard::Open{(uint32_t)now, false};
+    autoCardGlass = false;   // no touch on this card yet
     Serial.printf("[autocard] open d=%.1f km (within %.1f)\n", CentreDistanceKm(tracked), overheadKm);
 }
 
