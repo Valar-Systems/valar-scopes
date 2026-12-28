@@ -20,9 +20,10 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
   W8  the hold reaches the position: TrackedAircraft declares one static stalelook::Hold skyHold, and PredictPosition
       takes its elapsed time from stalelook::ProjectMs(skyHold, millis(), lastSeen), with no millis() - lastSeen of
       its own.
-  W9  the hold is stepped once a frame, by the sweep's own test: AircraftManager.cpp calls stalelook::StepHold exactly
-      once, inside Update, as StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now), before Update's
-      AdvanceSweep() and before its ConsumeFetchResult().
+  W9  the hold is stepped once a frame, by rule 3's one test: AircraftManager.cpp calls stalelook::StepHold exactly
+      once, inside Update, as StepHold(TrackedAircraft::skyHold, HoldsSky(), now), before Update's AdvanceSweep() and
+      before its ConsumeFetchResult(). HoldsSky() is AircraftManager.h's one line, stalelook::HoldsSky of the sweep's
+      own test, the picture's age, the CURRENT poll interval and STALE_AGING_MS (docs/slow-poll-hold.md).
   W10 the wording is rule 4's (StaleLook.h, "STALE box: d"): StaleBanner takes it from stalelook::Wording(rung, ageS,
       buf), and formats nothing itself but NEEDS VERIFY (one snprintf).
   W11 the box holds its place: BannerBox is fed the canvas width of stalelook::Widest(family, buf), and
@@ -46,8 +47,16 @@ proves the rule; this proves AircraftManager draws through it, read from the sou
       for another place than the merged one finds none (pictureage::MarkFor, once, before the ask), so the first
       snapshot after a settings save is always merged.
   W16 the freeze's end removes the absent (rule 6b): the prune's one test is stalelook::DropAbsent(endsHold, now -
-      it->second.lastSeen, graceMs), with endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed(), read after this
+      it->second.lastSeen, graceMs), with endsHold = TrackedAircraft::skyHold.on && !HoldsSky(), read after this
       merge's age is set.
+  W17 no picture since the start (rule 7, docs/no-first-picture.md): CurrentStaleStage and IsDataStale, with nothing
+      merged, answer from NoPictureYet(), which asks stalelook::NoPictureYet once with STALE_AGING_MS; RequestFetch stamps
+      pictureAskedMs once, before anything else; Initialise clears it only while nothing has been merged; and
+      StaleBanner takes the line with no age from stalelook::NoPictureLine.
+  W18 a board with no key (rule 8, docs/no-first-picture.md, amendment 2): NeedsVerifyLine() is NeedsReverify() or
+      stalelook::NeedsFirstKey, asked once, of the cloud source, cloudKey, cloudRefusedLast and SweepSuppressed();
+      StaleBanner and StaleRemedy ask it; cloudRefusedLast is taken from every cloud picture request and forgotten by
+      Initialise; and NeedsReverify(), which the settings page reads, is the 15-minute latch alone.
 
 CONTROLS: Draw holds DrawScreenIndicator, DrawRadar holds DrawRadarCircles and StaleBanner holds CurrentStaleStage,
 so an extractor that reads nothing cannot pass by finding nothing.
@@ -220,12 +229,14 @@ def main():
           and re.search(r"millis\(\)\s*-\s*lastSeen", pp) is None)
 
     upd = body(am, "Update")
-    step = "stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);"
+    step = "stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);"
+    holds = ("bool HoldsSky() const { return stalelook::HoldsSky(SweepSuppressed(), DataAgeMs(), "
+             "CurrentPollIntervalMs(), STALE_AGING_MS); }")
     w9 = False
     if upd is not None:
         s_at, a_at, c_at = upd.find(step), upd.find("AdvanceSweep();"), upd.find("ConsumeFetchResult();")
         w9 = (am.count("stalelook::StepHold(") == 1 and upd.count(step) == 1
-              and 0 <= s_at < a_at and s_at < c_at)
+              and re.sub(r"\s+", " ", amh).count(holds) == 1 and 0 <= s_at < a_at and s_at < c_at)
 
     before = "const stalelook::Hold holdBefore = TrackedAircraft::skyHold;"
     jump = "if (stalelook::JumpOnRelease(holdBefore, TrackedAircraft::skyHold, t.lastSeen)) t.blendAlpha = 1.0f;"
@@ -276,11 +287,37 @@ def main():
            and cfr.count(place) == 1 and cfr.find(place) < cfr.find(ask)
            and init.count("mergedEpoch = 0;") == 1)
 
-    ends = "const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();"
+    ends = "const bool endsHold = TrackedAircraft::skyHold.on && !HoldsSky();"
     drop = "if (!present && stalelook::DropAbsent(endsHold, now - it->second.lastSeen, graceMs))"
     w16 = (cfr.count(ends) == 1 and cfr.count(drop) == 1 and am.count("stalelook::DropAbsent(") == 1
            and 0 <= cfr.find("lastGoodDataMs = now;") < cfr.find(ends) < cfr.find(drop)
            < cfr.find("trackedAircraft.erase(it)"))
+
+    stale, asks, fetch = body(am, "IsDataStale"), body(am, "NoPictureYet") or "", body(am, "RequestFetch") or ""
+    if stale is None or "lastGoodDataMs == 0" not in stale or "lastGoodDataMs == 0" not in stage:
+        print("RIG: CONTROL blind: IsDataStale or CurrentStaleStage has no nothing-merged case")
+        return 2
+    first = "if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;"
+    rule = "return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);"
+    line = "NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf)"
+    w17 = (re.search(r"if \(lastGoodDataMs == 0\)\s*return NoPictureYet\(\) \? StaleStage::NoData : StaleStage::Live;",
+                     stage) is not None
+           and re.search(r"if \(lastGoodDataMs == 0\)\s*return NoPictureYet\(\);", stale) is not None
+           and am.count("stalelook::NoPictureYet(") == 1 and rule in asks
+           and re.match(r"\{?\s*const unsigned long now = millis\(\);\s*" + re.escape(first), fetch) is not None
+           and len(re.findall(r"\bpictureAskedMs = ", am)) == 2
+           and init.count("if (lastGoodDataMs == 0) pictureAskedMs = 0;") == 1 and banner.count(line) == 1)
+
+    verify, remedy = body(am, "NeedsVerifyLine") or "", body(am, "StaleRemedy") or ""
+    asked8 = ("return NeedsReverify() || stalelook::NeedsFirstKey(useCloudSource, !cloudKey.isEmpty(), cloudRefusedLast, "
+              "SweepSuppressed());")
+    w18 = (asked8 in re.sub(r"\s+", " ", verify) and am.count("stalelook::NeedsFirstKey(") == 1
+           and banner.count("if (NeedsVerifyLine()) {") == 1 and "NeedsReverify()" not in banner
+           and remedy.count("if (!NeedsVerifyLine()) return false;") == 1 and "NeedsReverify()" not in remedy
+           and re.search(r"if \(res->kind == FetchKind::Feed && useCloudSource\) \{\s*cloudRefusedLast = res->cloudAuthRejected;",
+                         am) is not None
+           and init.count("cloudRefusedLast = false;") == 1 and len(re.findall(r"\bcloudRefusedLast = ", am)) == 2
+           and re.search(r"bool NeedsReverify\(\) const \{ return cloudAuthLatched; \}", amh) is not None)
 
     rows = (("W1 the banner is painted last on the radar, before only the touch strip", w1),
             ("W2 one test hides the sweep and stops the pulse", w2),
@@ -290,14 +327,16 @@ def main():
             ("W6 the banner measures at text size 2", w6),
             ("W7 the banner sits below the touch strip", w7),
             ("W8 the hold reaches every drawn position", w8),
-            ("W9 the hold is stepped once a frame by the sweep's own test", w9),
+            ("W9 the hold is stepped once a frame by rule 3's own test", w9),
             ("W10 the wording is rule 4's", w10),
             ("W11 the box holds its place: the family's width, the line centred", w11),
             ("W12 the ladder's thresholds are the ones N1 enumerates", w12),
             ("W13 the jump: the release frame completes every fresh contact's blend", w13),
             ("W14 the from-point keeps flying at the old fix's speed and track", w14),
             ("W15 a repeated snapshot changes nothing while the sky is held", w15),
-            ("W16 the freeze's end removes the absent", w16))
+            ("W16 the freeze's end removes the absent", w16),
+            ("W17 no picture since the start is NO DATA, not an empty sky", w17),
+            ("W18 a board with no key says NEEDS VERIFY", w18))
     for name, ok in rows:
         print(f"{name}: {ok}")
     return 0 if all(ok for _, ok in rows) else 1

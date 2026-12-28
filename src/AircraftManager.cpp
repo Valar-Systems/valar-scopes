@@ -555,6 +555,8 @@ struct FetchResult {
     bool ok = false;                 // false on network / parse failure
     bool authFailed = false;         // OpenSky said 401/403: the token needs a refetch
     std::vector<Aircraft> aircraft;  // parsed state vectors (empty unless ok)
+    uint32_t pictureMark = 0;        // changes with the picture's own time (EmergencyCode.h); 0 = the source gave none
+    uint8_t emergencyNeeds = emergencycode::ANSWERS_NEEDED; // reports in a row before a code is an emergency
 #ifdef FEATURE_CLOUD_FEED
     bool cloudAuthRejected = false;  // the PROXY said 401/403: this board's key is refused
     long dataEpoch = 0;              // cloud blips snapshot time t (0 = not cloud)
@@ -666,13 +668,6 @@ struct EnrichResult {
 };
 
 namespace {
-
-// The international emergency squawk codes. These always trigger the alert
-// styling regardless of display settings.
-bool isEmergencySquawk(const String& squawk)
-{
-    return squawk == "7500" || squawk == "7600" || squawk == "7700";
-}
 
 // Marker color by barometric altitude (meters), low to high. Deliberately
 // avoids red, which is reserved for the emergency alert.
@@ -1687,8 +1682,11 @@ void AircraftManager::Initialise()
     // a full interval; subtracting the interval (unsigned millis() wraparound)
     // makes the next "now - lastFetch >= fetchInterval" check true at any uptime.
     lastFetch = millis() - fetchInterval;
+    // Nothing merged yet: what was just saved may be the cure, so it gets its own full time (docs/no-first-picture.md).
+    if (lastGoodDataMs == 0) pictureAskedMs = 0;
     pollOwn = pollcadence::OwnNumber(DeviceIdentity::LeaderboardId().c_str());
 #ifdef FEATURE_CLOUD_FEED
+    cloudRefusedLast = false;   // rule 8 of StaleLook.h: that answer was to the old settings
     // A saved location is a new sky: its first tile is merged whatever its time, even during a freeze (StaleLook.h 6a).
     mergedEpoch = 0;
     ++placeSeq;   // and no picture of the old one, even one still on its way, sets a mark for it (PictureAge.h)
@@ -1729,7 +1727,7 @@ void AircraftManager::Update()
     // THE HOLD (include/StaleLook.h, rule 3): before the sweep advances and before anything below reads a position, so
     // every reader this frame -- the sweep's paint, the merge's blend, the radar, the list, a tap -- sees one sky.
     const stalelook::Hold holdBefore = TrackedAircraft::skyHold;
-    stalelook::StepHold(TrackedAircraft::skyHold, SweepSuppressed(), now);
+    stalelook::StepHold(TrackedAircraft::skyHold, HoldsSky(), now);
     // THE JUMP (StaleLook.h, rule 3): on the frame the hold releases, every contact with a fix since the stop
     // finishes its blend, so it is drawn at its new place on this frame -- no slide from where it was held.
     if (holdBefore.on && !TrackedAircraft::skyHold.on)
@@ -2111,7 +2109,7 @@ unsigned long AircraftManager::CurrentPollIntervalMs() const
 bool AircraftManager::IsDataStale() const
 {
     if (lastGoodDataMs == 0)
-        return false; // nothing merged yet: that's "starting up", not "stale"
+        return NoPictureYet(); // nothing merged yet: that's "starting up", not "stale", for the first 75 s
     const unsigned long ageMs = (millis() - lastGoodDataMs) + dataLagAtMergeMs;
     unsigned long thresholdMs = 3UL * CurrentPollIntervalMs();
 #ifdef FEATURE_CLOUD_FEED
@@ -2133,10 +2131,27 @@ unsigned long AircraftManager::DataAgeMs() const
     return (millis() - lastGoodDataMs) + dataLagAtMergeMs;
 }
 
+// Rule 7 of StaleLook.h (docs/no-first-picture.md): "starting up" has an end.
+bool AircraftManager::NoPictureYet() const
+{
+    return stalelook::NoPictureYet(lastGoodDataMs != 0, hasLocation, pictureAskedMs, millis(), STALE_AGING_MS);
+}
+
+// Rule 8 of StaleLook.h (docs/no-first-picture.md, amendment 2). It holds only at 75 s or beyond, so StaleLineShows is true.
+bool AircraftManager::NeedsVerifyLine() const
+{
+#ifdef FEATURE_CLOUD_FEED
+    return NeedsReverify() || stalelook::NeedsFirstKey(useCloudSource, !cloudKey.isEmpty(), cloudRefusedLast,
+                                                       SweepSuppressed());
+#else
+    return false;
+#endif
+}
+
 AircraftManager::StaleStage AircraftManager::CurrentStaleStage() const
 {
     if (lastGoodDataMs == 0)
-        return StaleStage::Live; // starting up, not stale
+        return NoPictureYet() ? StaleStage::NoData : StaleStage::Live; // starting up, not stale, until rule 7 ends it
 
     // Escalate once the picture is old enough that a passing glance must not read
     // it as live. 75 s is deliberately well past a few missed polls (which are
@@ -2184,7 +2199,7 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
     // useless: it points the owner at their network, their router, their wifi,
     // anywhere except the one thing that fixes it. The most specific true statement
     // available is the one to show.
-    if (NeedsReverify()) {
+    if (NeedsVerifyLine()) {
         colour = lgfx::color888(255, 64, 48);
         // Deliberately not "unauthorized", "rejected" or "invalid key": a fleet-wide
         // credential rotation lights this on every board at once, and the owner did
@@ -2201,7 +2216,7 @@ bool AircraftManager::StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colo
                                    : stage == StaleStage::Aging   ? stalelook::Rung::Aging
                                                                   : stalelook::Rung::NoData;
         colour = rung == stalelook::Rung::NoData ? lgfx::color888(255, 64, 48) : lgfx::color888(255, 176, 40);
-        family = stalelook::Wording(rung, ageS, buf);
+        family = NoPictureYet() ? stalelook::NoPictureLine(buf) : stalelook::Wording(rung, ageS, buf);
     }
 
     // LARGER, ON ITS OWN BOX (the owner, 2026-12-08): Font0 at twice its size -- 14 px capitals on the 1.28, the zoom
@@ -2270,7 +2285,7 @@ bool AircraftManager::StaleRemedy(BandCanvas& c, const stalelook::Rect& banner, 
                                   stalelook::Remedy& rr) const
 {
 #ifdef FEATURE_CLOUD_FEED
-    if (!NeedsReverify()) return false;
+    if (!NeedsVerifyLine()) return false;
     const IPAddress ip = WiFi.localIP();
     if (ip != IPAddress((uint32_t)0)) {
         c.setTextSize(1);
@@ -3350,9 +3365,10 @@ void AircraftManager::RunFetchTask()
         if (req->local) {
             // Pull only the fields ParseLocalAircraft reads, so a large aircraft.json (many
             // aircraft, ~20 fields each) never fully materializes in the parsed document. The
-            // [0] template applies to every element of the "aircraft" array; the top-level
-            // "now" and everything else is dropped.
+            // [0] template applies to every element of the "aircraft" array; at the top level only
+            // "now" is kept, the picture's own time (EmergencyCode.h), and the rest is dropped.
             JsonDocument filter;
+            filter["now"] = true;
             for (const char* k : { "hex", "flight", "lat", "lon", "alt_baro", "alt_geom",
                                    "gs", "track", "true_heading", "mag_heading", "baro_rate",
                                    "geom_rate", "category", "squawk", "type", "seen_pos" })
@@ -3460,6 +3476,7 @@ void AircraftManager::RunFetchTask()
                 res->ok = true;
             else // schema-version mismatch or malformed body: never wipe the picture over it
                 Serial.println("[WARN] Blipscope Cloud: blips schema mismatch; keeping current picture");
+            res->pictureMark = (uint32_t)res->dataEpoch;
         }
 #endif
         else if (req->local) {
@@ -3475,6 +3492,8 @@ void AircraftManager::RunFetchTask()
                 res->aircraft.push_back(ac);
             }
             res->ok = true;
+            // Seconds with one decimal, and this source is polled once a second: tenths tell two answers apart.
+            res->pictureMark = (uint32_t)(uint64_t)(doc["now"].as<double>() * 10.0);
         } else {
             res->aircraft = JsonParser::ParseArray<Aircraft>(doc["states"]);
             // The query box was widened by a rounding step (coarse on the wire); clip
@@ -3485,6 +3504,8 @@ void AircraftManager::RunFetchTask()
                                                    req->radLat, req->radLon);
                     }), v.end());
             res->ok = true;
+            res->pictureMark = doc["time"].as<uint32_t>();
+            if (req->token.isEmpty()) res->emergencyNeeds = emergencycode::ANSWERS_NEEDED_OPENSKY_ANON;
         }
 
         // Cap to the nearest N to the device (BOTH sources) so a busy feed can't flood RAM or the
@@ -3541,6 +3562,9 @@ void AircraftManager::RunFetchTask()
 
 void AircraftManager::RequestFetch()
 {
+    const unsigned long now = millis();
+    if (pictureAskedMs == 0) pictureAskedMs = now ? now : 1;   // rule 7's clock (docs/no-first-picture.md)
+
     FetchRequest* req = new FetchRequest();
     req->lat = lat; req->lon = lon; req->radLat = radLat; req->radLon = radLon;
     req->local = useLocalSource;
@@ -4397,6 +4421,7 @@ void AircraftManager::ConsumeFetchResult()
     // must be instant and unconditional, because the fix (a re-verify) is only
     // observable to the customer through this indicator going away.
     if (res->kind == FetchKind::Feed && useCloudSource) {
+        cloudRefusedLast = res->cloudAuthRejected;
         constexpr uint8_t   REVERIFY_MIN_STREAK = 5;
         constexpr unsigned long REVERIFY_MIN_MS = 15UL * 60UL * 1000UL; // 15 min
 
@@ -4536,6 +4561,9 @@ void AircraftManager::ConsumeFetchResult()
         }
 #endif
 
+        const bool newPicture = emergencycode::NewPicture(res->pictureMark, emergencyMark);
+        emergencyMark = res->pictureMark;
+
         for (auto& ac : res->aircraft) {
             // Country of registration, when the feed did not supply one. OpenSky
             // sends it in state[2]; the cloud feed and a local dump1090/readsb do
@@ -4557,6 +4585,8 @@ void AircraftManager::ConsumeFetchResult()
             if (it == trackedAircraft.end()) {
                 auto emplaced = trackedAircraft.emplace(ac.icao24, TrackedAircraft{ ac, now });
                 emplaced.first->second.pictureLagMs = dataLagAtMergeMs;   // the ghosts rule's alert gate reads it
+                emergencycode::Seen(emplaced.first->second.emergency, ac.squawk.c_str(), newPicture,
+                                    res->emergencyNeeds, now);
                 // a fresh contact entered range: bump the odometer and log its
                 // origin country (now known on every feed -- see the fallback above).
                 if (logbookEnabled) {
@@ -4570,10 +4600,11 @@ void AircraftManager::ConsumeFetchResult()
                 // tone on genuinely new arrivals (HAS_AUDIO boards), but not during the
                 // initial bulk population -- that would be a burst of beeps on first sync.
                 // Class-distinct patterns: military > watchlist > the generic chirp.
-                // Emergency squawkers are skipped here -- UpdateVisualAlerts' per-contact
-                // edge fires the (stronger) emergency pattern for them next frame.
+                // An emergency is skipped here -- UpdateVisualAlerts' per-contact edge fires the (stronger)
+                // emergency pattern for it next frame. A FIRST answer with an emergency code is not one yet
+                // (EmergencyCode.h), so it gets the ordinary chirp and never arrives in silence.
                 if constexpr (variant::HAS_AUDIO) {
-                    if (initialSyncDone && !isEmergencySquawk(ac.squawk)) {
+                    if (initialSyncDone && !emplaced.first->second.emergency.on) {
                         const WatchClass wc = ClassifyWatchlist(emplaced.first->second);
                         if (showMilitary && SpecialAircraft::IsMilitary(ac.icao24))
                             PlayTone(2, 70, 120);
@@ -4588,6 +4619,7 @@ void AircraftManager::ConsumeFetchResult()
             } else {
                 it->second.Update(ac, now);
                 it->second.pictureLagMs = dataLagAtMergeMs;               // the ghosts rule's alert gate reads it
+                emergencycode::Seen(it->second.emergency, ac.squawk.c_str(), newPicture, res->emergencyNeeds, now);
             }
         }
 
@@ -4636,7 +4668,7 @@ void AircraftManager::ConsumeFetchResult()
         // EXCEPT at the merge that ends the hold (StaleLook.h, rule 6b; the owner, 2026-12-09): the sky has stood still
         // for a while, so a plane this snapshot does not report is hidden until one does. If it reports again at the
         // next poll it comes back as a new contact, with the repeats listed above.
-        const bool endsHold = TrackedAircraft::skyHold.on && !SweepSuppressed();
+        const bool endsHold = TrackedAircraft::skyHold.on && !HoldsSky();
         const unsigned long graceMs = constrain(2UL * CurrentPollIntervalMs(), 5000UL, 30000UL);
         for (auto it = trackedAircraft.begin(); it != trackedAircraft.end(); ) {
             const bool present = std::any_of(res->aircraft.begin(), res->aircraft.end(),
@@ -5149,7 +5181,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             }
         }
 
-        if (isEmergencySquawk(tracked.state.squawk)) {
+        if (tracked.emergency.on) {
             DrawEmergencyAlert(backbuffer, x, y, tracked);
         } else {
             // base marker fades as its radar return ages between sweep passes
@@ -6681,13 +6713,15 @@ void AircraftManager::DrawEmergencyAlert(BandCanvas& backbuffer, int x, int y, c
     backbuffer.fillCircle(x, y, 3, lgfx::color888(255, 0, 0));
 
     // always-visible red label: squawk code + what it means
+    // (from the kept kind: the newest answer may carry no code)
+    const uint8_t kind = tracked.emergency.kind;
     const char* descriptor = "EMERG";
-    if (tracked.state.squawk == "7500")      descriptor = "HIJACK";
-    else if (tracked.state.squawk == "7600") descriptor = "NORDO";
+    if (kind == emergencycode::Hijack)     descriptor = "HIJACK";
+    else if (kind == emergencycode::Radio) descriptor = "NORDO";
 
     backbuffer.setTextSize(1);
     backbuffer.setTextColor(lgfx::color888(255, 0, 0));
-    backbuffer.drawString(tracked.state.squawk + " " + descriptor, x + 6, y - 10);
+    backbuffer.drawString(String(emergencycode::CodeText(kind)) + " " + descriptor, x + 6, y - 10);
 }
 
 void AircraftManager::DrawOverheadAlert(BandCanvas& backbuffer, int x, int y) const
@@ -6746,11 +6780,12 @@ void AircraftManager::UpdateVisualAlerts()
 
     bool milActive = false, emgActive = false;
     for (auto& [icao, t] : trackedAircraft) {
+        emergencycode::Expire(t.emergency, now);   // before anything this frame reads it, answers arriving or not
         if (t.state.onGround) continue;
 
         // squawks can turn emergency mid-track, so the edge is per-contact and
         // fires at most once (a cleared-then-reset squawk doesn't re-burst)
-        if (isEmergencySquawk(t.state.squawk)) {
+        if (t.emergency.on) {
             const bool vis = onScreen(t);
             if (vis && emgVisual != VisualAlertMode::Off) emgActive = true;
             // the emergency tone fires even for a contact already squawking at
@@ -7561,6 +7596,8 @@ void AircraftManager::PollAlertBench()
         ac.squawk = squawk;
         benchIcao = icao;
         TrackedAircraft t{ ac, now };
+        emergencycode::Seen(t.emergency, squawk, true, 1, now); // it bypasses the merge: its one report is enough
+        // ... and it is the only one, so the bench emergency ends by itself after 5 minutes (HOLD_MS). Inject again for more.
         // A FAKE MUST NEVER LEAVE THE BOARD. Every outbound path is pre-marked as
         // already sent, so the bench contact cannot push an ntfy alert to a real
         // phone or fire a Home Assistant automation. (It bypasses the fetch merge,
@@ -7608,7 +7645,7 @@ void AircraftManager::PollAlertBench()
             StepZoom(ch == '+' ? -1 : +1, ch == '+' ? "bench in" : "bench out");
         } else if (ch == 'k') {
             // Exactly what a touched sample does to the idle clock (HandleTouch).
-            lastTouchActivityMs = millis();
+            NoteTouch(millis());
             Serial.printf("[alert-bench] t=%lu touch stamped\n", now);
         }
     }
@@ -10643,11 +10680,19 @@ void AircraftManager::HandleTouch()
 #endif
 }
 
+// A finger is on the glass. The only thing that makes an auto card the owner's (docs/autocard-save.md): Initialise() stamps
+// the same clock at every settings save, to rest the lookups, so the clock alone cannot say that somebody touched the card.
+void AircraftManager::NoteTouch(unsigned long now)
+{
+    lastTouchActivityMs = now; // proof the controller is alive
+    if (autoCardOpen) autoCardGlass = true;
+}
+
 void AircraftManager::ProcessTouchSample(bool touched, int32_t tx, int32_t ty)
 {
     const unsigned long now = millis();
     if (touched) {
-        lastTouchActivityMs = now; // proof the controller is alive
+        NoteTouch(now);
         // Reset 1 of the touch-wedge cap: the controller answered, so the chain is broken.
         if constexpr (variant::TOUCH_WATCHDOG)
             touchCap.OnRealTouch(touchwedge::Device());
@@ -11718,7 +11763,7 @@ void AircraftManager::ConsiderAircraftOfDay(const TrackedAircraft& tracked, bool
     // just-the-highest-flying, so on a quiet day something still shows.
     int score;
     String reason;
-    if (isEmergencySquawk(tracked.state.squawk)) { score = 5000; reason = "EMERGENCY"; }
+    if (tracked.emergency.on)                    { score = 5000; reason = "EMERGENCY"; }
     else if (newType)                            { score = 4000; reason = "New type"; }
     else if (alertMilitary && SpecialAircraft::IsMilitary(tracked.state.icao24))
                                                  { score = 3000; reason = "Military"; }
@@ -12008,9 +12053,10 @@ void AircraftManager::UpdateAutoCard(unsigned long now)
             lastAutoCardEndMs = now;
             return;
         }
-        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touch sample after it opened (lastTouchActivityMs is the one
-        // touch clock). The logbook claim a tap would have made at open is made now; nothing here closes it again.
-        if (!autoCard.touched && autocard::Since((uint32_t)lastTouchActivityMs, autoCard.openedMs) > 0) {
+        // A TOUCH MAKES IT THE OWNER'S CARD (A7). Any touched sample after it opened (NoteTouch's mark, not the touch clock:
+        // a settings save stamps that too). The logbook claim a tap would have made at open is made now; nothing here closes
+        // it again.
+        if (!autoCard.touched && autoCardGlass) {
             autoCard.touched = true;
             Serial.println("[autocard] touched: now the owner's card");
             auto sel = trackedAircraft.find(selectedIcao);
@@ -12133,6 +12179,7 @@ void AircraftManager::AutoOpenCard(TrackedAircraft& tracked, const String& icao,
     detailPage = 0;
     autoCardOpen = true;
     autoCard = autocard::Open{(uint32_t)now, false};
+    autoCardGlass = false;   // no touch on this card yet
     Serial.printf("[autocard] open d=%.1f km (within %.1f)\n", CentreDistanceKm(tracked), overheadKm);
 }
 
@@ -12170,7 +12217,7 @@ void AircraftManager::ProcessAlerts()
         // emergency squawk -- highest priority, one-shot per tracking session.
         // Fires even for a contact already squawking when it entered range: an
         // active emergency is worth knowing about, unlike a stale backlog.
-        if (alertEmergency && !tracked.emgNotified && isEmergencySquawk(tracked.state.squawk)) {
+        if (alertEmergency && !tracked.emgNotified && tracked.emergency.on) {
             if (SendEmergencyNotification(tracked))
                 tracked.emgNotified = true;
             return; // at most one notification per tick
@@ -12266,7 +12313,7 @@ void AircraftManager::PersistLeaderboardStanding()
 
 bool AircraftManager::QueueLeaderboardSubmit()
 {
-    if (enrichInFlight || cloudUrl.isEmpty())
+    if (enrichInFlight || cloudUrl.isEmpty() || !logbook.WholeInMemory())
         return false;
 
     JsonDocument doc;
@@ -12286,7 +12333,7 @@ bool AircraftManager::QueueLeaderboardSubmit()
     JsonArray types = doc["claimedTypes"].to<JsonArray>();
     for (const auto& kv : logbook.Types())
         if (kv.second.claimDay != 0)
-            types.add(kv.first);
+            types.add(kv.first.c_str());
 
     EnrichRequest* req = new EnrichRequest{};
     req->kind = EnrichKind::Leaderboard;
@@ -12336,11 +12383,12 @@ bool AircraftManager::SendEmergencyNotification(const TrackedAircraft& tracked)
     callsign.trim();
     if (callsign.isEmpty()) { callsign = tracked.state.icao24; callsign.toUpperCase(); }
 
+    const uint8_t kind = tracked.emergency.kind;   // the kept kind: the newest answer may carry no code
     const char* descriptor = "general emergency";
-    if (tracked.state.squawk == "7500")      descriptor = "unlawful interference (hijack)";
-    else if (tracked.state.squawk == "7600") descriptor = "radio failure (NORDO)";
+    if (kind == emergencycode::Hijack)     descriptor = "unlawful interference (hijack)";
+    else if (kind == emergencycode::Radio) descriptor = "radio failure (NORDO)";
 
-    String body = callsign + " squawking " + tracked.state.squawk + " - " + descriptor;
+    String body = callsign + " squawking " + emergencycode::CodeText(kind) + " - " + descriptor;
     if (!tracked.typeCode.isEmpty())     body += " (" + tracked.typeCode + ")";
     if (!tracked.operatorName.isEmpty()) body += " " + tracked.operatorName;
     body += " at " + String(lroundf(tracked.state.baroAltitude * METRES_TO_FEET)) + " ft";
@@ -12646,7 +12694,7 @@ void AircraftManager::PublishMqttEvents()
 
     for (auto& [icao, tracked] : trackedAircraft) {
         if (tracked.state.onGround) continue;
-        if (isEmergencySquawk(tracked.state.squawk))
+        if (tracked.emergency.on)
             fire(tracked, 1, "emergency");
         if (alertMilitary && SpecialAircraft::IsMilitary(tracked.state.icao24))
             fire(tracked, 2, "military");

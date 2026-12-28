@@ -572,6 +572,7 @@ private:
     bool autoCardEnabled = autocard::DEFAULT_ON;
     bool autoCardOpen = false;             // the card now open was opened by the auto card (touched or not)
     autocard::Open autoCard{0, false};     // when it opened, and whether the owner has touched it since
+    bool autoCardGlass = false;            // a touched sample since it opened (NoteTouch), never a settings save
     bool haveLastAutoCard = false;         // an auto card has closed since boot (the gap applies)
     uint32_t lastAutoCardEndMs = 0;        // when it closed, stamped in ExitDetail whoever closed it
     uint32_t lastAutoCardCheckMs = 0;      // the open check runs every AUTO_CARD_CHECK_MS, not every frame
@@ -946,10 +947,12 @@ private:
     // cloud mode's SWR-served stale tiles keep their original t, so the lag is
     // part of the honest total data age. Non-cloud sources leave the lag at 0.
     unsigned long lastGoodDataMs = 0;   // millis() at merge; 0 = no data yet
+    unsigned long pictureAskedMs = 0;   // millis() at the first picture request while none has been merged; 0 = not asked
     unsigned long dataLagAtMergeMs = 0; // (now by the reply's own time - snapshot t) * 1000 at merge
     // The ghosts rule (include/PictureAge.h): the newest snapshot t merged. A picture older than this is refused onto
     // the keep path. Moves only through pictureage::Advance; 0 = nothing merged yet, or no clock to vouch for a t.
     long newestPictureT = 0;
+    uint32_t emergencyMark = 0;         // the last merged picture's mark, any source: one picture counts once (EmergencyCode.h)
 #ifdef FEATURE_CLOUD_FEED
     long mergedEpoch = 0;               // the last merged tile's t; 0 = none since Initialise (StaleLook.h, rule 6)
     // Whose the two marks above are (pictureage::MarkFor). Initialise() runs on every settings save and moves placeSeq
@@ -972,6 +975,7 @@ private:
     uint8_t cloudAuthFailStreak = 0;      // consecutive 401/403 cloud fetches
     unsigned long cloudAuthFirstFailMs = 0; // millis() of the streak's first failure
     bool cloudAuthLatched = false;        // both thresholds crossed: surface it
+    bool cloudRefusedLast = false;        // the last picture request was a 401/403 (rule 8 of StaleLook.h)
 #endif
 
     // Background OpenSky states fetch. The HTTPS GET + JSON decode used to run
@@ -1297,6 +1301,7 @@ private:
     // age too). Drawn as a small tag on the radar so a quietly-failing feed is
     // visible instead of a frozen-looking sky.
     bool IsDataStale() const;
+    bool NoPictureYet() const;     // asked, and nothing for 75 s since the start (StaleLook.h, rule 7)
     // The banner's text, colour and box this frame -- the one computation DrawStaleIndicator paints and the badge
     // keep-out reads (include/StaleLook.h). False when nothing shows.
     bool StaleBanner(BandCanvas& c, char (&buf)[24], uint32_t& colour, stalelook::Rect& box) const;
@@ -1341,6 +1346,9 @@ public:
     // exactly the lie this ladder is closing. Cheap, too: suppressing it SAVES
     // the per-frame sweep render rather than adding work.
     bool SweepSuppressed() const { return CurrentStaleStage() >= StaleStage::Aging; }
+    // Do the aircraft hold their place? From the frame the sweep stops, or on a source polled slower than that, once its
+    // poll is late (include/StaleLook.h, rule 3; docs/slow-poll-hold.md).
+    bool HoldsSky() const { return stalelook::HoldsSky(SweepSuppressed(), DataAgeMs(), CurrentPollIntervalMs(), STALE_AGING_MS); }
 
 #ifdef FEATURE_CLOUD_FEED
     // True once a cloud 401/403 has persisted past BOTH debounce thresholds: the
@@ -1355,6 +1363,9 @@ public:
     // server can refuse, so this is structurally false rather than merely unset.
     bool NeedsReverify() const { return false; }
 #endif
+    // What the glass asks: the latch above, or a board that has no key yet (rule 8 of StaleLook.h). The settings page
+    // asks NeedsReverify() alone: a board that never had a key is not told that its key was refused.
+    bool NeedsVerifyLine() const;
 
 private:
 
@@ -1436,6 +1447,7 @@ private:
     // gesture script) can drive the exact production pipeline with synthetic
     // samples rather than a parallel copy of the classifier.
     void ProcessTouchSample(bool touched, int32_t tx, int32_t ty);
+    void NoteTouch(unsigned long now);          // a finger is on the glass: the touch clock, and the auto card's mark
     void HandleTap(int tx, int ty); // route a tap to selection / dismissal
     void HandleSwipe(Swipe swipe);  // route a swipe to navigation / pin
     void ClassifyStroke(int dx, int dy, int tapX, int tapY);   // the v16 tap/swipe classifier, from a release delta
