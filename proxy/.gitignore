@@ -1,8 +1,0 @@
-node_modules/
-.wrangler/
-.dev.vars
-dist/
-coverage/
-
-# The photo dashboard's record of main as it last saw it (scripts/photo-dashboard.ts).
-.photo-dashboard-base.json
