@@ -57,6 +57,17 @@ inline Box Apply(const Placement& p, const Box& b, int ax)
     return Box{ m.x0 + p.dx, m.y0 + p.dy, m.x1 + p.dx, m.y1 + p.dy };
 }
 
+/// ONLY AN AIRCRAFT ON THE GLASS HAS BADGES. PlaceAll moves a badge inward until it fits, from any distance, so an
+/// aircraft past the edge (the cloud feed sends some, up to twice the chosen range) got its HIGH, FAST, NEAR, MIL or
+/// NEW at the rim with nothing beside it. kMarkerReachPx is how far the badge's own ring (7 px) and diamond (9 px)
+/// reach: while any of that shows, the badge stays, so it does not blink as an aircraft crosses the edge.
+constexpr int kMarkerReachPx = 9;
+inline bool MarkerOnGlass(int x, int y, float c, float r)
+{
+    const float dx = (float)x - c, dy = (float)y - c, reach = r + (float)kMarkerReachPx;   // float: x can be huge
+    return dx * dx + dy * dy <= reach * reach;
+}
+
 /// Where ALL the badge groups of one aircraft go, as one (the rule above, applied to every group at once).
 ///
 /// ONE PLACEMENT FOR EVERY GROUP, SO THE TWO SIDES CANNOT MEET. Placed one at a time, a group that had to move went

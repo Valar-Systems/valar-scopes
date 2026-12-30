@@ -25,12 +25,20 @@
 // 4 px text rule (116 px). Today's placement, through the same counter, is the control: it put tags past the edge in
 // both cases (rows E1/E2, E1c/E2c).
 //
+// AN AIRCRAFT PAST THE EDGE (rows G1-G4, badgeplace::MarkerOnGlass). PlaceAll brings a badge in from any distance, so
+// DrawRadar gives badges only to an aircraft on the glass. Every position from 400 px left of the disc to 400 px right:
+// where the rule says no, no pixel of the ring (7 px) or the diamond (9 px) is on the disc; where the aircraft is on
+// the disc, or any such pixel is, the rule says yes. G3 is the control: without the rule PlaceAll puts whole tags on
+// the glass for aircraft it refuses.
+//
 // -DBADGE_TEST_SABOTAGE: the test uses today's placement instead of badgeplace::Place and badgeplace::PlaceAll, and
 // must then FAIL (row SR).
 //
 // Exit: 0 every property holds and every control is non-vacuous; 1 a property failed.
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include "../../include/BadgePlace.h"
 
@@ -310,6 +318,37 @@ int main()
         if (fix120 != 0 || fix116 != 0) { printf("FAIL %s: tags past the edge\n", e.name); fail = 1; }
         if (today120 == 0) { printf("FAIL %s: the control found nothing -- the counter is blind\n", e.name); fail = 1; }
     }
+    // G1-G4: an aircraft past the edge (header).
+    long refusedShowing = 0, onDiscRefused = 0, showingRefusedNear = 0, refused = 0, orphans = 0;
+    for (int ay = -400; ay < SCREEN + 400; ++ay)
+        for (int ax = -400; ax < SCREEN + 400; ++ax) {
+            const bool yes = badgeplace::MarkerOnGlass(ax, ay, CF, RF);
+            const double dx = ax - CD, dy = ay - CD, d = sqrt(dx * dx + dy * dy);
+            if (d <= RD && !yes) ++onDiscRefused;
+            if (d > RD + 30) { if (yes) ++showingRefusedNear; }   // far off: never
+            if (yes) continue;
+            ++refused;
+            if (d <= RD + 14)   // no farther pixel can reach the disc
+                for (int oy = -9; oy <= 9; ++oy)
+                    for (int ox = -9; ox <= 9; ++ox) {
+                        const double q = sqrt((double)(ox * ox + oy * oy));
+                        if (!(abs(ox) + abs(oy) == 9 || (q > 6.4 && q < 7.6))) continue;
+                        const double px = ax + ox + 0.5 - CD, py = ay + oy + 0.5 - CD;
+                        if (px * px + py * py <= (RD - 1.0) * (RD - 1.0)) ++refusedShowing;   // 1 px: the rim's own pixels
+                    }
+            if ((ax + ay) % 7 == 0) {
+                const Group g = Left(ax, ay, 1);
+                if (PixelsBeyond(badgeplace::Apply(PlaceAllHere(&g.box, 1, ax), g.badge[0], ax), RD) == 0) ++orphans;
+            }
+        }
+    const bool far = badgeplace::MarkerOnGlass(2000000, -2000000, CF, RF);
+    printf("  G past the edge: refused %ld positions | G1 ring or diamond still showing %ld px | G2 on the disc but refused "
+           "%ld, allowed far off %ld | G3 control, whole tags without the rule %ld | G4 two million px away: %s\n",
+           refused, refusedShowing, onDiscRefused, showingRefusedNear, orphans, far ? "allowed" : "refused");
+    if (refusedShowing != 0) { printf("FAIL G1: a badge is taken from a marker that still shows\n"); fail = 1; }
+    if (onDiscRefused != 0 || showingRefusedNear != 0) { printf("FAIL G2: the rule is not the glass\n"); fail = 1; }
+    if (orphans == 0) { printf("FAIL G3: the control found nothing -- the counter is blind\n"); fail = 1; }
+    if (far) { printf("FAIL G4: a far aircraft is on the glass\n"); fail = 1; }
     printf("%s\n", fail ? "badge sweep: FAIL" : "badge sweep: PASS");
     return fail;
 }

@@ -5055,7 +5055,7 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             if (newflags::Qualifies(logbookEnabled, t.claimable, t.state.onGround, [&] {
                     auto [la, lo] = RadarBlipPosition(t);
                     auto [bx, by] = ProjectCoordinateToScreen(la, lo);
-                    return !ZoomCulled(bx, by);
+                    return !ZoomCulled(bx, by) && badgeplace::MarkerOnGlass(bx, by, discC, discR);
                 }))
                 newflags::Offer(nearestNew, centreD2(t), e.first.c_str());
         }
@@ -5083,9 +5083,12 @@ void AircraftManager::DrawRadar(BandCanvas& backbuffer, bool firstPass)
             rc.e = &e;
             rc.x = x;
             rc.y = y;
-            rc.sc = SpecialClassOf(tracked);
+            // Past the edge it keeps no badge, or the badge would stand at the rim alone (BadgePlace.h). Who is highest,
+            // fastest and nearest is still chosen over every aircraft, so the radar and the Stats face name the same one.
+            const bool onGlass = badgeplace::MarkerOnGlass(x, y, discC, discR);
+            rc.sc = onGlass ? SpecialClassOf(tracked) : SpecialAircraft::Class::None;
             rc.claimFlag = newflags::Has(nearestNew, e.first.c_str());
-            if (displayHighlight) {
+            if (displayHighlight && onGlass) {
                 if (e.first == nearestIcao) rc.tags[rc.n++] = "NEAR";
                 if (e.first == highestIcao) rc.tags[rc.n++] = "HIGH";
                 if (e.first == fastestIcao) rc.tags[rc.n++] = "FAST";
